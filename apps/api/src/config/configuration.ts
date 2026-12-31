@@ -35,6 +35,17 @@ export const configuration = () => {
   aiEngine: {
     apiKey: process.env.AI_ENGINE_API_KEY ?? '',
   },
+  llm: {
+    // Master privacy gate — when false the platform NEVER calls an
+    // external model; the extractive provider composes answers locally.
+    externalEnabled: process.env.AI_EXTERNAL_ENABLED === 'true',
+    // OpenAI-compatible chat-completions endpoint — any provider
+    // (OpenAI, Azure, Anthropic proxy, self-hosted vLLM/Ollama).
+    baseUrl: process.env.AI_LLM_BASE_URL ?? '',
+    apiKey: process.env.AI_LLM_API_KEY ?? '',
+    model: process.env.AI_LLM_MODEL ?? '',
+    timeoutMs: parseInt(process.env.AI_LLM_TIMEOUT_MS ?? '20000', 10),
+  },
   smtp: {
     host: process.env.SMTP_HOST ?? 'localhost',
     port: parseInt(process.env.SMTP_PORT ?? '1025', 10),

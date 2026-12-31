@@ -14,6 +14,8 @@ export interface DuplicateCandidate {
 
 export interface TextClassification {
   suggestedCategoryKey: string | null;
+  /** Subcategory keys matched within the suggested category. */
+  suggestedSubcategoryKeys: string[];
   confidence: number;
   matchedTerms: string[];
 }

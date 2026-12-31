@@ -284,6 +284,7 @@ enum NotificationKind {
   TOPIC_ALERT
   INCIDENT_RESOLVED
   EMERGENCY
+  AI_TRIAGE
 }
 
 /// Per-follow delivery preference — INSTANT pushes immediately, DIGEST is
@@ -368,6 +369,8 @@ model User {
   broadcastsEnded   LiveBroadcast[] @relation("broadcast_terminator")
   liveMessages      LiveMessage[]
   liveMessagesHidden LiveMessage[]  @relation("live_msg_hider")
+  aiConversations    AiConversation[]
+  aiTriageRequests   AiTriageResult[] @relation("triage_requester")
   evidence       IntelEvidence[]
   updates        IntelUpdate[]
   confirmations  IntelConfirmation[]
@@ -921,6 +924,7 @@ model IntelReport {
   shortLinks    IntelReport[]      @relation("short_link")
   broadcastLinks LiveBroadcast[]   @relation("broadcast_link")
   views         IntelView[]
+  aiTriageResults AiTriageResult[]
   category      IntelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   subcategory   IntelSubcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
   country       Country?           @relation(fields: [countryId], references: [id])
@@ -1655,4 +1659,62 @@ model CountryAccessPolicy {
   setBy   User?   @relation("policy_set_by", fields: [setById], references: [id], onDelete: SetNull)
 
   @@map("country_access_policies")
+}
+
+/// Intel AI (PROMPT 18) — assistant conversations. Messages carry the
+/// question, the composed answer, and the citation set the answer was
+/// built from — the audit trail for "what did the AI claim and on what
+/// evidence."
+enum AiMessageRole {
+  USER
+  ASSISTANT
+}
+
+model AiConversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  title     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages AiMessage[]
+
+  @@index([userId, updatedAt])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String        @id @default(uuid()) @db.Uuid
+  conversationId String        @map("conversation_id") @db.Uuid
+  role           AiMessageRole
+  content        String
+  /// Cited intel — [{ref, title, verificationStatus, at}] — the
+  /// retrievable basis for the answer.
+  citations      Json?         @db.JsonB
+  /// Scope/confidence/limitations/provider metadata for auditability.
+  meta           Json?         @db.JsonB
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+/// Stored output of an asynchronous AI triage run (outbox
+/// ai.triage.requested → analysis → here). Advisory payload only —
+/// never a verification verdict.
+model AiTriageResult {
+  id          String   @id @default(uuid()) @db.Uuid
+  reportId    String   @map("report_id") @db.Uuid
+  requestedBy String?  @map("requested_by") @db.Uuid
+  payload     Json     @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  report    IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  requester User?       @relation("triage_requester", fields: [requestedBy], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@map("ai_triage_results")
 }

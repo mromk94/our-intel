@@ -699,3 +699,55 @@ civilian (not military-surveillance aesthetic).
   401 bad token, participant_joined→count 12, egress_ended→replay_url.
 - Tests 143/143, API tsc + eslint, web next build, flutter analyze
   all clean. ffmpeg brew build still compiling (renditions path gated).
+
+## PROMPT 18 — Our Intel AI
+
+- **Provider abstraction** (`llm.provider.ts`): `LlmProvider` interface +
+  `LLM_PROVIDER` token. `ExtractiveLlmProvider` (default, deterministic,
+  in-process — answers assembled only from retrieved rows) and
+  `HttpLlmProvider` (OpenAI-compatible chat-completions; activated only
+  by AI_EXTERNAL_ENABLED + AI_LLM_BASE_URL/KEY/MODEL). External output is
+  post-validated — any cited ref not in the retrieved set discards the
+  response and falls back to extractive. Any provider failure falls back
+  too. Zero vendor SDK in app logic.
+- **Retrieval layer** (`retrieval.ts`): the ONLY path platform data
+  reaches AI. Hardwired `visibility=PUBLIC` +
+  `lifecycle∈PUBLISHED/UPDATED/CORRECTED` + diplomatic fence per viewer.
+  Geo resolution: locality → admin area → country (exact → prefix).
+  `LlmContext` is the privacy boundary — refs/titles/timestamps/status/
+  geo names only; no user identity, contact data or coordinates beyond
+  locality names ever cross.
+- **Assistant** (`assistant.service.ts`): `POST /v1/ai/assistant` — NL
+  intent parse (place, temporal today/yesterday/week/month/latest,
+  category lexicon, verification filters, OI-/INC- refs, question kind)
+  → access-filtered retrieval → cited answer. Responses carry
+  citations[], scope, window, verified/unverified counts, confidence,
+  limitations[], provider + echoed intent. Persisted in
+  ai_conversations/ai_messages for authed users (GET conversations,
+  GET conversations/:id); anonymous = stateless public-scope answers.
+- **Capabilities**: heuristic advisor extended with subcategory
+  suggestions (seeded-key lexicon); `GET /v1/ai/clusters` incident
+  clustering (same country+area+category within 72h, suggestion-only);
+  `POST /v1/ai/translate` (external-provider-gated, honest 503 when
+  unconfigured); analysis endpoint now returns suggestedSubcategoryKeys;
+  moderation assistance = analysis (duplicates/suspicious/evidence/
+  location consistency). Search assistance = the assistant itself.
+- **Async**: `POST /v1/ai/triage/:reportId` → outbox ai.triage.requested
+  → relay handler runs analysis → ai_triage_results row + AI_TRIAGE
+  notification (new NotificationKind). GET /v1/ai/triage/:reportId lists
+  stored results.
+- **Live E2E**: "What is happening in Lagos?" anon → diplomatic-fence
+  limitation (no leak); authed → cited OI-2026-0003 [disputed].
+  Disputed/verified filters restrict retrieval; Abuja/Lekki/Kano queries
+  resolve geo + honest no-data; INC-2026-0001 updates resolve incident
+  scope; translate→503; clusters→3 suggestion groups w/ verificationMix;
+  triage→stored result w/ subcategories + AI_TRIAGE notification.
+- **Web** `/ai` chat page (citation chips with verification colors,
+  limitations, provider badge, suggestion prompts, anon notice) in shell
+  secondary nav. **Mobile** `AiAssistantScreen` (chat bubbles, citation
+  chips → intel detail, suggestions) on route `/ai`.
+- Bug found live: publicRef passed into incident `id` UUID clause →
+  500; fixed via idOrPublicRef.
+- Tests 155/155, API tsc+eslint, web next build (/ai 2.17 kB), flutter
+  analyze all clean. ffmpeg still compiling; LiveKit media path still
+  needs a real deployment — both unchanged from P16/P17.

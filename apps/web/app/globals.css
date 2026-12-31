@@ -155,3 +155,50 @@ body {
   color: #fff; padding: 8px 10px;
 }
 .live-chat footer button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+
+/* Intel AI — assistant chat */
+.ai-root { display: flex; flex-direction: column; height: calc(100dvh - 56px); max-width: 760px; margin: 0 auto; padding: 16px; }
+.ai-head h1 { margin: 0; font-size: 22px; color: var(--oi-text-primary); }
+.ai-sub { margin: 4px 0 0; font-size: 13px; color: #9ca3af; }
+.ai-provider { margin-left: 8px; background: rgba(255,255,255,.1); padding: 2px 8px; border-radius: 10px; font-size: 11px; }
+.ai-note { font-size: 13px; color: #9ca3af; margin: 8px 0; }
+.ai-note a { color: #93c5fd; }
+.ai-msgs { flex: 1; overflow-y: auto; padding: 12px 0; }
+.ai-empty { text-align: center; color: #9ca3af; margin-top: 60px; }
+.ai-sugg { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
+.ai-sugg button {
+  background: #1f2937; color: #e5e7eb; border: 1px solid #374151;
+  border-radius: 16px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+}
+.ai-sugg button:hover { border-color: #2563eb; }
+.ai-msg { margin: 10px 0; max-width: 85%; }
+.ai-msg.user {
+  margin-left: auto; background: #2563eb; color: #fff;
+  border-radius: 14px 14px 4px 14px; padding: 10px 14px;
+}
+.ai-msg.bot {
+  background: #111827; border: 1px solid #1f2937; color: #e5e7eb;
+  border-radius: 14px 14px 14px 4px; padding: 12px 16px;
+}
+.ai-text p { margin: 0 0 6px; font-size: 14px; line-height: 1.5; }
+.ai-text p:last-child { margin-bottom: 0; }
+.ai-dim { color: #9ca3af; font-size: 13px; }
+.ai-cites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ai-cite {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px;
+  background: rgba(255,255,255,.08); color: #93c5fd; text-decoration: none;
+  padding: 3px 10px; border-radius: 12px;
+}
+.ai-cite .dot { width: 7px; height: 7px; border-radius: 50%; }
+.ai-limits { margin: 8px 0 0; padding-left: 18px; color: #fbbf24; font-size: 12px; }
+.ai-conf { display: block; margin-top: 8px; font-size: 11px; color: #6b7280; }
+.ai-input { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid #1f2937; }
+.ai-input input {
+  flex: 1; background: #1f2937; border: 1px solid #374151; border-radius: 10px;
+  color: #fff; padding: 10px 14px; font-size: 14px;
+}
+.ai-input button {
+  background: #2563eb; color: #fff; border: 0; border-radius: 10px;
+  padding: 10px 20px; font-weight: 600; cursor: pointer;
+}
+.ai-input button:disabled { opacity: .5; cursor: default; }

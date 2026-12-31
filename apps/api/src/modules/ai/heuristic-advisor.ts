@@ -5,6 +5,72 @@ import type {
   LocationConsistency, SuspiciousFlag, TextClassification,
 } from './ai-advisor';
 
+/** Subcategory keyword map — keyed by category key, values are
+ *  subcategory key → trigger terms. Mirrors seeded intel_subcategories. */
+const SUB_LEXICON: Record<string, Array<[string, string[]]>> = {
+  elections: [
+    ['voting', ['vote', 'voting', 'ballot', 'polling unit', 'accreditation']],
+    ['results', ['result', 'collation', 'declared', 'announced winner']],
+    ['irregularities', ['rigging', 'irregularit', 'vote buying', 'ballot snatch', 'intimidat']],
+    ['campaign', ['campaign', 'rally', 'candidate', 'manifesto']],
+  ],
+  security: [
+    ['crime', ['robber', 'theft', 'burglar', 'crime', 'assault']],
+    ['threats', ['threat', 'kidnap', 'abduct', 'ransom']],
+    ['military_movement', ['military', 'soldier', 'troop', 'convoy', 'checkpoint']],
+    ['unrest', ['unrest', 'clash', 'riot', 'violence', 'gunmen', 'shooting']],
+  ],
+  emergency: [
+    ['fire', ['fire', 'blaze', 'burning', 'inferno']],
+    ['medical', ['medical', 'hospital', 'ambulance', 'injur', 'casualt']],
+    ['rescue', ['rescue', 'trapped', 'collapsed building', 'evacuat']],
+    ['accident', ['accident', 'crash', 'collision', 'derail']],
+  ],
+  weather: [
+    ['storm', ['storm', 'wind', 'thunder', 'hail']],
+    ['flood', ['flood', 'flooding', 'submerged', 'overflow']],
+    ['heatwave', ['heatwave', 'heat', 'temperature']],
+    ['wildfire', ['wildfire', 'bush fire', 'forest fire']],
+  ],
+  infrastructure: [
+    ['power', ['power', 'electricity', 'blackout', 'grid', 'transformer']],
+    ['water', ['water', 'pipe burst', 'water main', 'borehole']],
+    ['telecom', ['telecom', 'network', 'fiber', 'internet', 'signal']],
+    ['buildings', ['building', 'bridge', 'dam', 'structure']],
+  ],
+  traffic: [
+    ['road_closure', ['road closure', 'closed', 'blocked road', 'diversion']],
+    ['accident', ['accident', 'crash', 'pileup', 'collision']],
+    ['transit_delay', ['transit', 'delay', 'gridlock', 'congestion']],
+  ],
+  public_activity: [
+    ['protest', ['protest', 'demonstration', 'march', 'picketing']],
+    ['gathering', ['gathering', 'crowd', 'assembly']],
+    ['event', ['event', 'concert', 'festival', 'match']],
+    ['celebration', ['celebration', 'parade', 'festival']],
+  ],
+  government: [
+    ['policy', ['policy', 'decree', 'legislation', 'regulation', 'ban']],
+    ['announcement', ['announcement', 'statement', 'briefing']],
+    ['officials', ['governor', 'minister', 'official', 'president', 'senator']],
+  ],
+  business: [
+    ['markets', ['market', 'trading', 'shares', 'naira', 'exchange rate']],
+    ['fuel_prices', ['fuel', 'petrol', 'diesel', 'pump price']],
+    ['strikes', ['strike', 'union', 'industrial action']],
+  ],
+  community: [
+    ['aid', ['aid', 'relief', 'donation', 'support']],
+    ['local_news', ['local news', 'community', 'neighborhood']],
+    ['services', ['service', 'clinic', 'school', 'utility']],
+  ],
+  environment: [
+    ['pollution', ['pollution', 'spill', 'toxic', 'emission', 'waste']],
+    ['wildlife', ['wildlife', 'poaching', 'forest']],
+    ['land_use', ['land use', 'deforestation', 'encroachment']],
+  ],
+};
+
 /**
  * Development-grade heuristic advisor — real, deterministic signals that
  * a real ML engine can later replace behind the same interface. Every
@@ -69,9 +135,12 @@ export class HeuristicAiAdvisor implements AiAdvisor {
       const matched = terms.filter((t) => text.includes(t));
       if (matched.length && (!best || matched.length > best[1].length)) best = [key, matched];
     }
-    if (!best) return { suggestedCategoryKey: null, confidence: 0, matchedTerms: [] };
+    if (!best) return { suggestedCategoryKey: null, suggestedSubcategoryKeys: [], confidence: 0, matchedTerms: [] };
+    const subs = SUB_LEXICON[best[0]] ?? [];
+    const matchedSubs = subs.filter(([, terms]) => terms.some((t) => text.includes(t))).map(([key]) => key);
     return {
       suggestedCategoryKey: best[0],
+      suggestedSubcategoryKeys: matchedSubs,
       confidence: Math.min(0.3 + best[1].length * 0.15, 0.9),
       matchedTerms: best[1],
     };

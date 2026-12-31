@@ -143,7 +143,8 @@ function makeRelay() {
   const diplomatic = { checkAccess: jest.fn().mockResolvedValue({ allowed: true }), restrictedCountryIds: jest.fn().mockResolvedValue([]) };
   const dispatch = { notify: jest.fn().mockResolvedValue({ id: 'n' }), deliverDue: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }) };
   const realtime = { emitToRoom: jest.fn(), emitToUser: jest.fn() };
-  const svc = new OutboxRelayService(prisma as never, diplomatic as never, dispatch as never, realtime as never);
+  const ai = { runTriage: jest.fn().mockResolvedValue({ resultId: 't1', publicRef: 'OI-2026-0001' }) };
+  const svc = new OutboxRelayService(prisma as never, diplomatic as never, dispatch as never, realtime as never, ai as never);
   return { svc, prisma, dispatch, realtime };
 }
 

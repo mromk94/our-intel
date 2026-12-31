@@ -909,3 +909,212 @@ class _ReplayPlayerState extends State<_ReplayPlayer> {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Intel AI assistant (PROMPT 18) — conversational intelligence queries.
+// Answers arrive with cited Intel refs; verified/unverified is always
+// distinguished. Conversation persists server-side when authenticated.
+// ---------------------------------------------------------------------------
+
+class AiAssistantScreen extends StatefulWidget {
+  const AiAssistantScreen({super.key});
+
+  @override
+  State<AiAssistantScreen> createState() => _AiAssistantScreenState();
+}
+
+class _AiAssistantScreenState extends State<AiAssistantScreen> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final List<Map<String, dynamic>> _messages = [];
+  String? _conversationId;
+  bool _sending = false;
+
+  static const _suggestions = [
+    "What's happening near me?",
+    'Summarize today\u2019s reports',
+    'Which reports are disputed?',
+    'Show me verified emergency reports',
+  ];
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send([String? preset]) async {
+    final q = (preset ?? _input.text).trim();
+    if (q.isEmpty || _sending) return;
+    setState(() {
+      _sending = true;
+      _input.clear();
+      _messages.add({'role': 'USER', 'content': q});
+      _messages.add({'role': 'ASSISTANT', 'pending': true});
+    });
+    final res = await AuthState.instance.call('POST', '/v1/ai/assistant', body: {
+      'question': q,
+      if (_conversationId != null) 'conversationId': _conversationId,
+    });
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _messages.removeLast();
+      final d = res.data;
+      if (res.ok && d is Map<String, dynamic>) {
+        _conversationId = d['conversationId'] as String? ?? _conversationId;
+        _messages.add({
+          'role': 'ASSISTANT',
+          'content': d['answer'] as String? ?? '',
+          'citations': d['citations'],
+          'confidence': d['confidence'],
+          'limitations': d['limitations'],
+        });
+      } else {
+        _messages.add({'role': 'ASSISTANT', 'content': res.error ?? 'Assistant unavailable'});
+      }
+    });
+    await Future.delayed(const Duration(milliseconds: 50));
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScreenScaffold(
+      title: 'Intel AI',
+      phase: ScreenPhase.ready,
+      child: Column(children: [
+        Expanded(
+          child: _messages.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(AppSpacing.s6),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    const Text('Ask about reports, places and incidents.\nEvery answer cites its Intel sources.',
+                        textAlign: TextAlign.center),
+                    const SizedBox(height: AppSpacing.s5),
+                    Wrap(spacing: AppSpacing.s2, runSpacing: AppSpacing.s2, alignment: WrapAlignment.center, children: [
+                      for (final s in _suggestions)
+                        FilterChipOi(label: s, active: false, onTap: () => _send(s)),
+                    ]),
+                  ]),
+                )
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(AppSpacing.s4),
+                  itemCount: _messages.length,
+                  itemBuilder: (_, i) => _AiBubble(m: _messages[i]),
+                ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.s4, AppSpacing.s2, AppSpacing.s4, AppSpacing.s3),
+            child: Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _input,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    hintText: 'Ask Intel AI…',
+                    counterText: '',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _send(),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.s2),
+              IconButton(
+                icon: const Icon(Icons.send),
+                onPressed: _sending ? null : () => _send(),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _AiBubble extends StatelessWidget {
+  const _AiBubble({required this.m});
+  final Map<String, dynamic> m;
+
+  static const _verifyColors = <String, Color>{
+    'VERIFIED': Color(0xFF34D399),
+    'CORROBORATED': Color(0xFF60A5FA),
+    'UNVERIFIED': Color(0xFF9CA3AF),
+    'DISPUTED': Color(0xFFFBBF24),
+    'FALSE_OR_RETRACTED': Color(0xFFF87171),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final isUser = m['role'] == 'USER';
+    if (m['pending'] == true) {
+      return const Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('Retrieving reports…',
+              style: TextStyle(color: Colors.grey, fontSize: 13)),
+        ),
+      );
+    }
+    final citations = (m['citations'] as List?)?.cast<Map>() ?? const [];
+    final limitations = (m['limitations'] as List?)?.cast<dynamic>() ?? const [];
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .82),
+        decoration: BoxDecoration(
+          color: isUser ? const Color(0xFF2563EB) : const Color(0xFF111827),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(m['content'] as String? ?? '',
+              style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.45)),
+          if (citations.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final c in citations)
+                  GestureDetector(
+                    onTap: () => context.push('/intel/${c['ref']}'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .10),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(
+                          width: 7, height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _verifyColors[c['verificationStatus']] ?? Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text('${c['ref']}',
+                            style: const TextStyle(color: Color(0xFF93C5FD), fontSize: 11)),
+                      ]),
+                    ),
+                  ),
+              ]),
+            ),
+          if (limitations.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('⚠ ${limitations.join(' ')}',
+                  style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11)),
+            ),
+        ]),
+      ),
+    );
+  }
+}

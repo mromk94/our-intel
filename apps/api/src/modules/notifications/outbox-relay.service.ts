@@ -3,6 +3,7 @@ import type { OutboxEvent, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
+import { AiService } from '../ai/ai.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationDispatchService } from './dispatch.service';
 
@@ -36,6 +37,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
     private readonly diplomatic: DiplomaticService,
     private readonly dispatch: NotificationDispatchService,
     private readonly realtime: RealtimeService,
+    private readonly ai: AiService,
   ) {
     this.handlers = {
       'intel.report.published': (e) => this.onReportPublished(e),
@@ -47,6 +49,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'social.follow.created': (e) => this.onFollow(e),
       'incident.resolved': (e) => this.onIncidentResolved(e),
       'moderation.content_reported': (e) => this.onContentReported(e),
+      'ai.triage.requested': (e) => this.onAiTriageRequested(e),
     };
   }
 
@@ -404,6 +407,24 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         targetType: (p.targetType as 'REPORT') ?? 'REPORT',
         targetId: p.targetId as string,
         dedupeKey: `mod:${evt.id}:${s.id}`,
+      });
+    }
+  }
+
+  /** Async AI triage — runs the advisory analysis off the request path,
+   *  stores the result, notifies the requester. Advisory only: nothing
+   *  here changes report state. */
+  private async onAiTriageRequested(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const requestedBy = (p.requestedBy as string) ?? null;
+    const { resultId, publicRef } = await this.ai.runTriage(evt.aggregateId, requestedBy);
+    if (requestedBy) {
+      await this.dispatch.notify({
+        userId: requestedBy, kind: 'AI_TRIAGE',
+        title: `AI triage ready — ${publicRef}`,
+        body: 'Advisory analysis complete. Suggestions only — human review decides.',
+        targetType: 'REPORT', targetId: evt.aggregateId,
+        dedupeKey: `aitriage:${resultId}:${requestedBy}`,
       });
     }
   }

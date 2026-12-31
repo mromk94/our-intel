@@ -31,6 +31,7 @@ abstract final class AppRoutes {
   static String searchResults(String q) => '/search/results?q=${Uri.encodeQueryComponent(q)}';
   static const trends = '/trends';
   static const live = '/live';
+  static const ai = '/ai';
   static const notifications = '/notifications';
   static const messages = '/messages';
   static const collections = '/collections';
@@ -106,6 +107,7 @@ final appRouter = GoRouter(
     ),
     GoRoute(path: AppRoutes.trends, builder: (_, __) => const TrendsScreen()),
     GoRoute(path: AppRoutes.live, builder: (_, __) => const LiveDiscoveryScreen()),
+    GoRoute(path: AppRoutes.ai, builder: (_, __) => const AiAssistantScreen()),
     GoRoute(
       path: '/live/:id',
       builder: (_, s) => LiveRoomScreen(broadcastId: s.pathParameters['id']!),

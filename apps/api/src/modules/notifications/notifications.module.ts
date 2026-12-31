@@ -5,8 +5,10 @@ import { NotificationsService } from './notifications.service';
 import { OutboxRelayService } from './outbox-relay.service';
 import { LogPushProvider, PUSH_PROVIDER } from './push.provider';
 import { RealtimeService } from '../realtime/realtime.service';
+import { AiModule } from '../ai/ai.module';
 
 @Module({
+  imports: [AiModule],
   controllers: [NotificationsController],
   providers: [
     NotificationsService,
