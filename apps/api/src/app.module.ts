@@ -6,6 +6,7 @@ import { configuration } from './config/configuration';
 import { validateEnv } from './config/env.validation';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
+import { MailModule } from './common/mail/mail.module';
 import { HealthModule } from './health/health.module';
 import { AppController } from './app.controller';
 import { AuthGuard } from './common/auth/auth.guard';
@@ -29,6 +30,8 @@ import { ModerationModule } from './modules/moderation/moderation.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AiModule } from './modules/ai/ai.module';
+import { DiplomaticModule } from './modules/diplomatic/diplomatic.module';
+import { ReputationModule } from './modules/reputation/reputation.module';
 
 @Module({
   imports: [
@@ -74,6 +77,7 @@ import { AiModule } from './modules/ai/ai.module';
     }),
     PrismaModule,
     RedisModule,
+    MailModule,
     HealthModule,
     AuthModule,
     UsersModule,
@@ -94,6 +98,8 @@ import { AiModule } from './modules/ai/ai.module';
     AnalyticsModule,
     AdminModule,
     AiModule,
+    DiplomaticModule,
+    ReputationModule,
   ],
   controllers: [AppController],
   providers: [

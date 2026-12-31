@@ -178,6 +178,30 @@ enum NotificationKind {
   INCIDENT
 }
 
+enum VerificationTokenKind {
+  EMAIL_VERIFY
+  PHONE_VERIFY
+  PASSWORD_RESET
+}
+
+/// Residency tiers for the diplomatic access layer — ordered weakest to
+/// strongest: UNDECLARED < TOURIST < RESIDENT < CITIZEN.
+enum ResidencyLevel {
+  UNDECLARED
+  TOURIST
+  RESIDENT
+  CITIZEN
+}
+
+enum ReputationEventKind {
+  ORIGINAL_REPORT
+  EVIDENCE_CONTRIBUTION
+  CORROBORATED_REPORT
+  VERIFIED_CONTRIBUTION
+  CORRECTION
+  MODERATION_ACTION
+}
+
 // ===========================================================================
 // IDENTITY
 // ===========================================================================
@@ -191,6 +215,11 @@ model User {
   role         UserRole   @default(USER)
   status       UserStatus @default(ACTIVE)
   locale       String     @default("en") @db.Char(5)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz
+  phoneVerifiedAt DateTime? @map("phone_verified_at") @db.Timestamptz
+  /// Account lockout — reset on successful login, locked after repeated failures.
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz
   createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz
@@ -224,6 +253,9 @@ model User {
   moderationActions ModerationAction[] @relation("moderator")
   contentReports ContentReport[]       @relation("reporter")
   auditLogs      AuditLog[]            @relation("actor")
+  verificationTokens VerificationToken[]
+  reputationEvents   ReputationEvent[]
+  accessPoliciesSet  CountryAccessPolicy[] @relation("policy_set_by")
 
   @@index([status])
   @@map("users")
@@ -236,6 +268,12 @@ model UserProfile {
   bio            String?
   avatarUrl      String?  @map("avatar_url")
   homeLocalityId String?  @map("home_locality_id") @db.Uuid
+  /// Declared home country — drives public profile display and the
+  /// diplomatic access layer.
+  countryId        String?         @map("country_id") @db.Uuid
+  residencyLevel   ResidencyLevel  @default(UNDECLARED) @map("residency_level")
+  /// Whether residency was verified by a trusted check (future prompt).
+  residencyVerified Boolean        @default(false) @map("residency_verified")
   isVerified     Boolean  @default(false) @map("is_verified")
   followerCount  Int      @default(0) @map("follower_count")
   followingCount Int      @default(0) @map("following_count")
@@ -246,6 +284,7 @@ model UserProfile {
 
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   homeLocality Locality? @relation(fields: [homeLocalityId], references: [id], onDelete: SetNull)
+  country      Country?  @relation(fields: [countryId], references: [id], onDelete: SetNull)
 
   @@map("user_profiles")
 }
@@ -257,11 +296,18 @@ model UserSession {
   tokenHash String    @unique @map("token_hash")
   ip        String?
   userAgent String?   @map("user_agent")
+  deviceId   String?  @map("device_id") @db.Uuid
+  deviceLabel String? @map("device_label")
+  /// Refresh-token rotation: when rotated, this points at the replacing
+  /// session. Reuse of a rotated token revokes the whole family.
+  replacedById String? @map("replaced_by_id") @db.Uuid
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
   expiresAt DateTime  @map("expires_at") @db.Timestamptz
   revokedAt DateTime? @map("revoked_at") @db.Timestamptz
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device UserDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([expiresAt])
@@ -276,7 +322,8 @@ model UserDevice {
   lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions UserSession[]
 
   @@unique([userId, pushToken], name: "user_push_token")
   @@index([userId])
@@ -368,6 +415,8 @@ model Country {
   incidents     Incident[]
   geoAliases    GeographicAlias[] @relation("country")
   geoBoundaries GeographicBoundary[] @relation("country")
+  profiles      UserProfile[]
+  accessPolicy  CountryAccessPolicy?
 
   @@map("countries")
 }
@@ -1068,4 +1117,66 @@ model Message {
 
   @@index([conversationId, createdAt])
   @@map("messages")
+}
+
+// ===========================================================================
+// VERIFICATION TOKENS / REPUTATION / DIPLOMATIC ACCESS (Prompt 06)
+// ===========================================================================
+
+/// One-time tokens for email verification, phone verification and password
+/// reset. Raw codes are never stored — SHA-256 hashes only.
+model VerificationToken {
+  id         String                @id @default(uuid()) @db.Uuid
+  userId     String                @map("user_id") @db.Uuid
+  kind       VerificationTokenKind
+  tokenHash  String                @unique @map("token_hash")
+  expiresAt  DateTime              @map("expires_at") @db.Timestamptz
+  consumedAt DateTime?             @map("consumed_at") @db.Timestamptz
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@map("verification_tokens")
+}
+
+/// Append-only reputation ledger — raw event categories feeding future
+/// reputation computation. NOT a public popularity score.
+model ReputationEvent {
+  id          String              @id @default(uuid()) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  kind        ReputationEventKind
+  /// What the event refers to (e.g. 'intel_report', 'intel_evidence').
+  subjectType String              @map("subject_type")
+  subjectId   String?             @map("subject_id") @db.Uuid
+  /// Signed weight hint for the future scoring engine (can be negative).
+  weight      Int                 @default(0)
+  note        String?
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@index([subjectType, subjectId])
+  @@map("reputation_events")
+}
+
+/// Diplomatic access control — per-country policy gating who may reach that
+/// country's protected data layers. Absent policy = open country.
+/// requiredResidency is the minimum tier any FOREIGN user must hold;
+/// nationalsExempt lets verified nationals bypass the foreign requirement.
+model CountryAccessPolicy {
+  id                String         @id @default(uuid()) @db.Uuid
+  countryId         String         @unique @map("country_id") @db.Uuid
+  requiredResidency ResidencyLevel @default(TOURIST) @map("required_residency")
+  nationalsExempt   Boolean        @default(true) @map("nationals_exempt")
+  note              String?
+  setById           String?        @map("set_by_id") @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  country Country @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  setBy   User?   @relation("policy_set_by", fields: [setById], references: [id], onDelete: SetNull)
+
+  @@map("country_access_policies")
 }

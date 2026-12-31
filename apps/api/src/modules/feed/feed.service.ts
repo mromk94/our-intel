@@ -2,21 +2,30 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
+import { DiplomaticService } from '../diplomatic/diplomatic.service';
 
 type Segment = 'global' | 'local' | 'following';
 
 @Injectable()
 export class FeedService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly diplomatic: DiplomaticService,
+  ) {}
 
   /** Segment-filtered report feed — real WHEREs against real tables. */
   async list(segment: Segment, q: CursorQueryDto & { adminAreaId?: string; countryId?: string; categoryId?: string }, viewer?: User) {
+    // Diplomatic layer — countries the viewer can't reach never appear.
+    const restricted = await this.diplomatic.restrictedCountryIds(viewer);
     const where: Prisma.IntelReportWhereInput = {
       lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
       visibility: 'PUBLIC',
       deletedAt: null,
-      ...(q.countryId ? { countryId: q.countryId } : {}),
       ...(q.categoryId ? { categoryId: q.categoryId } : {}),
+      countryId: {
+        ...(q.countryId ? { equals: q.countryId } : {}),
+        ...(restricted.length ? { notIn: restricted } : {}),
+      },
     };
 
     if (segment === 'local') {

@@ -1,7 +1,8 @@
-import { Controller, Delete, Param, Post } from '@nestjs/common';
+import { Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { CursorQueryDto } from '../../common/pagination/cursor';
 import { SocialService } from './social.service';
 
 @ApiTags('social')
@@ -11,7 +12,7 @@ export class SocialController {
   constructor(private readonly social: SocialService) {}
 
   @Post('follow/:userId')
-  @ApiOperation({ summary: 'Follow a user' })
+  @ApiOperation({ summary: 'Follow a user (idempotent; blocked pairs rejected)' })
   follow(@CurrentUser() user: User, @Param('userId') userId: string) {
     return this.social.follow(user.id, userId);
   }
@@ -23,7 +24,7 @@ export class SocialController {
   }
 
   @Post('block/:userId')
-  @ApiOperation({ summary: 'Block a user' })
+  @ApiOperation({ summary: 'Block a user — severs both follow edges' })
   block(@CurrentUser() user: User, @Param('userId') userId: string) {
     return this.social.block(user.id, userId);
   }
@@ -53,5 +54,51 @@ export class SocialController {
   @Delete('areas/:adminAreaId/follow')
   unfollowArea(@CurrentUser() user: User, @Param('adminAreaId') adminAreaId: string) {
     return this.social.unfollowArea(user.id, adminAreaId);
+  }
+
+  // ------------------------------------------------------------------
+  // lists
+  // ------------------------------------------------------------------
+
+  @Get('followers')
+  @ApiOperation({ summary: 'Your followers (cursor paginated)' })
+  myFollowers(@CurrentUser() user: User, @Query() q: CursorQueryDto) {
+    return this.social.followers(user.id, q);
+  }
+
+  @Get('followers/:userId')
+  @ApiOperation({ summary: 'A user\'s followers (cursor paginated)' })
+  userFollowers(@Param('userId') userId: string, @Query() q: CursorQueryDto) {
+    return this.social.followers(userId, q);
+  }
+
+  @Get('following')
+  @ApiOperation({ summary: 'Who you follow (cursor paginated)' })
+  myFollowing(@CurrentUser() user: User, @Query() q: CursorQueryDto) {
+    return this.social.following(user.id, q);
+  }
+
+  @Get('following/:userId')
+  @ApiOperation({ summary: 'Who a user follows (cursor paginated)' })
+  userFollowing(@Param('userId') userId: string, @Query() q: CursorQueryDto) {
+    return this.social.following(userId, q);
+  }
+
+  @Get('blocked')
+  @ApiOperation({ summary: 'Users you blocked' })
+  blocked(@CurrentUser() user: User, @Query() q: CursorQueryDto) {
+    return this.social.blocked(user.id, q);
+  }
+
+  @Get('muted')
+  @ApiOperation({ summary: 'Users you muted' })
+  muted(@CurrentUser() user: User, @Query() q: CursorQueryDto) {
+    return this.social.muted(user.id, q);
+  }
+
+  @Get('relationship/:userId')
+  @ApiOperation({ summary: 'Your edge state with another user (following/blocked/muted/followedBy)' })
+  relationship(@CurrentUser() user: User, @Param('userId') userId: string) {
+    return this.social.relationship(user.id, userId);
   }
 }

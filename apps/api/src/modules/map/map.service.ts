@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DiplomaticService } from '../diplomatic/diplomatic.service';
 
 /**
  * Map marker queries — reads ONLY public_location. The restricted_location
@@ -8,10 +9,15 @@ import { PrismaService } from '../../prisma/prisma.service';
  */
 @Injectable()
 export class MapService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly diplomatic: DiplomaticService,
+  ) {}
 
-  async markers(q: { minLng: string; minLat: string; maxLng: string; maxLat: string; categoryId?: string }) {
+  async markers(q: { minLng: string; minLat: string; maxLng: string; maxLat: string; categoryId?: string }, viewer?: User | null) {
     const bbox = `POLYGON((${q.minLng} ${q.minLat}, ${q.maxLng} ${q.minLat}, ${q.maxLng} ${q.maxLat}, ${q.minLng} ${q.maxLat}, ${q.minLng} ${q.minLat}))`;
+    // Diplomatic layer — restricted countries' markers never reach the viewer.
+    const restricted = await this.diplomatic.restrictedCountryIds(viewer ?? null);
     return this.prisma.$queryRaw<
       Array<{
         id: string;
@@ -36,6 +42,7 @@ export class MapService {
         AND r.visibility = 'PUBLIC'
         AND r.lifecycle IN ('PUBLISHED', 'UPDATED', 'CORRECTED')
         AND ST_Intersects(r.public_location, ST_GeogFromText(${bbox}))
+        ${restricted.length ? Prisma.sql`AND r.country_id NOT IN (${Prisma.join(restricted.map((c) => Prisma.sql`${c}::uuid`))})` : Prisma.empty}
         ${q.categoryId ? Prisma.sql`AND r.category_id = ${q.categoryId}::uuid` : Prisma.empty}
       ORDER BY r.published_at DESC
       LIMIT 500`;

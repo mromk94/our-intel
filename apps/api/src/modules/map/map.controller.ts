@@ -1,6 +1,8 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsNumberString, IsOptional, IsUUID } from 'class-validator';
+import type { User } from '@prisma/client';
+import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { MapService } from './map.service';
 
@@ -20,7 +22,7 @@ export class MapController {
   @Get('markers')
   @Public()
   @ApiOperation({ summary: 'Report markers inside a bounding box (public locations only)' })
-  markers(@Query() q: MarkersQueryDto) {
-    return this.map.markers(q);
+  markers(@Query() q: MarkersQueryDto, @CurrentUser() user?: User) {
+    return this.map.markers(q, user);
   }
 }

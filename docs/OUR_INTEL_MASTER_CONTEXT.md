@@ -20,8 +20,8 @@ civilian (not military-surveillance aesthetic).
 | 02     | Design system & brand                  | ✅ complete    |
 | 03     | UX & screen architecture               | ✅ complete    |
 | 04     | Backend + database schema              | ✅ complete    |
-| 05     | Geography engine                       | ⬜ next        |
-| 06     | Auth & profiles                        | ⬜             |
+| 05     | Geography engine                       | ✅ complete    |
+| 06     | Auth & profiles                        | ✅ complete    |
 | 07     | Intel reporting & composer             | ⬜             |
 | 08     | Feed & interactions                    | ⬜             |
 | 09     | Map & location intelligence            | ⬜             |
@@ -148,6 +148,33 @@ civilian (not military-surveillance aesthetic).
 - Unit tests 19/19 incl. `resolve.logic.spec.ts` (normalize + scoring +
   disambiguation). Lint + typecheck clean.
 - OpenAPI: 47 paths at `/api/docs` (`/api/docs-json`).
+
+## Prompt 06 verification evidence
+
+- Migration `identity_social_p06`: `verification_tokens`,
+  `reputation_events`, `country_access_policies` + user/profile/session
+  columns + 3 enums (VerificationTokenKind, ResidencyLevel,
+  ReputationEventKind).
+- Auth live via Mailpit: register → login → verify link extracted from the
+  real email (token `oi_v_…`); refresh rotation + **reuse detection** revokes
+  all sessions; phone codes (`devCode` in dev); recover/reset; session +
+  device management; scrypt hashing; failed-attempt lockout.
+- Social live: `/users/search` (private profiles excluded via two-query
+  approach — JSON-path `NOT` on nullable relation was broken); follow devuser;
+  followers/following cursor lists; counts maintained on `user_profiles`.
+- Reputation: `ORIGINAL_REPORT` recorded on intel post; `/reputation/me` +
+  `/me/recent` return category tallies only — no public score (per spec).
+- Diplomatic module live: admin set NG `requiredResidency=RESIDENT` →
+  UNDECLARED viewer gets 403 on `OI-2026-0001` and NG report filtered from
+  feed; nationals exempt. Admin CRUD on `country_access_policies` +
+  `/diplomatic/check/:iso2`.
+- Web: real login/register/verify/recover + `/profile` + followers/following
+  + `/u/[handle]` (follow/block); token in localStorage w/ auto-refresh on
+  401. `next build` clean, 25 routes.
+- Mobile: `app/api.dart` (ApiClient + AuthState via shared_preferences);
+  auth screens + profile/edit/followers/following/public-profile all wired.
+  `flutter analyze` clean, `flutter test` 1/1.
+- Tests 19/19; lint + typecheck clean across all workspaces.
 
 ## Prompt 03 verification evidence
 

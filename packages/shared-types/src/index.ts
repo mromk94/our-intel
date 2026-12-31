@@ -184,5 +184,31 @@ export const ReviewStatus = {
 } as const;
 export type ReviewStatus = (typeof ReviewStatus)[keyof typeof ReviewStatus];
 
+export const VerificationTokenKind = {
+  EmailVerify: 'EMAIL_VERIFY',
+  PhoneVerify: 'PHONE_VERIFY',
+  PasswordReset: 'PASSWORD_RESET',
+} as const;
+export type VerificationTokenKind = (typeof VerificationTokenKind)[keyof typeof VerificationTokenKind];
+
+/** Residency tiers for the diplomatic access layer — ordered weakest→strongest. */
+export const ResidencyLevel = {
+  Undeclared: 'UNDECLARED',
+  Tourist: 'TOURIST',
+  Resident: 'RESIDENT',
+  Citizen: 'CITIZEN',
+} as const;
+export type ResidencyLevel = (typeof ResidencyLevel)[keyof typeof ResidencyLevel];
+
+export const ReputationEventKind = {
+  OriginalReport: 'ORIGINAL_REPORT',
+  EvidenceContribution: 'EVIDENCE_CONTRIBUTION',
+  CorroboratedReport: 'CORROBORATED_REPORT',
+  VerifiedContribution: 'VERIFIED_CONTRIBUTION',
+  Correction: 'CORRECTION',
+  ModerationAction: 'MODERATION_ACTION',
+} as const;
+export type ReputationEventKind = (typeof ReputationEventKind)[keyof typeof ReputationEventKind];
+
 /** Runtime environments. */
 export type AppEnvironment = 'development' | 'staging' | 'production';

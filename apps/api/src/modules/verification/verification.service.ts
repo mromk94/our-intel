@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { VerificationStatus } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -10,7 +11,7 @@ export class VerificationService {
   private async reportOr404(reportId: string) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportId), deletedAt: null },
-      select: { id: true, verificationStatus: true },
+      select: { id: true, verificationStatus: true, authorId: true },
     });
     if (!report) throw new NotFoundException('Report not found');
     return report;
@@ -67,6 +68,27 @@ export class VerificationService {
           payload: { from: report.verificationStatus, to: toStatus, decidedBy: userId },
         },
       });
+      // Reputation ledger — corroboration credits the report author;
+      // a verify decision credits the reviewer's contribution record.
+      if (report.authorId) {
+        if (toStatus === 'CORROBORATED') {
+          await recordReputation(tx, {
+            userId: report.authorId, kind: 'CORROBORATED_REPORT',
+            subjectType: 'intel_report', subjectId: report.id,
+          });
+        } else if (toStatus === 'VERIFIED') {
+          await recordReputation(tx, {
+            userId: report.authorId, kind: 'CORROBORATED_REPORT',
+            subjectType: 'intel_report', subjectId: report.id, weight: 2,
+          });
+          if (userId !== report.authorId) {
+            await recordReputation(tx, {
+              userId, kind: 'VERIFIED_CONTRIBUTION',
+              subjectType: 'intel_report', subjectId: report.id,
+            });
+          }
+        }
+      }
       return decision;
     });
   }

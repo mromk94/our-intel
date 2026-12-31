@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, TargetType } from '@prisma/client';
+import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 
@@ -56,6 +57,14 @@ export class ModerationService {
           metadata: { caseId, reason: dto.reason ?? null },
         },
       });
+      // Moderation history lands on the sanctioned user's reputation ledger.
+      if (modCase.targetType === 'USER' && modCase.targetId) {
+        await recordReputation(tx, {
+          userId: modCase.targetId, kind: 'MODERATION_ACTION',
+          subjectType: 'moderation_case', subjectId: caseId,
+          weight: -1, note: `${dto.kind}: ${dto.reason ?? ''}`.slice(0, 300),
+        });
+      }
       return action;
     });
   }

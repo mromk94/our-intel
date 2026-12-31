@@ -27,6 +27,16 @@ export const configuration = () => ({
   aiEngine: {
     apiKey: process.env.AI_ENGINE_API_KEY ?? '',
   },
+  smtp: {
+    host: process.env.SMTP_HOST ?? 'localhost',
+    port: parseInt(process.env.SMTP_PORT ?? '1025', 10),
+    user: process.env.SMTP_USER ?? '',
+    password: process.env.SMTP_PASSWORD ?? '',
+    from: process.env.SMTP_FROM ?? 'no-reply@ourintel.local',
+  },
+  web: {
+    baseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
+  },
   logging: {
     level: process.env.LOG_LEVEL ?? 'info',
   },

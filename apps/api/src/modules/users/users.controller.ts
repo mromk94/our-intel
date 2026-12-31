@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import type { User } from '@prisma/client';
+import { IsEnum, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import type { ResidencyLevel, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
+import { CursorQueryDto } from '../../common/pagination/cursor';
 import { UsersService } from './users.service';
 
 class UpdateProfileDto {
@@ -11,6 +12,16 @@ class UpdateProfileDto {
   @IsOptional() @IsString() @MaxLength(500) bio?: string;
   @IsOptional() @IsString() avatarUrl?: string;
   @IsOptional() @IsUUID() homeLocalityId?: string;
+  @IsOptional() @IsUUID() countryId?: string;
+  @IsOptional() @IsEnum(['UNDECLARED', 'TOURIST', 'RESIDENT', 'CITIZEN']) residencyLevel?: ResidencyLevel;
+}
+
+class PrivacyDto {
+  @IsObject() privacy!: Record<string, unknown>;
+}
+
+class SearchQueryDto extends CursorQueryDto {
+  @IsString() @MinLength(1) q!: string;
 }
 
 @ApiTags('users')
@@ -25,11 +36,18 @@ export class UsersController {
     return this.users.me(user.id);
   }
 
+  @Get('search')
+  @Public()
+  @ApiOperation({ summary: 'Search users by handle/display name' })
+  search(@Query() q: SearchQueryDto, @CurrentUser() viewer?: User) {
+    return this.users.search(q.q, q, viewer);
+  }
+
   @Get(':handle')
   @Public()
   @ApiOperation({ summary: 'Public profile by handle' })
-  byHandle(@Param('handle') handle: string) {
-    return this.users.byHandle(handle);
+  byHandle(@Param('handle') handle: string, @CurrentUser() viewer?: User) {
+    return this.users.byHandle(handle, viewer);
   }
 
   @Patch('me')
@@ -37,5 +55,12 @@ export class UsersController {
   @ApiOperation({ summary: 'Update own profile' })
   updateMe(@CurrentUser() user: User, @Body() dto: UpdateProfileDto) {
     return this.users.updateProfile(user.id, dto);
+  }
+
+  @Patch('me/privacy')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update own privacy settings (merged patch)' })
+  updatePrivacy(@CurrentUser() user: User, @Body() dto: PrivacyDto) {
+    return this.users.updatePrivacy(user.id, dto.privacy);
   }
 }

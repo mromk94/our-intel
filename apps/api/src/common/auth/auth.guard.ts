@@ -22,12 +22,17 @@ export class AuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest();
     const header: string | undefined = request.headers['authorization'];
     const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
-    if (!token) throw new UnauthorizedException('Missing bearer token');
+
+    // Public routes: token is OPTIONAL — resolve it if present so handlers
+    // can still tell who is asking (e.g. diplomatic gating), never 401.
+    if (!token) {
+      if (isPublic) return true;
+      throw new UnauthorizedException('Missing bearer token');
+    }
 
     const tokenHash = createHash('sha256').update(token).digest('hex');
     const session = await this.prisma.userSession.findUnique({
@@ -35,14 +40,23 @@ export class AuthGuard implements CanActivate {
       include: { user: true },
     });
 
-    if (!session || session.revokedAt !== null || session.expiresAt <= new Date()) {
+    const valid =
+      session &&
+      session.revokedAt === null &&
+      session.expiresAt > new Date() &&
+      session.user.status === 'ACTIVE' &&
+      session.user.deletedAt === null;
+
+    if (!valid) {
+      if (isPublic) return true; // anonymous access is fine on public routes
       throw new UnauthorizedException('Invalid or expired session');
-    }
-    if (session.user.status !== 'ACTIVE' || session.user.deletedAt !== null) {
-      throw new UnauthorizedException('Account is not active');
     }
 
     request.user = session.user;
+    // Track real last-use for session/device management.
+    this.prisma.userSession
+      .update({ where: { id: session.id }, data: { lastUsedAt: new Date() } })
+      .catch(() => undefined);
     return true;
   }
 }

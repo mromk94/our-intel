@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { MediaKind } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -13,8 +14,15 @@ export class EvidenceService {
       select: { id: true },
     });
     if (!report) throw new NotFoundException('Report not found');
-    return this.prisma.intelEvidence.create({
-      data: { reportId: report.id, submitterId, kind: dto.kind, url: dto.url, note: dto.note },
+    return this.prisma.$transaction(async (tx) => {
+      const evidence = await tx.intelEvidence.create({
+        data: { reportId: report.id, submitterId, kind: dto.kind, url: dto.url, note: dto.note },
+      });
+      await recordReputation(tx, {
+        userId: submitterId, kind: 'EVIDENCE_CONTRIBUTION',
+        subjectType: 'intel_report', subjectId: report.id,
+      });
+      return evidence;
     });
   }
 

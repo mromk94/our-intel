@@ -5,8 +5,10 @@ import {
 } from '@nestjs/common';
 import { Prisma, type IntelReport, type User } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
+import { DiplomaticService } from '../diplomatic/diplomatic.service';
 import type { CreateIntelDto, UpdateIntelDto } from './intel.dto';
 
 const REPORT_SELECT = {
@@ -44,7 +46,10 @@ const REPORT_SELECT = {
 
 @Injectable()
 export class IntelService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly diplomatic: DiplomaticService,
+  ) {}
 
   /** Public feed rows — anonymous reports hide their author in output. */
   private present<T extends { anonymousDisplay: boolean }>(row: T): T {
@@ -92,6 +97,10 @@ export class IntelService {
           payload: { publicRef, authorId: user.id },
         },
       });
+      await recordReputation(tx, {
+        userId: user.id, kind: 'ORIGINAL_REPORT',
+        subjectType: 'intel_report', subjectId: id,
+      });
     });
     return this.findOne(id, user);
   }
@@ -133,6 +142,8 @@ export class IntelService {
     if (report.visibility !== 'PUBLIC' && report.authorId !== viewer?.id) {
       throw new ForbiddenException('This report is not public');
     }
+    // Diplomatic layer — restricted countries gate by residency tier.
+    await this.diplomatic.assertAccess(viewer, report.country?.id ?? null);
     return this.present(report);
   }
 
@@ -160,6 +171,10 @@ export class IntelService {
       });
       await tx.intelRevision.create({
         data: { reportId: existing.id, editorId: user.id, diff },
+      });
+      await recordReputation(tx, {
+        userId: user.id, kind: 'CORRECTION',
+        subjectType: 'intel_report', subjectId: existing.id,
       });
     });
     return this.findOne(existing.id, user);
