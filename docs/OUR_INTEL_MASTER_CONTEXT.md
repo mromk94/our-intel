@@ -160,6 +160,29 @@ civilian (not military-surveillance aesthetic).
   read-only at `GET /ai/analysis/:reportId` (staff); `sensitive` flag on
   elections/security/emergency — AI never mutates either status dimension.
   `common/rate-limit.ts` Redis fixed-window limiter (fail-open).
+- **Search, trends & Intel Pulse (Prompt 11):** `GET /search` — NL parse
+  strips trailing "in/around/near/at <place>" (resolved locality→area→country
+  precedence, exact then startsWith fuzzy) + temporal phrases
+  (today/yesterday/this week/last 24h) into `publishedAt` ranges; explicit
+  filters override NL-derived geo. Axes: keywords (title/description/
+  publicRef contains), people (handle/displayName), places, country/area/
+  locality, category+subcategory, date range, verification, incidentStatus —
+  all with diplomatic exclusion; response echoes `parsed` interpretation.
+  `GET /pulse` — hierarchical area summary (global→country→adminArea→
+  locality) w/ verification-status totals, last-24h incident counts,
+  category distribution, recent status changes (from verification_decisions),
+  and per-child report counts for drill-down (global scope lists only
+  countries with reports). `GET /trends` — raw-SQL ranked topics:
+  (fresh/weekly momentum) × ln(1+distinct_authors) × ln(1+reports) ×
+  (1 + 0.2·confirmations + 0.4·accepted_evidence), 1°-cell geographic
+  concentration, 7-day window, DISTINCT counts (join-safe), make_interval
+  parameterized window. `GET /pulse/summary` — extractive-only summary:
+  templated prose from real rows + generatedAt + dataFreshness(age) +
+  source refs + verified-vs-unverified split + honest limitations
+  (coverage fraction, evidence-light count, no-data). Web `/search`
+  (NL field + filter chips + reports/people/places) and `/trends`
+  (pulse stats, drill-down breadcrumb, ranked trends, lazy summary);
+  mobile `secondary.dart` SearchResults + Trends rewired to live API.
 
 ## Outstanding / known issues
 
@@ -369,6 +392,33 @@ civilian (not military-surveillance aesthetic).
   escalation, explain copy, appeal dedupe, sensitive-only escalation,
   double-resolve rejection). API tsc, eslint, `next build`, flutter
   analyze + test all clean.
+
+## Prompt 11 verification evidence
+
+- Search live: "Flooding in Lagos today" → parsed {keywords:"Flooding",
+  locality:Lagos (resolved), temporal:today w/ UTC range}; "road in Lagos"
+  → OI-2026-0003 (keyword+geo intersection); "larry" → user larryt;
+  verification=DISPUTED → only OI-2026-0003; empty `q=` → 400 (Length≥1).
+  Anonymous `in Nigeria` → 0 reports + resolved NG (diplomatic block).
+- Pulse live: global totals {3 reports, 1 unverified, 1 corroborated,
+  1 disputed}, categories Security/Traffic/General ×1, recentChanges from
+  verification_decisions (DISPUTED + CORROBORATED entries). Children:
+  global → [NG×2, US×1] only; NG → 37 states sorted Lagos-first(×1);
+  Lagos state → localities incl. Lagos CITY×1. Anon: NG scope → 404,
+  NG absent from global children.
+- Trends live: ranked [Security/Lagos 0.77 (1 rep,1 author,1 conf,1 ev),
+  Traffic 0.58, General/US] — DISTINCT-author dampening + evidence bonus
+  ordering verified; windowHours parameterized via make_interval.
+- Summary live (NG): extractive prose, generatedAt + 55-min freshness,
+  2 sources w/ report ids, verified-vs-unverified split, honest
+  limitations (empty when coverage complete).
+- Bugs found live: make_interval(hours=>bigint) doesn't exist → ::int
+  cast; global drill-down listed all 240 countries → now report-bearing
+  only. Spec caught: restricted early-return dropped resolvedPlace.
+- Tests 82/82 (search spec: NL parse/place precedence/temporal/explicit-
+  override/diplomatic; pulse spec: totals+drill, restricted scope,
+  DISTINCT/parameterization assertions, extractive limitations). API tsc,
+  eslint, next build, flutter analyze + test all clean.
 
 ## Prompt 03 verification evidence
 

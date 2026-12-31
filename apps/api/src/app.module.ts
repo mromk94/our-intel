@@ -20,6 +20,7 @@ import { CategoriesModule } from './modules/categories/categories.module';
 import { EvidenceModule } from './modules/evidence/evidence.module';
 import { VerificationModule } from './modules/verification/verification.module';
 import { IncidentsModule } from './modules/incidents/incidents.module';
+import { PulseModule } from './modules/pulse/pulse.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { SearchModule } from './modules/search/search.module';
 import { MapModule } from './modules/map/map.module';
@@ -90,6 +91,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     EvidenceModule,
     VerificationModule,
     IncidentsModule,
+    PulseModule,
     FeedModule,
     SearchModule,
     MapModule,
