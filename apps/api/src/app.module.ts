@@ -33,6 +33,7 @@ import { AiModule } from './modules/ai/ai.module';
 import { DiplomaticModule } from './modules/diplomatic/diplomatic.module';
 import { ReputationModule } from './modules/reputation/reputation.module';
 import { MediaModule } from './modules/media/media.module';
+import { InteractionsModule } from './modules/interactions/interactions.module';
 
 @Module({
   imports: [
@@ -102,6 +103,7 @@ import { MediaModule } from './modules/media/media.module';
     DiplomaticModule,
     ReputationModule,
     MediaModule,
+    InteractionsModule,
   ],
   controllers: [AppController],
   providers: [

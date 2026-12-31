@@ -31,8 +31,10 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
 
 const diplomatic = { assertAccess: jest.fn() };
 
+const interactions = { viewerState: jest.fn() };
+
 function svc(prisma: unknown) {
-  return new IntelService(prisma as never, diplomatic as never);
+  return new IntelService(prisma as never, diplomatic as never, interactions as never);
 }
 
 const baseDraft = {
@@ -135,8 +137,10 @@ describe('IntelService — draft & lifecycle guards', () => {
   it('author retract → RETRACTED, staff remove → REMOVED', async () => {
     const updateMock = jest.fn();
     const prisma = prismaWith({ ...baseDraft, lifecycle: 'PUBLISHED' });
-    prisma.$transaction = jest.fn((fn: (t: unknown) => unknown) =>
-      fn({ intelReport: { update: updateMock }, outboxEvent: { create: jest.fn() } }));
+    (prisma as { $transaction: unknown }).$transaction = jest.fn(
+      (fn: (t: unknown) => unknown) =>
+        fn({ intelReport: { update: updateMock }, outboxEvent: { create: jest.fn() } }),
+    );
 
     const admin = { id: 'admin-1', role: 'ADMIN' } as User;
     await svc(prisma).remove('r-1', user, 'changed my mind');

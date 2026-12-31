@@ -1,49 +1,298 @@
 'use client';
 
-import { use } from 'react';
-import { Button, CommentItem, LocationHeader, StatusIndicator, VerificationBadge } from '@our-intel/ui';
+import { use, useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Button, CommentItem, EmptyState, LocationHeader, StatusIndicator, VerificationBadge } from '@our-intel/ui';
+import type { CategoryKey } from '@our-intel/design-tokens';
+import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../../components/screen-stub';
+import { api, getToken } from '../../../../lib/api';
 
-/** Intel detail — full report with confirm/evidence/comment actions. */
+interface ReportDetail {
+  id: string;
+  publicRef: string;
+  reportType: string;
+  title?: string;
+  description: string;
+  addressText?: string;
+  verificationStatus: VerificationStatus;
+  incidentStatus?: IncidentStatus;
+  lifecycle: string;
+  publishedAt?: string;
+  anonymousDisplay?: boolean;
+  category?: { key: string; label: string };
+  subcategory?: { key: string; label: string };
+  country?: { iso2: string; name: string };
+  adminArea?: { name: string };
+  locality?: { name: string };
+  landmark?: { name: string };
+  author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
+  media?: { id: string; kind: string; url: string; thumbnailUrl?: string }[];
+  _count?: { confirmations: number; comments: number; updates: number };
+  viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean; confirmed: boolean };
+}
+
+interface ApiComment {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: { handle: string; profile?: { displayName?: string; avatarUrl?: string } };
+  _count?: { replies: number };
+  replies?: ApiComment[];
+}
+
+function relTime(iso?: string) {
+  if (!iso) return '';
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+const toCommentData = (c: ApiComment): import('@our-intel/ui').CommentData => ({
+  id: c.id,
+  author: {
+    name: c.author.profile?.displayName ?? `@${c.author.handle}`,
+    handle: c.author.handle,
+    avatarUrl: c.author.profile?.avatarUrl,
+  },
+  relativeTime: relTime(c.createdAt),
+  text: c.body,
+  replies: c.replies?.map(toCommentData),
+});
+
+/** Intel detail — full report, confirmation, evidence-weighted actions, comment thread. */
 export default function IntelDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
+  const [report, setReport] = useState<ReportDetail | null>(null);
+  const [comments, setComments] = useState<ApiComment[]>([]);
+  const [commentCursor, setCommentCursor] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const signedIn = typeof window !== 'undefined' && !!getToken();
+
+  useEffect(() => {
+    void (async () => {
+      const [r, c] = await Promise.all([
+        api.get<ReportDetail>(`/v1/intel/${id}`),
+        api.get<{ items: ApiComment[]; meta?: { nextCursor?: string | null } }>(`/v1/intel/${id}/comments`),
+      ]);
+      if (r.ok && r.data) setReport(r.data);
+      else setError(r.error ?? 'Report not found');
+      if (c.ok && c.data) {
+        setComments(c.data.items);
+        setCommentCursor(c.data.meta?.nextCursor ?? null);
+      }
+    })();
+  }, [id]);
+
+  const optimistic = useCallback(async (fn: () => Promise<{ ok: boolean }>, apply: () => void, undo: () => void) => {
+    apply();
+    const r = await fn();
+    if (!r.ok) undo();
+  }, []);
+
+  const viewer = report?.viewer;
+  const doAct = (action: 'react' | 'bookmark' | 'repost' | 'confirm') => {
+    if (!report || !signedIn) return;
+    const v = viewer ?? { reactions: [], reposted: false, bookmarked: false, confirmed: false };
+    const set = (patch: Partial<typeof v>) =>
+      setReport({ ...report, viewer: { ...v, ...patch } });
+
+    if (action === 'react') {
+      const active = v.reactions.includes('UPVOTE');
+      void optimistic(
+        () => (active ? api.del(`/v1/intel/${id}/reactions/UPVOTE`) : api.put(`/v1/intel/${id}/reactions/UPVOTE`)),
+        () => set({ reactions: active ? v.reactions.filter((k) => k !== 'UPVOTE') : [...v.reactions, 'UPVOTE'] }),
+        () => set({ reactions: v.reactions }),
+      );
+    } else if (action === 'bookmark' || action === 'repost') {
+      const key = action === 'bookmark' ? 'bookmarked' : 'reposted';
+      void optimistic(
+        () => (v[key] ? api.del(`/v1/intel/${id}/${action}`) : api.post(`/v1/intel/${id}/${action}`)),
+        () => set({ [key]: !v[key] }),
+        () => set({ [key]: v[key] }),
+      );
+    } else if (!v.confirmed) {
+      void optimistic(
+        async () => api.post(`/v1/verification/reports/${id}/confirm`),
+        () => set({ confirmed: true }),
+        () => set({ confirmed: false }),
+      );
+    }
+  };
+
+  const share = async () => {
+    const url = `${window.location.origin}/intel/${report?.publicRef ?? id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice('Share link copied');
+      setTimeout(() => setNotice(null), 2500);
+    } catch { /* clipboard unavailable */ }
+  };
+
+  const reportContent = async () => {
+    const reason = window.prompt('Report reason (SPAM, MISINFORMATION, HARASSMENT, ILLEGAL, GRAPHIC, OTHER):', 'OTHER');
+    if (!reason) return;
+    const r = await api.post(`/v1/intel/${id}/report`, { reason: reason.toUpperCase() });
+    setNotice(r.ok ? 'Reported to moderators — thank you' : (r.error ?? 'Report failed'));
+    setTimeout(() => setNotice(null), 3000);
+  };
+
+  const postComment = async () => {
+    const body = draft.trim();
+    if (!body) return;
+    const r = await api.post<ApiComment>(`/v1/intel/${id}/comments`, { body, parentId: replyTo ?? undefined });
+    if (r.ok && r.data) {
+      if (replyTo) {
+        // reply — append under its parent in the loaded tree
+        setComments((prev) => prev.map((c) =>
+          c.id === replyTo ? { ...c, replies: [...(c.replies ?? []), r.data!] } : c));
+      } else {
+        setComments((prev) => [r.data!, ...prev]);
+      }
+      setDraft('');
+      setReplyTo(null);
+    }
+  };
+
+  const loadMoreComments = async () => {
+    const r = await api.get<{ items: ApiComment[]; meta?: { nextCursor?: string | null } }>(
+      `/v1/intel/${id}/comments?cursor=${commentCursor}`,
+    );
+    if (r.ok && r.data) {
+      setComments((prev) => [...prev, ...r.data!.items]);
+      setCommentCursor(r.data.meta?.nextCursor ?? null);
+    }
+  };
+
+  if (error) {
+    return (
+      <ScreenStub title="Report" purpose="Full report view.">
+        <EmptyState icon="⚠" title="Couldn't load this report" body={error}
+          action={{ label: 'Back to feed', onPress: () => router.push('/') }} />
+      </ScreenStub>
+    );
+  }
+  if (!report) return <ScreenStub title="Report" purpose="Loading…"><p className="oi-caption">Loading report…</p></ScreenStub>;
+
+  const counts = report._count ?? { confirmations: 0, comments: 0, updates: 0 };
 
   return (
-    <ScreenStub title="Report" purpose={`Full report view — ${id}. Confirm, evidence, comment, save.`}>
+    <ScreenStub title="Report" purpose={`${report.publicRef} — full report, interactions and discussion.`}>
       <LocationHeader
-        countryCode="NG"
-        country="Nigeria"
-        region="Lagos"
-        locality="Alimosho"
-        category={{ key: 'elections', label: 'Election' }}
+        countryCode={report.country?.iso2 ?? 'UN'}
+        country={report.country?.name ?? 'Unknown'}
+        region={report.adminArea?.name}
+        locality={report.locality?.name}
+        landmark={report.landmark?.name}
+        category={report.category ? { key: report.category.key as CategoryKey, label: report.category.label } : undefined}
       />
-      <h2 className="oi-title" style={{ margin: 'var(--oi-space-4) 0 var(--oi-space-2)' }}>
-        INEC suspends collation in Lagos after ballot-snatching report
-      </h2>
-      <p className="oi-meta">Adaeze O. · 12m ago</p>
-      <div className="oi-row" style={{ margin: 'var(--oi-space-4) 0' }}>
-        <VerificationBadge status="VERIFIED" />
-        <StatusIndicator status="DEVELOPING" />
-      </div>
-      <p className="oi-body">
-        Multiple eyewitness reports describe armed men seizing ballot boxes in Alimosho. Officials
-        paused counting pending review. INEC has confirmed an incident report was filed at 14:20 WAT.
+
+      {report.title && (
+        <h2 className="oi-title" style={{ margin: 'var(--oi-space-4) 0 var(--oi-space-2)' }}>{report.title}</h2>
+      )}
+      <p className="oi-meta">
+        {report.author
+          ? <a href={`/u/${report.author.handle}`}>{report.author.profile?.displayName ?? `@${report.author.handle}`}</a>
+          : 'Anonymous report'}
+        {' · '}{relTime(report.publishedAt)}{' · '}{report.publicRef}
       </p>
-      <div className="oi-row" style={{ margin: 'var(--oi-space-5) 0' }}>
-        <Button>Confirm observation</Button>
-        <Button variant="secondary" iconLeft="📎">Add evidence</Button>
-        <Button variant="ghost">Save</Button>
+
+      <div className="oi-row" style={{ margin: 'var(--oi-space-4) 0' }}>
+        <VerificationBadge status={report.verificationStatus} />
+        {report.incidentStatus && <StatusIndicator status={report.incidentStatus} />}
       </div>
-      <p className="oi-meta">48 confirmations · 214 comments · 3 updates</p>
+
+      <p className="oi-body">{report.description}</p>
+      {report.addressText && <p className="oi-meta">📍 {report.addressText}</p>}
+
+      {report.media && report.media.length > 0 && (
+        <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-3)', margin: 'var(--oi-space-4) 0' }}>
+          {report.media.map((m) => m.kind === 'IMAGE' ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={m.id} src={m.url} alt="" loading="lazy"
+              style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300, objectFit: 'cover' }} />
+          ) : m.kind === 'VIDEO' ? (
+            <video key={m.id} src={m.url} controls style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300 }} />
+          ) : (
+            <audio key={m.id} src={m.url} controls />
+          ))}
+        </div>
+      )}
+
+      <div className="oi-row" style={{ margin: 'var(--oi-space-5) 0', flexWrap: 'wrap' }}>
+        <Button
+          onClick={() => doAct('confirm')}
+          disabled={!signedIn || viewer?.confirmed}
+          title={signedIn ? 'Evidence-weighted confirmation — not a like' : 'Sign in to confirm'}
+        >
+          {viewer?.confirmed ? '✓ Confirmed' : 'Confirm observation'}
+        </Button>
+        <Button variant="secondary" onClick={() => doAct('react')} disabled={!signedIn}>
+          {viewer?.reactions.includes('UPVOTE') ? '▲ Upvoted' : '▲ Upvote'}
+        </Button>
+        <Button variant="secondary" onClick={() => doAct('repost')} disabled={!signedIn}>
+          {viewer?.reposted ? '↻ Reposted' : '↻ Repost'}
+        </Button>
+        <Button variant="ghost" onClick={() => doAct('bookmark')} disabled={!signedIn}>
+          {viewer?.bookmarked ? '🔖 Saved' : '🔖 Save'}
+        </Button>
+        <Button variant="ghost" onClick={share}>🔗 Share</Button>
+        {signedIn && <Button variant="ghost" onClick={reportContent}>🚩 Report</Button>}
+      </div>
+      {notice && <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)' }}>{notice}</p>}
+      {!signedIn && <p className="oi-caption"><a href="/login">Sign in</a> to confirm, react, save or discuss.</p>}
+
+      <p className="oi-meta">
+        {counts.confirmations} confirmations · {counts.comments} comments · {counts.updates} updates
+      </p>
+
       <div style={{ marginTop: 'var(--oi-space-5)' }}>
-        <CommentItem
-          comment={{
-            id: 'c1',
-            author: { name: 'Chidi N.', handle: 'chidi' },
-            relativeTime: '8m ago',
-            text: 'Confirmed — was at PU 12-04. Materials arrived 90 minutes late.',
-          }}
-        />
+        {signedIn && (
+          <div style={{ marginBottom: 'var(--oi-space-4)' }}>
+            {replyTo && (
+              <p className="oi-caption">
+                Replying to a comment{' '}
+                <button className="oi-comment__action" onClick={() => setReplyTo(null)}>cancel</button>
+              </p>
+            )}
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Add context, corroboration or a correction…"
+              rows={3}
+              style={{
+                width: '100%', background: 'var(--oi-bg-secondary)', color: 'var(--oi-text-primary)',
+                border: '1px solid var(--oi-border-subtle)', borderRadius: 'var(--oi-radius-md)',
+                padding: 'var(--oi-space-3)', font: 'inherit', resize: 'vertical',
+              }}
+            />
+            <div style={{ textAlign: 'right', marginTop: 'var(--oi-space-2)' }}>
+              <Button variant="secondary" onClick={postComment} disabled={!draft.trim()}>
+                {replyTo ? 'Reply' : 'Comment'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {comments.map((c) => (
+          <CommentItem
+            key={c.id}
+            comment={toCommentData(c)}
+            onReply={signedIn ? (cid) => setReplyTo(cid) : undefined}
+          />
+        ))}
+        {comments.length === 0 && <p className="oi-caption">No comments yet — add corroboration or context.</p>}
+        {commentCursor && (
+          <div style={{ textAlign: 'center', padding: 'var(--oi-space-4)' }}>
+            <Button variant="ghost" onClick={loadMoreComments}>Load more comments</Button>
+          </div>
+        )}
       </div>
     </ScreenStub>
   );

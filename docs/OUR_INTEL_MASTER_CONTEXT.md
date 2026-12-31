@@ -105,6 +105,27 @@ civilian (not military-surveillance aesthetic).
   over-long needles and returns multiple candidates on ambiguity.
   Seed skips geography once GeoNames rows exist. Env knobs documented in
   the geography README (`GEO_DEEP`, `GEO_CITIES`, …).
+- **Identity/social/diplomatic (Prompt 06):** full auth lifecycle (register/
+  login/refresh-rotation w/ reuse revocation, email+phone verification via
+  Mailpit, recovery, session/device mgmt), profiles w/ privacy flags + public
+  whitelist select, follow/block/mute, reputation_events ledger (no public
+  score). `country_access_policies` + DiplomaticService gate intel reads —
+  feed filter + 403 on detail, verified live.
+- **Intel composer + media (Prompt 07):** draft/autosave/publish gate,
+  6-state lifecycle w/ revisions, categories admin, MinIO presigned-PUT
+  media pipeline w/ magic-byte sniffing + sharp variants. Web + mobile
+  composers wired. Live E2E pending Docker recovery.
+- **Feed + interactions (Prompt 08):** `reposts` model + migration
+  `social_interactions_p08`. InteractionsModule — threaded comments,
+  reactions (report+comment), reposts, bookmarks, content reports,
+  `viewerState`. FeedService rewrite — for-you raw-SQL ranked keyset
+  `(score,id)` cursor (freshness/importance/verification/followed/local/
+  credibility weights), following merges authored+reposted, blocked/muted/
+  blocked-by authors excluded, diplomatic `restrictedCountryIds` applied,
+  Redis 30s first-page cache, `sort=new` chronological fallback. Web feed +
+  intel detail (real comments/optimistic actions/share/report) + mobile
+  home (4 segments, pull-to-refresh, scroll load-more, optimistic actions)
+  + intel detail all wired to real API.
 
 ## Outstanding / known issues
 
@@ -210,6 +231,35 @@ civilian (not military-surveillance aesthetic).
 - **PENDING**: Docker Desktop daemon was unresponsive during this window —
   `migrate deploy`, MinIO boot, and the live publish/media E2E still need
   to run once it recovers.
+
+## Prompt 08 implementation notes (pending live verify)
+
+- `reposts` table (migration `social_interactions_p08` — apply on Docker
+  recovery, alongside the pending `intel_composer_p07`).
+- Interactions endpoints under `/v1`: `intel/:id/comments` (GET public /
+  POST auth), `comments/:id/replies`, PATCH+DELETE `comments/:id`
+  (author/staff), PUT+DELETE `intel/:id/reactions/:kind` +
+  `comments/:id/reactions/:kind`, POST+DELETE `intel/:id/repost` and
+  `/bookmark`, `GET /v1/bookmarks`, `POST intel/:id/report` +
+  `comments/:id/report`. `GET /intel/:id` returns `viewer` interaction
+  state when authenticated.
+- Feed: `GET /v1/feed/{for-you,following,local,global}` — `sort=new`
+  forces chronological; for-you default is ranked keyset SQL.
+  `countryId`/`adminAreaId`/`categoryId` filters on all segments.
+- Web feed page: 3 segments + Ranked/Latest toggle, cursor load-more,
+  refresh, optimistic react/confirm/repost/bookmark with snapshot
+  rollback. Intel detail: full report, media render, confirm/upvote/
+  repost/save/share/report + threaded comments with reply + load-more.
+- Mobile: home 4-segment TabBar w/ Ranked/Latest toggle, RefreshIndicator,
+  scroll-edge pagination, optimistic action row; intel detail wired the
+  same (confirm/evidence sheet/comments/share/report).
+- Unit tests 56/56 — +7 feed spec (exclusion, diplomatic, following OR
+  incl. reposts, ranked keyset order+cursor, sort=new bypass, anon display,
+  viewer stats) +6 interactions spec (repost gating/idempotency, unknown
+  kind, foreign parent, author/staff delete, 404s).
+- Lint + typecheck + `next build` + `flutter analyze`/`flutter test` clean.
+- **PENDING**: Docker still down — `migrate deploy` for both pending
+  migrations + live feed/interaction E2E.
 
 ## Prompt 03 verification evidence
 

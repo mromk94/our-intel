@@ -10,6 +10,7 @@ import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
+import { InteractionsService } from '../interactions/interactions.service';
 import type { CreateIntelDto, DraftIntelDto, UpdateIntelDto } from './intel.dto';
 
 const REPORT_SELECT = {
@@ -50,6 +51,7 @@ export class IntelService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly diplomatic: DiplomaticService,
+    private readonly interactions: InteractionsService,
   ) {}
 
   /** Public feed rows — anonymous reports hide their author in output. */
@@ -407,7 +409,11 @@ export class IntelService {
     }
     // Diplomatic layer — restricted countries gate by residency tier.
     await this.diplomatic.assertAccess(viewer, report.country?.id ?? null);
-    return this.present(report);
+    const out = this.present(report) as Record<string, unknown>;
+    if (viewer) {
+      out.viewer = await this.interactions.viewerState(report.id, viewer);
+    }
+    return out;
   }
 
   async update(id: string, user: User, dto: UpdateIntelDto) {

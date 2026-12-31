@@ -1,0 +1,278 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  ContentReportReason,
+  ReactionKind,
+  TargetType,
+  type User,
+} from '@prisma/client';
+import { idOrPublicRef } from '../../common/identifiers';
+import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
+import { recordReputation } from '../../common/reputation';
+import { PrismaService } from '../../prisma/prisma.service';
+
+const AUTHOR_MINI = {
+  id: true, handle: true,
+  profile: { select: { displayName: true, avatarUrl: true, isVerified: true } },
+} as const;
+
+@Injectable()
+export class InteractionsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private async reportUuid(idOrRef: string) {
+    const r = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(idOrRef), deletedAt: null },
+      select: { id: true },
+    });
+    if (!r) throw new NotFoundException('Report not found');
+    return r.id;
+  }
+
+  // ---- comments ------------------------------------------------------------
+
+  /** Top-level comments, each carrying reply count + first 2 replies. */
+  async comments(idOrRef: string, q: CursorQueryDto) {
+    const reportId = await this.reportUuid(idOrRef);
+    const page = await paginateById(this.prisma.comment, q, {
+      where: { reportId, parentId: null, status: 'VISIBLE', deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, body: true, createdAt: true, updatedAt: true,
+        author: { select: AUTHOR_MINI },
+        _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
+        replies: {
+          where: { status: 'VISIBLE', deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          take: 2,
+          select: {
+            id: true, body: true, createdAt: true,
+            author: { select: AUTHOR_MINI },
+          },
+        },
+      },
+    });
+    return { items: page.items, meta: { nextCursor: page.nextCursor } };
+  }
+
+  async replies(commentId: string, q: CursorQueryDto) {
+    const page = await paginateById(this.prisma.comment, q, {
+      where: { parentId: commentId, status: 'VISIBLE', deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true, body: true, createdAt: true, updatedAt: true,
+        author: { select: AUTHOR_MINI },
+      },
+    });
+    return { items: page.items, meta: { nextCursor: page.nextCursor } };
+  }
+
+  async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
+    const reportId = await this.reportUuid(idOrRef);
+    if (dto.parentId) {
+      const parent = await this.prisma.comment.findFirst({
+        where: { id: dto.parentId, reportId, status: 'VISIBLE', deletedAt: null },
+        select: { id: true },
+      });
+      if (!parent) throw new BadRequestException('Parent comment not found on this report');
+    }
+    const comment = await this.prisma.comment.create({
+      data: { reportId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body },
+      select: {
+        id: true, body: true, createdAt: true, parentId: true,
+        author: { select: AUTHOR_MINI },
+      },
+    });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'INTEL_REPORT',
+        aggregateId: reportId,
+        eventType: 'intel.comment.added',
+        payload: { commentId: comment.id, authorId: user.id, parentId: dto.parentId ?? null },
+      },
+    });
+    return comment;
+  }
+
+  async editComment(commentId: string, user: User, body: string) {
+    const c = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    if (!c || c.deletedAt) throw new NotFoundException('Comment not found');
+    if (c.authorId !== user.id) throw new ForbiddenException('Only the author can edit');
+    return this.prisma.comment.update({ where: { id: c.id }, data: { body } });
+  }
+
+  async deleteComment(commentId: string, user: User) {
+    const c = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    if (!c || c.deletedAt) throw new NotFoundException('Comment not found');
+    const isStaff = user.role === 'ADMIN' || user.role === 'MODERATOR';
+    if (c.authorId !== user.id && !isStaff) {
+      throw new ForbiddenException('Only the author or moderators can delete');
+    }
+    await this.prisma.comment.update({
+      where: { id: c.id },
+      data: { deletedAt: new Date(), status: 'REMOVED' },
+    });
+    return { id: c.id, deleted: true };
+  }
+
+  // ---- reactions -------------------------------------------------------------
+
+  async react(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User) {
+    if (!Object.values(ReactionKind).includes(kind)) {
+      throw new BadRequestException(`Unknown reaction kind '${kind}'`);
+    }
+    const targetId =
+      targetType === 'REPORT' ? await this.reportUuid(targetIdOrRef) : targetIdOrRef;
+    // Idempotent — unique(userId, targetType, targetId, kind).
+    await this.prisma.reaction.upsert({
+      where: {
+        userId_targetType_targetId_kind: { userId: user.id, targetType, targetId, kind },
+      },
+      create: { userId: user.id, targetType, targetId, kind },
+      update: {},
+    });
+    return { targetType, targetId, kind, active: true };
+  }
+
+  async unreact(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User) {
+    const targetId =
+      targetType === 'REPORT' ? await this.reportUuid(targetIdOrRef) : targetIdOrRef;
+    await this.prisma.reaction.deleteMany({
+      where: { userId: user.id, targetType, targetId, kind },
+    });
+    return { targetType, targetId, kind, active: false };
+  }
+
+  // ---- reposts -----------------------------------------------------------------
+
+  async repost(idOrRef: string, user: User) {
+    const reportId = await this.reportUuid(idOrRef);
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: reportId },
+      select: { authorId: true, lifecycle: true },
+    });
+    if (!report || !['PUBLISHED', 'UPDATED', 'CORRECTED'].includes(report.lifecycle)) {
+      throw new BadRequestException('Only published reports can be reposted');
+    }
+    await this.prisma.repost.upsert({
+      where: { userId_reportId: { userId: user.id, reportId } },
+      create: { userId: user.id, reportId },
+      update: {},
+    });
+    await recordReputation(this.prisma, {
+      userId: report.authorId ?? user.id,
+      kind: 'CORROBORATED_REPORT',
+      subjectType: 'intel_report',
+      subjectId: reportId,
+      note: 'repost',
+    });
+    return { reportId, reposted: true };
+  }
+
+  async unrepost(idOrRef: string, user: User) {
+    const reportId = await this.reportUuid(idOrRef);
+    await this.prisma.repost.deleteMany({ where: { userId: user.id, reportId } });
+    return { reportId, reposted: false };
+  }
+
+  // ---- bookmarks -----------------------------------------------------------------
+
+  async bookmark(idOrRef: string, user: User) {
+    const reportId = await this.reportUuid(idOrRef);
+    await this.prisma.bookmark.upsert({
+      where: { userId_reportId: { userId: user.id, reportId } },
+      create: { userId: user.id, reportId },
+      update: {},
+    });
+    return { reportId, bookmarked: true };
+  }
+
+  async unbookmark(idOrRef: string, user: User) {
+    const reportId = await this.reportUuid(idOrRef);
+    await this.prisma.bookmark.deleteMany({ where: { userId: user.id, reportId } });
+    return { reportId, bookmarked: false };
+  }
+
+  async myBookmarks(user: User, q: CursorQueryDto) {
+    const page = await paginateById(this.prisma.bookmark, q, {
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        createdAt: true,
+        report: {
+          select: {
+            id: true, publicRef: true, title: true, description: true,
+            verificationStatus: true, incidentStatus: true, publishedAt: true,
+            country: { select: { iso2: true, name: true } },
+            adminArea: { select: { name: true } },
+            category: { select: { key: true, label: true } },
+          },
+        },
+      },
+    });
+    return {
+      items: (page.items as unknown as Array<{ createdAt: Date; report: unknown }>).map((b) => ({
+        since: b.createdAt,
+        report: b.report,
+      })),
+      meta: { nextCursor: page.nextCursor },
+    };
+  }
+
+  // ---- content reports ------------------------------------------------------------
+
+  async reportContent(
+    targetType: TargetType,
+    idOrRef: string,
+    dto: { reason: ContentReportReason; detail?: string },
+    user: User,
+  ) {
+    const targetId = targetType === 'REPORT' ? await this.reportUuid(idOrRef) : idOrRef;
+    const row = await this.prisma.contentReport.create({
+      data: {
+        reporterId: user.id, targetType, targetId,
+        reason: dto.reason, detail: dto.detail ?? null,
+      },
+    });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'CONTENT_REPORT',
+        aggregateId: row.id,
+        eventType: 'moderation.content_reported',
+        payload: { targetType, targetId, reason: dto.reason },
+      },
+    });
+    return { id: row.id, status: 'OPEN' };
+  }
+
+  /**
+   * The viewer's own interaction state on a report — drives optimistic UI.
+   */
+  async viewerState(reportId: string, user: User) {
+    const [reactions, repost, bookmark, confirmation] = await Promise.all([
+      this.prisma.reaction.findMany({
+        where: { userId: user.id, targetType: 'REPORT', targetId: reportId },
+        select: { kind: true },
+      }),
+      this.prisma.repost.findUnique({
+        where: { userId_reportId: { userId: user.id, reportId } },
+      }),
+      this.prisma.bookmark.findUnique({
+        where: { userId_reportId: { userId: user.id, reportId } },
+      }),
+      this.prisma.intelConfirmation.findUnique({
+        where: { reportId_userId: { reportId, userId: user.id } },
+      }),
+    ]);
+    return {
+      reactions: reactions.map((r) => r.kind),
+      reposted: !!repost,
+      bookmarked: !!bookmark,
+      confirmed: !!confirmation,
+    };
+  }
+}

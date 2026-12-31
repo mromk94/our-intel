@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/api.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/theme.dart';
 import '../design_system/tokens.dart';
 
-/// Intel detail — the full report view. Actions per journeys: confirm
-/// observation, add supporting evidence, comment, save, watch updates.
+/// Intel detail — real report, evidence-weighted confirm, reactions,
+/// repost/bookmark, share link, and a threaded comment composer.
 class IntelDetailScreen extends StatefulWidget {
   const IntelDetailScreen({super.key, required this.intelId});
 
@@ -19,25 +21,148 @@ class IntelDetailScreen extends StatefulWidget {
 }
 
 class _IntelDetailScreenState extends State<IntelDetailScreen> {
-  bool _saved = false;
-  bool _confirmed = false;
+  Map<String, dynamic>? _report;
+  final List<Map<String, dynamic>> _comments = [];
+  String? _commentCursor;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = await AuthState.instance.call('GET', '/v1/intel/${widget.intelId}');
+    final c = await AuthState.instance
+        .call('GET', '/v1/intel/${widget.intelId}/comments');
+    if (!mounted) return;
+    setState(() {
+      if (r.ok) {
+        _report = r.data as Map<String, dynamic>;
+      } else {
+        _error = r.error;
+      }
+      if (c.ok) {
+        final data = c.data as Map<String, dynamic>;
+        _comments.addAll((data['items'] as List).cast<Map<String, dynamic>>());
+        _commentCursor = data['meta']?['nextCursor'] as String?;
+      }
+    });
+  }
+
+  Future<void> _act(String action) async {
+    final report = _report!;
+    final viewer = Map<String, dynamic>.from(
+        (report['viewer'] as Map?)?.cast<String, dynamic>() ??
+            {'reactions': <dynamic>[], 'reposted': false, 'bookmarked': false, 'confirmed': false});
+    final snapshot = Map<String, dynamic>.from(report);
+    final id = widget.intelId;
+
+    void apply(void Function() fn) => setState(() {
+          fn();
+          report['viewer'] = viewer;
+        });
+
+    if (action == 'react') {
+      final active = (viewer['reactions'] as List? ?? []).contains('UPVOTE');
+      apply(() => viewer['reactions'] = active ? <dynamic>[] : ['UPVOTE']);
+      final r = await AuthState.instance
+          .call(active ? 'DELETE' : 'PUT', '/v1/intel/$id/reactions/UPVOTE');
+      if (!r.ok && mounted) setState(() => report.addAll(snapshot));
+    } else if (action == 'bookmark' || action == 'repost') {
+      final key = '${action}ed';
+      final was = viewer[key] == true;
+      apply(() => viewer[key] = !was);
+      final r = await AuthState.instance
+          .call(was ? 'DELETE' : 'POST', '/v1/intel/$id/$action');
+      if (!r.ok && mounted) setState(() => report.addAll(snapshot));
+    } else if (action == 'confirm' && viewer['confirmed'] != true) {
+      apply(() => viewer['confirmed'] = true);
+      final r = await AuthState.instance
+          .call('POST', '/v1/verification/reports/$id/confirm');
+      if (!r.ok && mounted) setState(() => report.addAll(snapshot));
+    }
+  }
+
+  Future<void> _postComment(String body, {String? parentId}) async {
+    final r = await AuthState.instance.call('POST', '/v1/intel/${widget.intelId}/comments',
+        body: {'body': body, if (parentId != null) 'parentId': parentId});
+    if (r.ok && mounted) {
+      setState(() => _comments.insert(0, r.data as Map<String, dynamic>));
+    } else if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(r.error ?? 'Comment failed')));
+    }
+  }
+
+  Future<void> _share() async {
+    final ref = _report?['publicRef'] ?? widget.intelId;
+    await Clipboard.setData(ClipboardData(text: '/intel/$ref'));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Share link copied')));
+    }
+  }
+
+  Future<void> _reportContent() async {
+    final r = await AuthState.instance
+        .call('POST', '/v1/intel/${widget.intelId}/report', body: {'reason': 'OTHER'});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(r.ok ? 'Reported to moderators' : (r.error ?? 'Failed'))));
+    }
+  }
+
+  String _rel(String? iso) {
+    if (iso == null) return '';
+    final s = DateTime.now().difference(DateTime.parse(iso)).inSeconds;
+    if (s < 60) return '${s}s ago';
+    if (s < 3600) return '${s ~/ 60}m ago';
+    if (s < 86400) return '${s ~/ 3600}h ago';
+    return '${s ~/ 86400}d ago';
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final signedIn = AuthState.instance.signedIn;
+
+    if (_error != null) {
+      return ScreenScaffold(
+        title: 'Report',
+        child: EmptyView(icon: Icons.error_outline, title: "Couldn't load this report",
+            body: _error!, actionLabel: 'Retry', onAction: _load),
+      );
+    }
+    if (_report == null) {
+      return const ScreenScaffold(title: 'Report', child: Center(child: CircularProgressIndicator()));
+    }
+
+    final r = _report!;
+    final country = r['country'] as Map? ?? {};
+    final area = r['adminArea'] as Map? ?? {};
+    final locality = r['locality'] as Map? ?? {};
+    final landmark = r['landmark'] as Map? ?? {};
+    final category = r['category'] as Map? ?? {};
+    final author = r['author'] as Map?;
+    final counts = r['_count'] as Map? ?? {};
+    final media = (r['media'] as List?) ?? [];
+    final viewer = (r['viewer'] as Map?) ?? {};
+    final confirmed = viewer['confirmed'] == true;
+
     return ScreenScaffold(
       title: 'Report',
       actions: [
         IconButton(
-          icon: Icon(_saved ? Icons.bookmark : Icons.bookmark_outline),
-          tooltip: _saved ? 'Saved to collection' : 'Save report',
-          onPressed: () => setState(() => _saved = !_saved),
+          icon: Icon(viewer['bookmarked'] == true ? Icons.bookmark : Icons.bookmark_outline),
+          tooltip: 'Save report',
+          onPressed: signedIn ? () => _act('bookmark') : null,
         ),
-        IconButton(
-          icon: const Icon(Icons.share_outlined),
-          tooltip: 'Share',
-          onPressed: () {},
-        ),
+        IconButton(icon: const Icon(Icons.share_outlined), tooltip: 'Share', onPressed: _share),
+        if (signedIn)
+          IconButton(icon: const Icon(Icons.flag_outlined), tooltip: 'Report content',
+              onPressed: _reportContent),
         IconButton(
           icon: const Icon(Icons.history),
           tooltip: 'Timeline',
@@ -47,70 +172,118 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
       child: ListView(
         padding: const EdgeInsets.all(AppSpacing.s5),
         children: [
-          const LocationHeader(
-            countryCode: 'NG',
-            country: 'Nigeria',
-            region: 'Lagos',
-            locality: 'Alimosho',
-            categoryLabel: 'Election',
-            categoryKey: 'elections',
+          LocationHeader(
+            countryCode: (country['iso2'] ?? 'UN') as String,
+            country: (country['name'] ?? 'Unknown') as String,
+            region: area['name'] as String?,
+            locality: locality['name'] as String?,
+            landmark: landmark['name'] as String?,
+            categoryLabel: category['label'] as String?,
+            categoryKey: category['key'] as String?,
           ),
           const SizedBox(height: AppSpacing.s4),
+          if (r['title'] != null) ...[
+            Text(r['title'] as String, style: AppTypography.titleScreen),
+            const SizedBox(height: AppSpacing.s3),
+          ],
           Text(
-            'INEC suspends collation in Lagos after ballot-snatching report',
-            style: AppTypography.titleScreen,
+            '${author == null ? 'Anonymous report' : ((author['profile'] as Map?)?['displayName'] ?? '@${author['handle']}')}'
+            ' · ${_rel((r['publishedAt'] ?? r['createdAt']) as String?)} · ${r['publicRef']}',
+            style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant),
           ),
-          const SizedBox(height: AppSpacing.s3),
-          Text('Adaeze O. · 12m ago',
-              style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant)),
           const SizedBox(height: AppSpacing.s4),
-          const Wrap(
+          Wrap(
             spacing: AppSpacing.s3,
             children: [
-              VerificationBadge(status: 'verified'),
-              StatusIndicator(status: 'developing'),
+              VerificationBadge(status: (r['verificationStatus'] as String?)?.toLowerCase() ?? 'unverified'),
+              if (r['incidentStatus'] != null)
+                StatusIndicator(status: (r['incidentStatus'] as String).toLowerCase()),
             ],
           ),
           const SizedBox(height: AppSpacing.s5),
-          const Text(
-            'Multiple eyewitness reports describe armed men seizing ballot '
-            'boxes in Alimosho. Officials paused counting pending review. '
-            'INEC has confirmed an incident report was filed at 14:20 WAT.',
-            style: AppTypography.body,
-          ),
+          Text((r['description'] ?? '') as String, style: AppTypography.body),
+          if (r['addressText'] != null)
+            Text('📍 ${r['addressText']}', style: AppTypography.meta),
+          for (final m in media) ...[
+            const SizedBox(height: AppSpacing.s4),
+            if (m['kind'] == 'IMAGE')
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+                child: Image.network((m['url'] ?? m['thumbnailUrl']) as String,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+              )
+            else
+              Text('🎬 Media attached (${m['kind']})', style: AppTypography.meta),
+          ],
           const SizedBox(height: AppSpacing.s6),
-          _actionRow(context),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: signedIn && !confirmed ? () => _act('confirm') : null,
+                  icon: Icon(confirmed ? Icons.check_circle : Icons.check_circle_outline, size: 18),
+                  label: Text(confirmed ? 'Confirmed' : 'Confirm'),
+                  style: ElevatedButton.styleFrom(backgroundColor: confirmed ? scheme.secondary : null),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.s3),
+              OutlinedButton.icon(
+                onPressed: signedIn ? () => _showEvidenceSheet(context) : null,
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                label: const Text('Evidence'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.s3),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: signedIn ? () => _act('react') : null,
+                icon: Icon(
+                    (viewer['reactions'] as List? ?? []).contains('UPVOTE')
+                        ? Icons.thumb_up : Icons.thumb_up_outlined,
+                    size: 16),
+                label: const Text('Upvote'),
+              ),
+              TextButton.icon(
+                onPressed: signedIn ? () => _act('repost') : null,
+                icon: Icon(viewer['reposted'] == true ? Icons.repeat_on : Icons.repeat, size: 16),
+                label: const Text('Repost'),
+              ),
+            ],
+          ),
           const Divider(height: AppSpacing.s8),
-          Text('48 confirmations · 214 comments · 3 updates',
-              style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant)),
+          Text(
+            '${counts['confirmations'] ?? 0} confirmations · ${counts['comments'] ?? 0} comments · ${counts['updates'] ?? 0} updates',
+            style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant),
+          ),
           const SizedBox(height: AppSpacing.s4),
-          const _CommentComposer(),
+          if (signedIn)
+            _CommentComposer(onPost: _postComment)
+          else
+            Text('Sign in to confirm, react or discuss.', style: AppTypography.meta),
+          const SizedBox(height: AppSpacing.s4),
+          for (final c in _comments) _CommentTile(comment: c, rel: _rel),
+          if (_comments.isEmpty)
+            Text('No comments yet — add corroboration or context.', style: AppTypography.meta),
+          if (_commentCursor != null)
+            TextButton(
+              onPressed: () async {
+                final res = await AuthState.instance.call('GET',
+                    '/v1/intel/${widget.intelId}/comments?cursor=$_commentCursor');
+                if (res.ok && mounted) {
+                  final data = res.data as Map<String, dynamic>;
+                  setState(() {
+                    _comments.addAll((data['items'] as List).cast<Map<String, dynamic>>());
+                    _commentCursor = data['meta']?['nextCursor'] as String?;
+                  });
+                }
+              },
+              child: const Text('Load more comments'),
+            ),
         ],
       ),
-    );
-  }
-
-  Widget _actionRow(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Expanded(
-          child: ElevatedButton.icon(
-            onPressed: () => setState(() => _confirmed = !_confirmed),
-            icon: Icon(_confirmed ? Icons.check_circle : Icons.check_circle_outline, size: 18),
-            label: Text(_confirmed ? 'Confirmed' : 'Confirm'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _confirmed ? scheme.secondary : null,
-            ),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.s3),
-        OutlinedButton.icon(
-          onPressed: () => _showEvidenceSheet(context),
-          icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-          label: const Text('Evidence'),
-        ),
-      ],
     );
   }
 
@@ -146,8 +319,42 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
   }
 }
 
+class _CommentTile extends StatelessWidget {
+  const _CommentTile({required this.comment, required this.rel});
+
+  final Map<String, dynamic> comment;
+  final String Function(String?) rel;
+
+  @override
+  Widget build(BuildContext context) {
+    final author = comment['author'] as Map? ?? {};
+    final name = (author['profile'] as Map?)?['displayName'] ?? '@${author['handle']}';
+    final replies = (comment['replies'] as List?) ?? [];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.s3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$name · ${rel(comment['createdAt'] as String?)}', style: AppTypography.meta),
+          Text((comment['body'] ?? '') as String, style: AppTypography.bodySmall),
+          for (final rep in replies)
+            Padding(
+              padding: const EdgeInsets.only(left: AppSpacing.s5, top: AppSpacing.s2),
+              child: Text(
+                '${((rep['author'] as Map?)?['profile'] as Map?)?['displayName'] ?? '@${rep['author']?['handle']}'}: ${rep['body']}',
+                style: AppTypography.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CommentComposer extends StatefulWidget {
-  const _CommentComposer();
+  const _CommentComposer({required this.onPost});
+
+  final Future<void> Function(String body, {String? parentId}) onPost;
 
   @override
   State<_CommentComposer> createState() => _CommentComposerState();
@@ -175,10 +382,10 @@ class _CommentComposerState extends State<_CommentComposer> {
         IconButton(
           icon: const Icon(Icons.send),
           onPressed: () {
-            if (_controller.text.trim().isEmpty) return;
+            final body = _controller.text.trim();
+            if (body.isEmpty) return;
             _controller.clear();
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('Comment posted')));
+            widget.onPost(body);
           },
         ),
       ],

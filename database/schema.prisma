@@ -243,6 +243,7 @@ model User {
   comments       Comment[]
   reactions      Reaction[]
   bookmarks      Bookmark[]
+  reposts        Repost[]
   collections    Collection[]
   notifications  Notification[]
   messagesSent   Message[]      @relation("sender")
@@ -660,6 +661,7 @@ model IntelReport {
   incidents     IncidentReport[]
   comments      Comment[]
   bookmarks     Bookmark[]
+  reposts       Repost[]
   collectionItems CollectionItem[]
   reviews       VerificationReview[]
   decisions     VerificationDecision[]
@@ -775,6 +777,22 @@ model IntelTag {
   @@unique([reportId, name])
   @@index([name])
   @@map("intel_tags")
+}
+
+/// Share into followers' feeds — deduplicated by unique(userId, reportId).
+model Repost {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reportId])
+  @@index([reportId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("reposts")
 }
 
 // ===========================================================================
