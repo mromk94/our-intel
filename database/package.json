@@ -9,6 +9,7 @@
     "migrate:deploy": "dotenv -e ../.env -- prisma migrate deploy",
     "migrate:status": "dotenv -e ../.env -- prisma migrate status",
     "seed": "dotenv -e ../.env -- tsx seeds/seed.ts",
+    "import:geo": "dotenv -e ../.env -- tsx geography/import-geonames.ts",
     "studio": "dotenv -e ../.env -- prisma studio"
   },
   "dependencies": {

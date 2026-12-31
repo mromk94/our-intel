@@ -59,6 +59,13 @@ async function seedCategories() {
 }
 
 async function seedGeography() {
+  // If the GeoNames pipeline (npm run import:geo) already populated
+  // reference data, hand-maintained rows would only duplicate it.
+  const imported = await prisma.locality.count({ where: { geonameId: { not: null } } });
+  if (imported > 0) {
+    console.log('[seed] geography: GeoNames data present — skipping manual slice');
+    return;
+  }
   for (const c of COUNTRIES) {
     await prisma.country.upsert({
       where: { iso2: c.iso2 },

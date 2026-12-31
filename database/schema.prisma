@@ -348,8 +348,15 @@ model Country {
   iso2         String   @unique @db.Char(2)
   iso3         String   @unique @db.Char(3)
   numericCode  String?  @unique @db.Char(3) @map("numeric_code")
+  /// External source ID — GeoNames geonameid; keeps imports idempotent.
+  geonameId    Int?     @unique @map("geoname_id")
   name         String
   officialName String?  @map("official_name")
+  continent    String?  @db.Char(2)
+  capital      String?
+  population   Int?
+  /// ISO 639 language codes spoken/official in this country.
+  languages    String[] @default([])
   isActive     Boolean  @default(true) @map("is_active")
   boundary     Unsupported("geography(MultiPolygon, 4326)")?
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -371,9 +378,13 @@ model AdministrativeArea {
   id        String  @id @default(uuid()) @db.Uuid
   countryId String  @map("country_id") @db.Uuid
   parentId  String? @map("parent_id") @db.Uuid
+  geonameId Int?    @unique @map("geoname_id")
   level     Int     @default(1)
   name      String
   code      String?
+  /// ISO 3166-2 subdivision code where published (e.g. "NG-LA").
+  isoCode    String? @map("iso_code")
+  population Int?
   boundary  Unsupported("geography(MultiPolygon, 4326)")?
   center    Unsupported("geography(Point, 4326)")?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -400,8 +411,15 @@ model Locality {
   id          String   @id @default(uuid()) @db.Uuid
   countryId   String   @map("country_id") @db.Uuid
   adminAreaId String?  @map("admin_area_id") @db.Uuid
+  geonameId   Int?     @unique @map("geoname_id")
   name        String
   kind        LocalityKind @default(CITY)
+  /// GeoNames feature code (PPL, PPLA, PPLX ...) — finer granularity than kind.
+  featureCode String?  @map("feature_code")
+  population  Int?
+  /// IANA timezone (e.g. "Africa/Lagos") — sourced per-locality, since
+  /// countries span multiple zones.
+  timezone    String?
   location    Unsupported("geography(Point, 4326)")?
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
@@ -423,8 +441,11 @@ model Landmark {
   id          String  @id @default(uuid()) @db.Uuid
   adminAreaId String? @map("admin_area_id") @db.Uuid
   localityId  String? @map("locality_id") @db.Uuid
+  geonameId   Int?    @unique @map("geoname_id")
   name        String
   kind        String?
+  /// GeoNames feature code (e.g. "S.MALL", "H.HOSP").
+  featureCode String? @map("feature_code")
   location    Unsupported("geography(Point, 4326)")?
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
@@ -448,6 +469,11 @@ model GeographicAlias {
   landmarkId  String?       @map("landmark_id") @db.Uuid
   alias       String
   language    String        @db.Char(5)
+  /// Source flags — preferred/short/colloquial/historic names.
+  isPreferred Boolean       @default(false) @map("is_preferred")
+  isHistoric  Boolean       @default(false) @map("is_historic")
+  /// GeoNames alternateNameId — idempotent alias re-imports.
+  externalId  Int?          @map("external_id")
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
 
   country   Country?            @relation("country", fields: [countryId], references: [id], onDelete: Cascade)
@@ -455,6 +481,7 @@ model GeographicAlias {
   locality  Locality?           @relation("locality", fields: [localityId], references: [id], onDelete: Cascade)
   landmark  Landmark?           @relation("landmark", fields: [landmarkId], references: [id], onDelete: Cascade)
 
+  @@unique([externalId])
   @@index([alias])
   @@index([targetType])
   @@map("geographic_aliases")

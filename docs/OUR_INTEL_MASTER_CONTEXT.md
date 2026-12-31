@@ -93,6 +93,18 @@ civilian (not military-surveillance aesthetic).
   `Unsupported` geography). Seed: 12 categories + subs, NG/US/GB, Lagos
   area+locality, dev/moderator/admin users (`POST /auth/dev-session`).
   shared-types enums synced to all 16 DB enums.
+- **Geography engine (Prompt 05):** GeoNames import pipeline
+  (`database/geography/import-geonames.ts`, CC-BY 4.0, attribution recorded in
+  `database/geography/README.md`) — 252 countries, 51,595 admin areas,
+  95,482 localities (cities15000 + full NG deep dump incl. landmarks),
+  345,897 aliases. Flexible self-referencing admin tree keyed on full
+  GeoNames codes; `geoname_id`/`iso_code`/`population`/`timezone` columns +
+  `pg_trgm` indexes added in `geography_engine` migration. API:
+  `/geography/search`, `/resolve`, `children`, `path`,
+  `representative-point` (privacy-preserving centroid). Resolver degrades
+  over-long needles and returns multiple candidates on ambiguity.
+  Seed skips geography once GeoNames rows exist. Env knobs documented in
+  the geography README (`GEO_DEEP`, `GEO_CITIES`, …).
 
 ## Outstanding / known issues
 
@@ -122,6 +134,19 @@ civilian (not military-surveillance aesthetic).
   `POST .../decision` (UNVERIFIED→CORROBORATED, outbox row written
   atomically), `POST /evidence/...`, `GET /categories` (12 seeded).
 - Auth enforcement live: 401 without token, 403 on moderator route as USER.
+
+## Prompt 05 verification evidence
+
+- `npm run import:geo` idempotent: 252 countries / 51,595 admin areas /
+  95,482 localities / 10,870 landmarks / 345,897 aliases in Postgres;
+  re-runs update in place (deep-import alias delete scoped to the file's
+  own geoname ids).
+- Live: `/geography/search?q=lekki` → Nigeria·Lagos·Eti Osa·Lekki first;
+  `/geography/resolve?text=Lekki Phase One, Lagos` → same hierarchy as top
+  candidate (`ambiguous: true`); `resolve?text=Paris` → multi-country
+  candidates, ambiguous.
+- Unit tests 19/19 incl. `resolve.logic.spec.ts` (normalize + scoring +
+  disambiguation). Lint + typecheck clean.
 - OpenAPI: 47 paths at `/api/docs` (`/api/docs-json`).
 
 ## Prompt 03 verification evidence
