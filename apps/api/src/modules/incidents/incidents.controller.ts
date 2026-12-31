@@ -6,6 +6,7 @@ import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { MODERATION } from '../../common/auth/staff-roles';
 import { CursorQueryDto } from '../../common/pagination/cursor';
 import { IncidentsService } from './incidents.service';
 
@@ -42,7 +43,7 @@ export class IncidentsController {
 
   @Post()
   @ApiBearerAuth()
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...MODERATION)
   @ApiOperation({ summary: 'Open an incident (moderator)' })
   create(@Body() dto: CreateIncidentDto) {
     return this.incidents.create(dto);
@@ -50,7 +51,7 @@ export class IncidentsController {
 
   @Post(':id/reports/:reportId')
   @ApiBearerAuth()
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...MODERATION)
   @ApiOperation({ summary: 'Link a report to an incident (moderator)' })
   linkReport(@Param('id') id: string, @Param('reportId') reportId: string, @CurrentUser() _u: User) {
     return this.incidents.linkReport(id, reportId);
@@ -58,7 +59,7 @@ export class IncidentsController {
 
   @Patch(':id/status')
   @ApiBearerAuth()
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...MODERATION)
   @ApiOperation({ summary: 'Update incident status — RESOLVED/CLOSED fans out resolution alerts' })
   updateStatus(
     @Param('id') id: string,

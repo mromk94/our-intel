@@ -46,7 +46,7 @@ export class CategoriesController {
   }
 
   @Get('all')
-  @Roles('ADMIN')
+  @Roles('PLATFORM_ADMIN')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'All categories incl. inactive (admin)' })
   listAll() {
@@ -54,7 +54,7 @@ export class CategoriesController {
   }
 
   @Post()
-  @Roles('ADMIN')
+  @Roles('PLATFORM_ADMIN')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a category (admin)' })
   create(@Body() dto: CreateCategoryDto) {
@@ -62,7 +62,7 @@ export class CategoriesController {
   }
 
   @Patch(':id')
-  @Roles('ADMIN')
+  @Roles('PLATFORM_ADMIN')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Edit / deactivate / reposition a category (admin)' })
   update(@Param('id') id: string, @Body() dto: UpdateCategoryDto) {
@@ -70,7 +70,7 @@ export class CategoriesController {
   }
 
   @Post('subcategories')
-  @Roles('ADMIN')
+  @Roles('PLATFORM_ADMIN')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a subcategory (admin)' })
   createSub(@Body() dto: CreateSubcategoryDto) {
@@ -78,7 +78,7 @@ export class CategoriesController {
   }
 
   @Patch('subcategories/:id')
-  @Roles('ADMIN')
+  @Roles('PLATFORM_ADMIN')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Edit / deactivate / reposition a subcategory (admin)' })
   updateSub(@Param('id') id: string, @Body() dto: UpdateSubcategoryDto) {

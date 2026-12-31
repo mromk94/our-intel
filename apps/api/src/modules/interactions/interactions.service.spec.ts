@@ -20,6 +20,7 @@ function makeSvc(report: unknown = { authorId: 'a1', lifecycle: 'PUBLISHED' }) {
     repost: { upsert: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
     bookmark: { upsert: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
     intelConfirmation: { findUnique: jest.fn() },
+    userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
     contentReport: { create: jest.fn().mockResolvedValue({ id: 'cr1' }) },
     outboxEvent: { create: jest.fn() },
     reputationEvent: { create: jest.fn() },

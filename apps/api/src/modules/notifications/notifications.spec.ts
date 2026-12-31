@@ -64,7 +64,7 @@ function makeDispatch() {
     userPreferences: { findUnique: jest.fn().mockResolvedValue(null) },
     notification: { create: jest.fn().mockResolvedValue({ id: 'n1' }) },
     notificationDelivery: {
-      create: jest.fn((a: { data: unknown }) => { deliveries.push(a.data); return Promise.resolve({ id: 'd1', ...a.data }); }),
+      create: jest.fn((a: { data: Record<string, unknown> }) => { deliveries.push(a.data); return Promise.resolve({ id: 'd1', ...a.data }); }),
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
       update: jest.fn(),

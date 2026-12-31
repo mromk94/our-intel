@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertNotRestricted } from '../../common/restrictions';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 
 @Injectable()
@@ -83,6 +84,7 @@ export class MessagingService {
   }
 
   async send(userId: string, conversationId: string, body: string) {
+    await assertNotRestricted(this.prisma, userId, 'MESSAGE');
     await this.assertMember(conversationId, userId);
     return this.prisma.message.create({
       data: { conversationId, senderId: userId, body },

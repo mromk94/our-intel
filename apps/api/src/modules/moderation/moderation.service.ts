@@ -1,5 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, TargetType } from '@prisma/client';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, RestrictionKind, TargetType } from '@prisma/client';
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
@@ -60,24 +60,97 @@ export class ModerationService {
     return { items: page.items, meta: { nextCursor: page.nextCursor } };
   }
 
-  /** Moderation action — action row, case status, audit log, atomically. */
-  async takeAction(moderatorId: string, caseId: string, dto: { kind: ModerationActionKind; reason?: string; priority?: number }) {
+  /**
+   * Moderation action — action row, case status, audit log, and the actual
+   * enforcement effect, atomically:
+   *   CONTENT_REMOVAL        → report lifecycle REMOVED (comment: hidden)
+   *   VISIBILITY_RESTRICTION → report visibility RESTRICTED
+   *   ACCOUNT_RESTRICTION    → scoped UserRestriction row
+   *   ACCOUNT_SUSPENSION/BAN → user status SUSPENDED
+   *   REINSTATEMENT          → lift restrictions + reactivate
+   *   ESCALATION             → TRIAGED + priority bump
+   */
+  async takeAction(moderatorId: string, caseId: string, dto: {
+    kind: ModerationActionKind; reason?: string; priority?: number;
+    restrictionKind?: RestrictionKind; expiresAt?: string;
+  }) {
     const modCase = await this.prisma.moderationCase.findUnique({ where: { id: caseId } });
     if (!modCase) throw new NotFoundException('Case not found');
+    if (dto.kind === 'ACCOUNT_RESTRICTION' && !dto.restrictionKind) {
+      throw new BadRequestException('restrictionKind is required for ACCOUNT_RESTRICTION');
+    }
     return this.prisma.$transaction(async (tx) => {
       const action = await tx.moderationAction.create({
-        data: { caseId, moderatorId, kind: dto.kind, reason: dto.reason },
+        data: {
+          caseId, moderatorId, kind: dto.kind, reason: dto.reason,
+          expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        },
       });
       const status: ModerationCaseStatus =
-        dto.kind === 'NOTE' ? 'TRIAGED' : 'RESOLVED';
-      await tx.moderationCase.update({ where: { id: caseId }, data: { status, resolvedAt: status === 'RESOLVED' ? new Date() : null } });
+        dto.kind === 'NOTE' || dto.kind === 'ESCALATION' ? 'TRIAGED' : 'RESOLVED';
+      await tx.moderationCase.update({
+        where: { id: caseId },
+        data: {
+          status,
+          resolvedAt: status === 'RESOLVED' ? new Date() : null,
+          ...(dto.kind === 'ESCALATION' ? { priority: Math.max(dto.priority ?? 15, modCase.priority + 5) } : {}),
+        },
+      });
+
+      // --- enforcement effects ---------------------------------------------
+      if (dto.kind === 'CONTENT_REMOVAL' && modCase.targetType === 'REPORT') {
+        await tx.intelReport.update({
+          where: { id: modCase.targetId },
+          data: { lifecycle: 'REMOVED' },
+        });
+      }
+      if (dto.kind === 'CONTENT_REMOVAL' && modCase.targetType === 'COMMENT') {
+        await tx.comment.updateMany({
+          where: { id: modCase.targetId },
+          data: { status: 'HIDDEN' },
+        });
+      }
+      if (dto.kind === 'VISIBILITY_RESTRICTION' && modCase.targetType === 'REPORT') {
+        await tx.intelReport.update({
+          where: { id: modCase.targetId },
+          data: { visibility: 'RESTRICTED' },
+        });
+      }
+      if ((dto.kind === 'ACCOUNT_SUSPENSION' || dto.kind === 'ACCOUNT_BAN') && modCase.targetType === 'USER') {
+        await tx.user.update({
+          where: { id: modCase.targetId },
+          data: { status: 'SUSPENDED' },
+        });
+      }
+      if (dto.kind === 'ACCOUNT_RESTRICTION' && modCase.targetType === 'USER') {
+        await tx.userRestriction.create({
+          data: {
+            userId: modCase.targetId,
+            kind: dto.restrictionKind!,
+            reason: dto.reason ?? null,
+            createdById: moderatorId,
+            expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+          },
+        });
+      }
+      if (dto.kind === 'REINSTATEMENT' && modCase.targetType === 'USER') {
+        await tx.userRestriction.updateMany({
+          where: { userId: modCase.targetId, liftedAt: null },
+          data: { liftedAt: new Date(), liftedById: moderatorId },
+        });
+        await tx.user.updateMany({
+          where: { id: modCase.targetId, status: 'SUSPENDED' },
+          data: { status: 'ACTIVE' },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           actorId: moderatorId,
           action: `moderation.${dto.kind.toLowerCase()}`,
           targetType: modCase.targetType,
           targetId: modCase.targetId,
-          metadata: { caseId, reason: dto.reason ?? null },
+          metadata: { caseId, reason: dto.reason ?? null, restrictionKind: dto.restrictionKind ?? null },
         },
       });
       // Moderation history lands on the sanctioned user's reputation ledger.
@@ -85,10 +158,22 @@ export class ModerationService {
         await recordReputation(tx, {
           userId: modCase.targetId, kind: 'MODERATION_ACTION',
           subjectType: 'moderation_case', subjectId: caseId,
-          weight: -1, note: `${dto.kind}: ${dto.reason ?? ''}`.slice(0, 300),
+          weight: dto.kind === 'REINSTATEMENT' ? 1 : -1,
+          note: `${dto.kind}: ${dto.reason ?? ''}`.slice(0, 300),
         });
       }
       return action;
+    });
+  }
+
+  /** User-facing appeal — attaches to the appealed action when given. */
+  async fileAppeal(userId: string, dto: { actionId?: string; body: string }) {
+    if (dto.actionId) {
+      const action = await this.prisma.moderationAction.findUnique({ where: { id: dto.actionId } });
+      if (!action) throw new NotFoundException('Moderation action not found');
+    }
+    return this.prisma.appeal.create({
+      data: { userId, actionId: dto.actionId ?? null, body: dto.body },
     });
   }
 }

@@ -5,6 +5,7 @@ import { Type } from 'class-transformer';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { STAFF_READ } from '../../common/auth/staff-roles';
 import { CursorQueryDto } from '../../common/pagination/cursor';
 import { NotificationsService } from './notifications.service';
 import { NotificationDispatchService } from './dispatch.service';
@@ -65,7 +66,7 @@ export class NotificationsController {
   }
 
   @Get('queue/stats')
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...STAFF_READ)
   @ApiOperation({ summary: 'Outbox + delivery + socket queue monitoring (staff)' })
   queueStats() {
     return this.dispatch.queueStats();

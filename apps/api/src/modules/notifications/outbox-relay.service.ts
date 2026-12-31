@@ -388,7 +388,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
 
   private async onContentReported(evt: OutboxEvent) {
     const staff = await this.prisma.user.findMany({
-      where: { role: { in: ['MODERATOR', 'ADMIN'] }, status: 'ACTIVE', deletedAt: null },
+      where: { role: { in: ['MODERATOR', 'PLATFORM_ADMIN'] }, status: 'ACTIVE', deletedAt: null },
       select: { id: true },
     });
     const p = evt.payload as Payload;

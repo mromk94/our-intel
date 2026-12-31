@@ -11,6 +11,7 @@ import {
   type User,
 } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { assertNotRestricted } from '../../common/restrictions';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -72,6 +73,7 @@ export class InteractionsService {
   }
 
   async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
+    await assertNotRestricted(this.prisma, user.id, 'COMMENT');
     const reportId = await this.reportUuid(idOrRef);
     if (dto.parentId) {
       const parent = await this.prisma.comment.findFirst({
@@ -108,7 +110,7 @@ export class InteractionsService {
   async deleteComment(commentId: string, user: User) {
     const c = await this.prisma.comment.findUnique({ where: { id: commentId } });
     if (!c || c.deletedAt) throw new NotFoundException('Comment not found');
-    const isStaff = user.role === 'ADMIN' || user.role === 'MODERATOR';
+    const isStaff = user.role === 'PLATFORM_ADMIN' || user.role === 'MODERATOR';
     if (c.authorId !== user.id && !isStaff) {
       throw new ForbiddenException('Only the author or moderators can delete');
     }
@@ -122,6 +124,7 @@ export class InteractionsService {
   // ---- reactions -------------------------------------------------------------
 
   async react(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User) {
+    await assertNotRestricted(this.prisma, user.id, 'REACT');
     if (!Object.values(ReactionKind).includes(kind)) {
       throw new BadRequestException(`Unknown reaction kind '${kind}'`);
     }

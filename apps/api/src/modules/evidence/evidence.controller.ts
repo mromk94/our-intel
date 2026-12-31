@@ -7,6 +7,7 @@ import { MediaKind, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { VERIFICATION } from '../../common/auth/staff-roles';
 import { EvidenceService } from './evidence.service';
 
 class SubmitEvidenceDto {
@@ -46,7 +47,7 @@ export class EvidenceController {
   }
 
   @Post(':evidenceId/review')
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Disposition a piece of evidence (staff, append-only review)' })
   review(@CurrentUser() user: User, @Param('evidenceId') evidenceId: string, @Body() dto: ReviewEvidenceDto) {
     return this.evidence.review(user.id, evidenceId, dto);

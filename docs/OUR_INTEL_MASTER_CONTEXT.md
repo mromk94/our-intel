@@ -213,6 +213,31 @@ civilian (not military-surveillance aesthetic).
   dedupe) — home feed "new reports" pill on `intel.report.published`,
   `/notifications` real list + live push + mark-read. Mobile
   NotificationsScreen API-backed + dev device registration.
+- **Admin & trust/safety (Prompt 13):** `UserRole` expanded to 9 roles —
+  USER, ANALYST, SUPPORT_AGENT, VERIFICATION_REVIEWER, MODERATOR, GEO_ADMIN,
+  TRUST_SAFETY_LEAD, PLATFORM_ADMIN (renamed from ADMIN), SUPER_ADMIN;
+  `staff-roles.ts` exports backend-enforced sets (STAFF_READ / MODERATION /
+  VERIFICATION / TRUST_SAFETY / GEOGRAPHY / PLATFORM) + `ROLE_RANK`;
+  RolesGuard grants SUPER_ADMIN everything; role grants are hierarchical
+  (can't grant at/above own rank, can't modify peers+). Moderation actions
+  apply real effects in-tx: CONTENT_REMOVAL→REMOVED lifecycle,
+  VISIBILITY_RESTRICTION→RESTRICTED, ACCOUNT_SUSPENSION/BAN→SUSPENDED,
+  ACCOUNT_RESTRICTION→user_restrictions row, REINSTATEMENT→lift+reactivate,
+  ESCALATION→TRIAGED+priority. `common/restrictions.ts` assertNotRestricted
+  enforced at intel create/publish, comment, react, message send. Appeals:
+  user files via POST /moderation/appeals; staff decide via
+  /admin/appeals/:id/decide — approve lifts restrictions + reactivates.
+  Sensitive handling: intel_reports.sensitive_tags (ELECTIONS/CRIME_VICTIM/
+  PII/RESTRICTED_EVIDENCE) + GET /admin/intel/:id/reveal/:resource requires
+  ≥10-char justification → privileged_access_logs + audit. Admin surface:
+  overview, users (search/role/status/detail), intel (filters + visibility +
+  sensitivity + reveals), appeals, media, geo (list + createLocality),
+  analytics (daily series), broadcast (PLATFORM, deduped SYSTEM notif),
+  security-logs (action-prefix slice), privileged-access, audit-logs,
+  config (platform_config kv, audited PATCH). Admin app: Next.js console at
+  apps/admin — dev-session sign-in, role-filtered sidebar, 15 routes:
+  overview/users/intel/verification/moderation/appeals/incidents/media/
+  geo/categories/analytics/notifications/security/access/config.
 
 ## Outstanding / known issues
 
@@ -483,6 +508,31 @@ civilian (not military-surveillance aesthetic).
 - Tests 96/96 (notifications spec: quiet hours incl. Dec-31 rollover,
   MUTED/DIGEST, dedupe, ack ownership, reply-vs-comment routing). API tsc +
   eslint, web eslint, flutter analyze clean.
+
+## Prompt 13 verification evidence
+
+- Role matrix live (10 seeded staff handles): overview 200 for PLATFORM_
+  ADMIN/ANALYST/SUPPORT_AGENT, 403 for USER; verification reviews 200 for
+  VERIFICATION_REVIEWER, 403 for ANALYST; privileged reveal 403 for
+  MODERATOR, 400 without justification, 200 with — and lands in
+  privileged_access_logs with actor+role+justification.
+- Restriction cycle live: POST_INTEL/COMMENT restriction → larryt comment
+  403; appeal filed → support lists it (200); moderator approves →
+  restrictions lifted + comment 201.
+- Action effects live: CONTENT_REMOVAL → OI-2026-0004 lifecycle REMOVED;
+  VISIBILITY_RESTRICTION → OI-2026-0003 RESTRICTED (restored after test).
+- Hierarchy live: moderator role-grant 403; admin granting SUPER_ADMIN 403;
+  SUPER_ADMIN grants ANALYST 200 (audited as security.user_role_changed).
+- Broadcast → 10 recipients deduped; moderator 403. Config PATCH 400'd on
+  whitelist-stripped `value` (fixed via @Allow) → round-trip verified;
+  moderator 403. Geo admin creates locality (Abeokuta), moderator 403.
+- Sensitivity tags: PII+ELECTIONS set on report → filter sensitive=PII hits.
+- security-logs slice shows role-change + restriction + privileged entries;
+  audit-logs, analytics series, media, geo lists all live.
+- Tests 107/107 (admin spec: role hierarchy incl. SUPER_ADMIN bypass,
+  reveal justification+double-audit, restriction lift, appeal→reinstate,
+  broadcast dedupe). API tsc + eslint, admin tsc + eslint + next build
+  (15 routes) clean. Seed roster now spans all 9 roles.
 
 ## Prompt 03 verification evidence
 

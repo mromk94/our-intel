@@ -5,6 +5,7 @@ import { ConfirmationType, VerificationStatus, type User } from '@prisma/client'
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { VERIFICATION } from '../../common/auth/staff-roles';
 import { VerificationService } from './verification.service';
 
 class ConfirmDto {
@@ -47,7 +48,7 @@ export class VerificationController {
   }
 
   @Post('reports/:reportId/decision')
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Record a verification status transition (moderator)' })
   decide(@CurrentUser() user: User, @Param('reportId') reportId: string, @Body() dto: DecisionDto) {
     return this.verification.decide(user.id, reportId, dto.toStatus, dto.rationale);
@@ -67,14 +68,14 @@ export class VerificationController {
   }
 
   @Get('reviews')
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Verification review queue — priority ordered (staff)' })
   reviews(@Query() q: { status?: string; limit?: number }) {
     return this.verification.reviewQueue(q);
   }
 
   @Patch('reviews/:reviewId')
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Resolve or escalate a review (staff)' })
   resolve(@CurrentUser() user: User, @Param('reviewId') reviewId: string, @Body() dto: ResolveReviewDto) {
     return this.verification.resolveReview(user.id, reviewId, dto);

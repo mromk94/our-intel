@@ -4,6 +4,7 @@ import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { STAFF_READ } from '../../common/auth/staff-roles';
 import { AnalyticsService } from './analytics.service';
 
 class TrackEventDto {
@@ -24,7 +25,7 @@ export class AnalyticsController {
   }
 
   @Get('overview')
-  @Roles('ADMIN')
+  @Roles(...STAFF_READ)
   @ApiOperation({ summary: 'Platform counters (admin)' })
   overview(@Query('days') days?: string) {
     return this.analytics.overview(Number(days) || 7);

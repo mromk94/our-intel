@@ -25,8 +25,14 @@ datasource db {
 
 enum UserRole {
   USER
+  ANALYST
+  SUPPORT_AGENT
+  VERIFICATION_REVIEWER
   MODERATOR
-  ADMIN
+  GEO_ADMIN
+  TRUST_SAFETY_LEAD
+  PLATFORM_ADMIN
+  SUPER_ADMIN
 }
 
 enum UserStatus {
@@ -133,9 +139,44 @@ enum ModerationCaseStatus {
 enum ModerationActionKind {
   NOTE
   WARNING
+  ESCALATION
   CONTENT_REMOVAL
+  VISIBILITY_RESTRICTION
+  ACCOUNT_RESTRICTION
   ACCOUNT_SUSPENSION
   ACCOUNT_BAN
+  REINSTATEMENT
+}
+
+/// Scoped write restriction applied to an account (moderation tool).
+enum RestrictionKind {
+  POST_INTEL
+  COMMENT
+  REACT
+  MESSAGE
+  ALL_WRITE
+}
+
+enum AppealStatus {
+  OPEN
+  APPROVED
+  REJECTED
+}
+
+/// Sensitivity flags — stricter handling for high-risk content classes.
+enum SensitivityTag {
+  ELECTIONS
+  CRIME_VICTIM
+  PII
+  RESTRICTED_EVIDENCE
+}
+
+/// What a privileged-access log entry revealed.
+enum PrivilegedResource {
+  ANONYMOUS_AUTHOR
+  EXACT_COORDINATES
+  RESTRICTED_EVIDENCE
+  USER_IDENTITY
 }
 
 enum ContentReportReason {
@@ -305,9 +346,85 @@ model User {
   verificationTokens VerificationToken[]
   reputationEvents   ReputationEvent[]
   accessPoliciesSet  CountryAccessPolicy[] @relation("policy_set_by")
+  restrictions       UserRestriction[]     @relation("restricted_user")
+  restrictionsSet    UserRestriction[]     @relation("restriction_set_by")
+  restrictionsLifted UserRestriction[]     @relation("restriction_lifted_by")
+  appeals            Appeal[]              @relation("appellant")
+  appealsDecided     Appeal[]              @relation("appeal_decider")
+  privilegedAccess   PrivilegedAccessLog[] @relation("privileged_actor")
+  configsUpdated     PlatformConfig[]      @relation("config_updated_by")
 
   @@index([status])
   @@map("users")
+}
+
+/// Scoped account restriction — e.g. POST_INTEL block. Checked at write time.
+model UserRestriction {
+  id         String          @id @default(uuid()) @db.Uuid
+  userId     String          @map("user_id") @db.Uuid
+  kind       RestrictionKind
+  reason     String?
+  createdById String?        @map("created_by_id") @db.Uuid
+  expiresAt  DateTime?       @map("expires_at") @db.Timestamptz
+  liftedAt   DateTime?       @map("lifted_at") @db.Timestamptz
+  liftedById String?         @map("lifted_by_id") @db.Uuid
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User  @relation("restricted_user", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("restriction_set_by", fields: [createdById], references: [id], onDelete: SetNull)
+  liftedBy  User? @relation("restriction_lifted_by", fields: [liftedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, kind, liftedAt])
+  @@map("user_restrictions")
+}
+
+/// User appeal against a moderation action / restriction / status.
+model Appeal {
+  id           String       @id @default(uuid()) @db.Uuid
+  userId       String       @map("user_id") @db.Uuid
+  /// Optional link to the moderation action being appealed.
+  actionId     String?      @map("action_id") @db.Uuid
+  body         String
+  status       AppealStatus @default(OPEN)
+  decisionById String?      @map("decision_by_id") @db.Uuid
+  decisionNote String?      @map("decision_note")
+  decidedAt    DateTime?    @map("decided_at") @db.Timestamptz
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User            @relation("appellant", fields: [userId], references: [id], onDelete: Cascade)
+  decidedBy User?           @relation("appeal_decider", fields: [decisionById], references: [id], onDelete: SetNull)
+  action    ModerationAction? @relation(fields: [actionId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("appeals")
+}
+
+/// Justified, audited reveal of privileged data (anon author, exact coords…).
+model PrivilegedAccessLog {
+  id            String             @id @default(uuid()) @db.Uuid
+  actorId       String             @map("actor_id") @db.Uuid
+  resource      PrivilegedResource
+  resourceId    String             @map("resource_id") @db.Uuid
+  justification String
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  actor User @relation("privileged_actor", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId, createdAt])
+  @@index([resource, resourceId])
+  @@map("privileged_access_logs")
+}
+
+/// Platform configuration — editable only by platform/super admins, audited.
+model PlatformConfig {
+  key         String   @id
+  value       Json
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  updatedBy User? @relation("config_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("platform_config")
 }
 
 model UserProfile {
@@ -738,6 +855,8 @@ model IntelReport {
   lifecycle            ReportLifecycle    @default(DRAFT)
   visibility           Visibility         @default(PUBLIC)
   anonymousDisplay     Boolean            @default(false) @map("anonymous_display")
+  /// Sensitivity flags — stricter privileged-access handling. Set by staff.
+  sensitiveTags        SensitivityTag[]   @default([]) @map("sensitive_tags")
   language             String             @default("en") @db.Char(5)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz
@@ -1164,6 +1283,7 @@ model ModerationAction {
 
   moderationCase ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
   moderator      User?          @relation("moderator", fields: [moderatorId], references: [id], onDelete: SetNull)
+  appeals        Appeal[]
 
   @@index([caseId])
   @@map("moderation_actions")

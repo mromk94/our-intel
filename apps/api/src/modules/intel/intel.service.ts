@@ -7,6 +7,7 @@ import {
 import { Prisma, type IntelReport, type User } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { recordReputation } from '../../common/reputation';
+import { assertNotRestricted } from '../../common/restrictions';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
@@ -65,6 +66,7 @@ export class IntelService {
   }
 
   async create(user: User, dto: CreateIntelDto) {
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL');
     // Same publish gate the draft path enforces — category must be live,
     // subcategory must belong to it.
     const [category, subcategory] = await Promise.all([
@@ -234,6 +236,7 @@ export class IntelService {
    * or a substantive description.
    */
   async publish(id: string, user: User) {
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL');
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -399,7 +402,7 @@ export class IntelService {
       },
     });
     if (!report) throw new NotFoundException('Report not found');
-    const isStaff = viewer?.role === 'ADMIN' || viewer?.role === 'MODERATOR';
+    const isStaff = viewer?.role === 'PLATFORM_ADMIN' || viewer?.role === 'MODERATOR';
     // Drafts and withdrawn reports are never publicly readable.
     if (
       report.lifecycle !== 'PUBLISHED' &&
@@ -483,7 +486,7 @@ export class IntelService {
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Report not found');
-    const isStaff = user.role === 'ADMIN' || user.role === 'MODERATOR';
+    const isStaff = user.role === 'PLATFORM_ADMIN' || user.role === 'MODERATOR';
     if (existing.authorId !== user.id && !isStaff) {
       throw new ForbiddenException('Only the author or moderation can remove this report');
     }

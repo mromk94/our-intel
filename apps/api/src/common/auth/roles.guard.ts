@@ -16,7 +16,8 @@ export class RolesGuard implements CanActivate {
     if (!required || required.length === 0) return true;
 
     const user = context.switchToHttp().getRequest().user;
-    if (!user || !required.includes(user.role)) {
+    // SUPER_ADMIN is granted every permission — enforced here, on the backend.
+    if (!user || (user.role !== 'SUPER_ADMIN' && !required.includes(user.role))) {
       throw new ForbiddenException('Insufficient role for this action');
     }
     return true;

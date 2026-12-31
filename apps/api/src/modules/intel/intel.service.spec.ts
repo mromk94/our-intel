@@ -20,6 +20,7 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
       findFirst: jest.fn().mockResolvedValue(report),
       findMany: jest.fn(),
     },
+    userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
     intelCategory: { findUnique: jest.fn().mockResolvedValue(opts.category ?? null) },
     intelSubcategory: { findUnique: jest.fn().mockResolvedValue(opts.subcategory ?? null) },
     intelRevision: { findMany: jest.fn().mockResolvedValue([]) },
@@ -144,7 +145,7 @@ describe('IntelService — draft & lifecycle guards', () => {
         fn({ intelReport: { update: updateMock }, outboxEvent: { create: jest.fn() } }),
     );
 
-    const admin = { id: 'admin-1', role: 'ADMIN' } as User;
+    const admin = { id: 'admin-1', role: 'PLATFORM_ADMIN' } as User;
     await svc(prisma).remove('r-1', user, 'changed my mind');
     expect(updateMock).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ lifecycle: 'RETRACTED' }),

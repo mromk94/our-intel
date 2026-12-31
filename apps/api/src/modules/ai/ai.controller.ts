@@ -4,6 +4,7 @@ import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { VERIFICATION } from '../../common/auth/staff-roles';
 import { AiService } from './ai.service';
 
 @ApiTags('ai')
@@ -20,7 +21,7 @@ export class AiController {
 
   @Post('triage/:reportId')
   @ApiBearerAuth()
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Request AI triage of a report (assistive — never auto-verifies)' })
   triage(@CurrentUser() user: User, @Param('reportId') reportId: string) {
     return this.ai.requestTriage(user.id, reportId);
@@ -28,7 +29,7 @@ export class AiController {
 
   @Get('analysis/:reportId')
   @ApiBearerAuth()
-  @Roles('MODERATOR', 'ADMIN')
+  @Roles(...VERIFICATION)
   @ApiOperation({
     summary:
       'Advisory analysis: duplicates, classification, evidence comparison, suspicious flags, location consistency — suggestions only, never verdicts',

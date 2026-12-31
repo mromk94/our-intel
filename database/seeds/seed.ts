@@ -108,7 +108,13 @@ async function seedUsers() {
   const users = [
     { email: 'dev@ourintel.local', handle: 'devuser', role: 'USER' as const, name: 'Dev User' },
     { email: 'mod@ourintel.local', handle: 'moderator', role: 'MODERATOR' as const, name: 'Dev Moderator' },
-    { email: 'admin@ourintel.local', handle: 'admin', role: 'ADMIN' as const, name: 'Dev Admin' },
+    { email: 'admin@ourintel.local', handle: 'admin', role: 'PLATFORM_ADMIN' as const, name: 'Dev Admin' },
+    { email: 'analyst@ourintel.local', handle: 'analyst', role: 'ANALYST' as const, name: 'Dev Analyst' },
+    { email: 'support@ourintel.local', handle: 'support', role: 'SUPPORT_AGENT' as const, name: 'Dev Support' },
+    { email: 'reviewer@ourintel.local', handle: 'reviewer', role: 'VERIFICATION_REVIEWER' as const, name: 'Dev Reviewer' },
+    { email: 'geo@ourintel.local', handle: 'geoadmin', role: 'GEO_ADMIN' as const, name: 'Dev Geo Admin' },
+    { email: 'tslead@ourintel.local', handle: 'tslead', role: 'TRUST_SAFETY_LEAD' as const, name: 'Dev T&S Lead' },
+    { email: 'root@ourintel.local', handle: 'super', role: 'SUPER_ADMIN' as const, name: 'Dev Super Admin' },
   ];
   for (const u of users) {
     const existing = await prisma.user.findUnique({ where: { handle: u.handle } });
