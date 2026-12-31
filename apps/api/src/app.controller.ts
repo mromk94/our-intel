@@ -1,8 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Public } from './common/auth/public.decorator';
 
 @ApiTags('root')
+@Public()
 @Controller({ version: '1' })
 export class AppController {
   constructor(private readonly config: ConfigService) {}

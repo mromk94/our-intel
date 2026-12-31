@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
 import { configuration } from './config/configuration';
@@ -7,6 +8,27 @@ import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { HealthModule } from './health/health.module';
 import { AppController } from './app.controller';
+import { AuthGuard } from './common/auth/auth.guard';
+import { RolesGuard } from './common/auth/roles.guard';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { SocialModule } from './modules/social/social.module';
+import { GeographyModule } from './modules/geography/geography.module';
+import { IntelModule } from './modules/intel/intel.module';
+import { CategoriesModule } from './modules/categories/categories.module';
+import { EvidenceModule } from './modules/evidence/evidence.module';
+import { VerificationModule } from './modules/verification/verification.module';
+import { IncidentsModule } from './modules/incidents/incidents.module';
+import { FeedModule } from './modules/feed/feed.module';
+import { SearchModule } from './modules/search/search.module';
+import { MapModule } from './modules/map/map.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { CollectionsModule } from './modules/collections/collections.module';
+import { MessagingModule } from './modules/messaging/messaging.module';
+import { ModerationModule } from './modules/moderation/moderation.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AdminModule } from './modules/admin/admin.module';
+import { AiModule } from './modules/ai/ai.module';
 
 @Module({
   imports: [
@@ -53,7 +75,32 @@ import { AppController } from './app.controller';
     PrismaModule,
     RedisModule,
     HealthModule,
+    AuthModule,
+    UsersModule,
+    SocialModule,
+    GeographyModule,
+    IntelModule,
+    CategoriesModule,
+    EvidenceModule,
+    VerificationModule,
+    IncidentsModule,
+    FeedModule,
+    SearchModule,
+    MapModule,
+    NotificationsModule,
+    CollectionsModule,
+    MessagingModule,
+    ModerationModule,
+    AnalyticsModule,
+    AdminModule,
+    AiModule,
   ],
   controllers: [AppController],
+  providers: [
+    // Session guard first — it populates request.user; RolesGuard consumes it.
+    // @Public() opts a route out; everything else requires a session token.
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
 })
 export class AppModule {}

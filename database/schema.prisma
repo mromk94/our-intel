@@ -1,17 +1,12 @@
-// OUR INTEL — Prisma schema
+// OUR INTEL — Prisma schema (Prompt 04: full domain model)
 //
-// Scope for Prompt 01 (foundation): the schema intentionally contains only
-// enough structure to prove the migration pipeline, PostGIS enablement and
-// database connectivity. The full domain model (users, intel, incidents,
-// social, trust & safety) is implemented in Prompt 04.
-//
-// Conventions (locked for all future models):
+// Conventions (locked):
 //   - Primary keys are UUID v4 (`@default(uuid())`).
-//   - All timestamps are stored in UTC (`@default(now())`, `@updatedAt`).
-//   - Geometry columns use PostGIS `geography` via Unsupported fields where
-//     Prisma lacks native support; specialized geospatial work is raw SQL.
-//   - Soft deletion uses a nullable `deletedAt` timestamp, never hard deletes
-//     for user-facing content.
+//   - All timestamps are UTC (`timestamptz` via @db.Timestamptz).
+//   - PostGIS `geography` columns are Unsupported — spatial work is raw SQL;
+//     GiST indexes are added in the migration, not via @@index.
+//   - Soft deletion = nullable `deletedAt`; never hard-delete user content.
+//   - Verification status and incident status are independent dimensions.
 
 generator client {
   provider        = "prisma-client-js"
@@ -24,20 +19,1026 @@ datasource db {
   extensions = [postgis]
 }
 
-/// Sovereign states and territories (ISO 3166-1). Seed data lands in Prompt 05
-/// via the geography import pipeline — this table is the foundation anchor.
+// ===========================================================================
+// ENUMS
+// ===========================================================================
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum IntelReportType {
+  OBSERVATION
+  INCIDENT
+  ANNOUNCEMENT
+  INTELLIGENCE
+  REQUEST
+}
+
+/// Verification dimension — never merge with incident status.
+enum VerificationStatus {
+  UNVERIFIED
+  CORROBORATED
+  VERIFIED
+  DISPUTED
+  FALSE_OR_RETRACTED
+}
+
+/// Incident lifecycle dimension — independent of verification.
+enum IncidentStatus {
+  UNKNOWN
+  DEVELOPING
+  ACTIVE
+  RESOLVED
+  CLOSED
+}
+
+enum Visibility {
+  PUBLIC
+  FOLLOWERS_ONLY
+  RESTRICTED
+}
+
+enum ReportLifecycle {
+  DRAFT
+  PUBLISHED
+  UPDATED
+  CORRECTED
+  RETRACTED
+  REMOVED
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+}
+
+enum MediaProcessingStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum EvidenceStatus {
+  SUBMITTED
+  ACCEPTED
+  REJECTED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ESCALATED
+}
+
+enum ModerationCaseStatus {
+  OPEN
+  TRIAGED
+  RESOLVED
+  DISMISSED
+}
+
+enum ModerationActionKind {
+  NOTE
+  WARNING
+  CONTENT_REMOVAL
+  ACCOUNT_SUSPENSION
+  ACCOUNT_BAN
+}
+
+enum ContentReportReason {
+  FALSE_INFORMATION
+  SPAM
+  HARASSMENT
+  VIOLENCE
+  PRIVACY
+  OTHER
+}
+
+enum TargetType {
+  REPORT
+  COMMENT
+  INCIDENT
+  USER
+  MEDIA
+}
+
+enum ReactionKind {
+  UPVOTE
+  SUPPORT
+  INSIGHTFUL
+  URGENT
+}
+
+enum CommentStatus {
+  VISIBLE
+  HIDDEN
+  REMOVED
+}
+
+enum CollectionKind {
+  SAVED
+  CUSTOM
+  WATCH
+}
+
+enum LocalityKind {
+  CITY
+  TOWN
+  VILLAGE
+  DISTRICT
+  NEIGHBOURHOOD
+}
+
+enum GeoTargetType {
+  COUNTRY
+  ADMIN_AREA
+  LOCALITY
+  LANDMARK
+}
+
+enum NotificationKind {
+  REPORT_UPDATE
+  CONFIRMATION
+  COMMENT
+  FOLLOW
+  SYSTEM
+  INCIDENT
+}
+
+// ===========================================================================
+// IDENTITY
+// ===========================================================================
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  handle       String     @unique
+  passwordHash String     @map("password_hash")
+  phone        String?    @unique
+  role         UserRole   @default(USER)
+  status       UserStatus @default(ACTIVE)
+  locale       String     @default("en") @db.Char(5)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz
+
+  profile        UserProfile?
+  sessions       UserSession[]
+  devices        UserDevice[]
+  preferences    UserPreferences?
+  following      UserFollow[]   @relation("follower")
+  followers      UserFollow[]   @relation("followed")
+  blocksMade     UserBlock[]    @relation("blocker")
+  blocksReceived UserBlock[]    @relation("blocked")
+  mutesMade      UserMute[]     @relation("muter")
+  mutesReceived  UserMute[]     @relation("muted")
+  areaFollows    AreaFollow[]
+  reports        IntelReport[]
+  evidence       IntelEvidence[]
+  updates        IntelUpdate[]
+  confirmations  IntelConfirmation[]
+  revisions      IntelRevision[]
+  comments       Comment[]
+  reactions      Reaction[]
+  bookmarks      Bookmark[]
+  collections    Collection[]
+  notifications  Notification[]
+  messagesSent   Message[]      @relation("sender")
+  memberships    ConversationMember[]
+  reviews        VerificationReview[]  @relation("reviewer")
+  decisions      VerificationDecision[]
+  moderationCases ModerationCase[]     @relation("reporter")
+  moderationActions ModerationAction[] @relation("moderator")
+  contentReports ContentReport[]       @relation("reporter")
+  auditLogs      AuditLog[]            @relation("actor")
+
+  @@index([status])
+  @@map("users")
+}
+
+model UserProfile {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @map("user_id") @db.Uuid
+  displayName    String   @map("display_name")
+  bio            String?
+  avatarUrl      String?  @map("avatar_url")
+  homeLocalityId String?  @map("home_locality_id") @db.Uuid
+  isVerified     Boolean  @default(false) @map("is_verified")
+  followerCount  Int      @default(0) @map("follower_count")
+  followingCount Int      @default(0) @map("following_count")
+  reportCount    Int      @default(0) @map("report_count")
+  trustScore     Int      @default(0) @map("trust_score")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  homeLocality Locality? @relation(fields: [homeLocalityId], references: [id], onDelete: SetNull)
+
+  @@map("user_profiles")
+}
+
+model UserSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  /// SHA-256 hash of the bearer token — raw tokens are never stored.
+  tokenHash String    @unique @map("token_hash")
+  ip        String?
+  userAgent String?   @map("user_agent")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model UserDevice {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  kind       String   // ios | android | web
+  pushToken  String?  @map("push_token")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, pushToken], name: "user_push_token")
+  @@index([userId])
+  @@map("user_devices")
+}
+
+model UserPreferences {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @unique @map("user_id") @db.Uuid
+  theme         String   @default("dark")
+  language      String   @default("en") @db.Char(5)
+  notifications Json     @default("{}")
+  privacy       Json     @default("{}")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model UserFollow {
+  id         String   @id @default(uuid()) @db.Uuid
+  followerId String   @map("follower_id") @db.Uuid
+  followedId String   @map("followed_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  follower User @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followed User @relation("followed", fields: [followedId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followedId])
+  @@index([followedId])
+  @@map("user_follows")
+}
+
+model UserBlock {
+  id        String   @id @default(uuid()) @db.Uuid
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  blocker User @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@map("user_blocks")
+}
+
+model UserMute {
+  id        String   @id @default(uuid()) @db.Uuid
+  muterId   String   @map("muter_id") @db.Uuid
+  mutedId   String   @map("muted_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  muter User @relation("muter", fields: [muterId], references: [id], onDelete: Cascade)
+  muted User @relation("muted", fields: [mutedId], references: [id], onDelete: Cascade)
+
+  @@unique([muterId, mutedId])
+  @@map("user_mutes")
+}
+
+// ===========================================================================
+// GEOGRAPHY
+// ===========================================================================
+
+/// Sovereign states and territories (ISO 3166-1).
 model Country {
-  id          String   @id @default(uuid()) @db.Uuid
-  iso2        String   @unique @db.Char(2)
-  iso3        String   @unique @db.Char(3)
-  numericCode String?  @unique @db.Char(3) @map("numeric_code")
-  name        String
-  officialName String? @map("official_name")
-  isActive    Boolean  @default(true) @map("is_active")
-  // MultiPolygon boundary, WGS84. Populated by the geography import pipeline.
-  boundary    Unsupported("geography(MultiPolygon, 4326)")?
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(uuid()) @db.Uuid
+  iso2         String   @unique @db.Char(2)
+  iso3         String   @unique @db.Char(3)
+  numericCode  String?  @unique @db.Char(3) @map("numeric_code")
+  name         String
+  officialName String?  @map("official_name")
+  isActive     Boolean  @default(true) @map("is_active")
+  boundary     Unsupported("geography(MultiPolygon, 4326)")?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  adminAreas    AdministrativeArea[]
+  localities    Locality[]
+  reports       IntelReport[]
+  incidents     Incident[]
+  geoAliases    GeographicAlias[] @relation("country")
+  geoBoundaries GeographicBoundary[] @relation("country")
 
   @@map("countries")
+}
+
+/// First/second-level administrative hierarchy — states, provinces,
+/// governorates, districts. `level` is per-country (no global standard).
+model AdministrativeArea {
+  id        String  @id @default(uuid()) @db.Uuid
+  countryId String  @map("country_id") @db.Uuid
+  parentId  String? @map("parent_id") @db.Uuid
+  level     Int     @default(1)
+  name      String
+  code      String?
+  boundary  Unsupported("geography(MultiPolygon, 4326)")?
+  center    Unsupported("geography(Point, 4326)")?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  country    Country              @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  parent     AdministrativeArea?  @relation("area_parent", fields: [parentId], references: [id], onDelete: SetNull)
+  children   AdministrativeArea[] @relation("area_parent")
+  localities Locality[]
+  landmarks  Landmark[]
+  reports    IntelReport[]
+  incidents  Incident[]
+  areaFollows AreaFollow[]
+  geoAliases GeographicAlias[]    @relation("adminArea")
+  geoBoundaries GeographicBoundary[] @relation("adminArea")
+
+  @@unique([countryId, parentId, name])
+  @@index([countryId])
+  @@index([parentId])
+  @@map("administrative_areas")
+}
+
+model Locality {
+  id          String   @id @default(uuid()) @db.Uuid
+  countryId   String   @map("country_id") @db.Uuid
+  adminAreaId String?  @map("admin_area_id") @db.Uuid
+  name        String
+  kind        LocalityKind @default(CITY)
+  location    Unsupported("geography(Point, 4326)")?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  country   Country            @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  landmarks Landmark[]
+  reports   IntelReport[]
+  profiles  UserProfile[]
+  geoAliases GeographicAlias[] @relation("locality")
+
+  @@index([countryId])
+  @@index([adminAreaId])
+  @@index([name])
+  @@map("localities")
+}
+
+model Landmark {
+  id          String  @id @default(uuid()) @db.Uuid
+  adminAreaId String? @map("admin_area_id") @db.Uuid
+  localityId  String? @map("locality_id") @db.Uuid
+  name        String
+  kind        String?
+  location    Unsupported("geography(Point, 4326)")?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality  Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  reports   IntelReport[]
+  geoAliases GeographicAlias[]  @relation("landmark")
+
+  @@index([adminAreaId])
+  @@index([localityId])
+  @@map("landmarks")
+}
+
+/// Alternate names for any geo entity (languages, colloquial names).
+model GeographicAlias {
+  id          String        @id @default(uuid()) @db.Uuid
+  targetType  GeoTargetType @map("target_type")
+  countryId   String?       @map("country_id") @db.Uuid
+  adminAreaId String?       @map("admin_area_id") @db.Uuid
+  localityId  String?       @map("locality_id") @db.Uuid
+  landmarkId  String?       @map("landmark_id") @db.Uuid
+  alias       String
+  language    String        @db.Char(5)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  country   Country?            @relation("country", fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea AdministrativeArea? @relation("adminArea", fields: [adminAreaId], references: [id], onDelete: Cascade)
+  locality  Locality?           @relation("locality", fields: [localityId], references: [id], onDelete: Cascade)
+  landmark  Landmark?           @relation("landmark", fields: [landmarkId], references: [id], onDelete: Cascade)
+
+  @@index([alias])
+  @@index([targetType])
+  @@map("geographic_aliases")
+}
+
+/// Versioned boundary store — keeps historical geometries (Prompt 05 feeds it).
+model GeographicBoundary {
+  id          String        @id @default(uuid()) @db.Uuid
+  targetType  GeoTargetType @map("target_type")
+  countryId   String?       @map("country_id") @db.Uuid
+  adminAreaId String?       @map("admin_area_id") @db.Uuid
+  source      String
+  boundary    Unsupported("geography(MultiPolygon, 4326)")
+  validFrom   DateTime      @map("valid_from") @db.Timestamptz
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  country   Country?            @relation("country", fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea AdministrativeArea? @relation("adminArea", fields: [adminAreaId], references: [id], onDelete: Cascade)
+
+  @@index([targetType])
+  @@map("geographic_boundaries")
+}
+
+/// Users following a geographical area — the "follow an area" journey.
+model AreaFollow {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  adminAreaId String   @map("admin_area_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminArea AdministrativeArea @relation(fields: [adminAreaId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, adminAreaId])
+  @@index([adminAreaId])
+  @@map("area_follows")
+}
+
+// ===========================================================================
+// INTEL
+// ===========================================================================
+
+model IntelCategory {
+  id       String  @id @default(uuid()) @db.Uuid
+  key      String  @unique // matches CategoryKey in design tokens
+  label    String
+  icon     String?
+  position Int     @default(0)
+  isActive Boolean @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  subcategories IntelSubcategory[]
+  reports       IntelReport[]
+  incidents     Incident[]
+
+  @@map("intel_categories")
+}
+
+model IntelSubcategory {
+  id         String  @id @default(uuid()) @db.Uuid
+  categoryId String  @map("category_id") @db.Uuid
+  key        String
+  label      String
+  isActive   Boolean @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  category IntelCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  reports  IntelReport[]
+
+  @@unique([categoryId, key])
+  @@map("intel_subcategories")
+}
+
+/// The core domain object. Public location and restricted location are
+/// ALWAYS separate columns — restricted holds the true private coordinates
+/// and is only ever read by privileged flows.
+model IntelReport {
+  id                   String             @id @default(uuid()) @db.Uuid
+  /// Human-facing reference, e.g. OI-2026-0042.
+  publicRef            String             @unique @map("public_ref")
+  authorId             String?            @map("author_id") @db.Uuid
+  reportType           IntelReportType    @default(OBSERVATION) @map("report_type")
+  categoryId           String?            @map("category_id") @db.Uuid
+  subcategoryId        String?            @map("subcategory_id") @db.Uuid
+  title                String?
+  description          String
+  countryId            String             @map("country_id") @db.Uuid
+  adminAreaId          String?            @map("admin_area_id") @db.Uuid
+  localityId           String?            @map("locality_id") @db.Uuid
+  landmarkId           String?            @map("landmark_id") @db.Uuid
+  /// Generalized location shown publicly (can be fuzzed by policy).
+  publicLocation       Unsupported("geography(Point, 4326)") @map("public_location")
+  /// True precise coordinates — restricted access only.
+  restrictedLocation   Unsupported("geography(Point, 4326)")? @map("restricted_location")
+  eventAt              DateTime?          @map("event_at") @db.Timestamptz
+  publishedAt          DateTime?          @map("published_at") @db.Timestamptz
+  verificationStatus   VerificationStatus @default(UNVERIFIED) @map("verification_status")
+  incidentStatus       IncidentStatus     @default(UNKNOWN) @map("incident_status")
+  lifecycle            ReportLifecycle    @default(DRAFT)
+  visibility           Visibility         @default(PUBLIC)
+  anonymousDisplay     Boolean            @default(false) @map("anonymous_display")
+  language             String             @default("en") @db.Char(5)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz
+  deletedBy            String?            @map("deleted_by") @db.Uuid
+  deletionReason       String?            @map("deletion_reason")
+
+  author        User?              @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  category      IntelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory   IntelSubcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  country       Country            @relation(fields: [countryId], references: [id])
+  adminArea     AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality      Locality?          @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  landmark      Landmark?          @relation(fields: [landmarkId], references: [id], onDelete: SetNull)
+  media         IntelMedia[]
+  evidence      IntelEvidence[]
+  updates       IntelUpdate[]
+  confirmations IntelConfirmation[]
+  revisions     IntelRevision[]
+  tags          IntelTag[]
+  incidents     IncidentReport[]
+  comments      Comment[]
+  bookmarks     Bookmark[]
+  collectionItems CollectionItem[]
+  reviews       VerificationReview[]
+  decisions     VerificationDecision[]
+
+  @@index([countryId, createdAt(sort: Desc)])
+  @@index([adminAreaId, createdAt(sort: Desc)])
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([verificationStatus])
+  @@index([incidentStatus])
+  @@index([lifecycle, visibility, createdAt(sort: Desc)])
+  @@index([publishedAt(sort: Desc)])
+  @@map("intel_reports")
+}
+
+model IntelMedia {
+  id               String                 @id @default(uuid()) @db.Uuid
+  reportId         String                 @map("report_id") @db.Uuid
+  kind             MediaKind
+  url              String
+  thumbnailUrl     String?                @map("thumbnail_url")
+  width            Int?
+  height           Int?
+  durationSec      Float?                 @map("duration_sec")
+  position         Int                    @default(0)
+  processingStatus MediaProcessingStatus  @default(PENDING) @map("processing_status")
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@map("intel_media")
+}
+
+/// Community-submitted corroborating media — part of the evidence trail.
+model IntelEvidence {
+  id          String         @id @default(uuid()) @db.Uuid
+  reportId    String         @map("report_id") @db.Uuid
+  submitterId String?        @map("submitter_id") @db.Uuid
+  kind        MediaKind
+  url         String
+  note        String?
+  status      EvidenceStatus @default(SUBMITTED)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  report    IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  submitter User?       @relation(fields: [submitterId], references: [id], onDelete: SetNull)
+
+  @@index([reportId])
+  @@index([submitterId])
+  @@map("intel_evidence")
+}
+
+/// Post-publication updates appended to a report.
+model IntelUpdate {
+  id        String   @id @default(uuid()) @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  authorId  String?  @map("author_id") @db.Uuid
+  body      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  author User?       @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@map("intel_updates")
+}
+
+/// Evidence-weighted confirmation — NOT a like. One per user per report.
+model IntelConfirmation {
+  id        String   @id @default(uuid()) @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  weight    Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, userId])
+  @@index([userId])
+  @@map("intel_confirmations")
+}
+
+/// Append-only revision history — every content change is preserved.
+model IntelRevision {
+  id        String   @id @default(uuid()) @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  editorId  String?  @map("editor_id") @db.Uuid
+  diff      Json     // before/after of changed fields
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  editor User?       @relation(fields: [editorId], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@map("intel_revisions")
+}
+
+model IntelTag {
+  id       String @id @default(uuid()) @db.Uuid
+  reportId String @map("report_id") @db.Uuid
+  name     String
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, name])
+  @@index([name])
+  @@map("intel_tags")
+}
+
+// ===========================================================================
+// INCIDENTS — clustered/grouped reports forming an event narrative
+// ===========================================================================
+
+model Incident {
+  id          String         @id @default(uuid()) @db.Uuid
+  publicRef   String         @unique @map("public_ref")
+  title       String
+  summary     String?
+  status      IncidentStatus @default(DEVELOPING)
+  categoryId  String?        @map("category_id") @db.Uuid
+  countryId   String         @map("country_id") @db.Uuid
+  adminAreaId String?        @map("admin_area_id") @db.Uuid
+  startedAt   DateTime       @default(now()) @map("started_at") @db.Timestamptz
+  resolvedAt  DateTime?      @map("resolved_at") @db.Timestamptz
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz
+
+  category  IntelCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  country   Country             @relation(fields: [countryId], references: [id])
+  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  reports   IncidentReport[]
+  updates   IncidentUpdate[]
+  locations IncidentLocation[]
+  comments  Comment[]
+
+  @@index([countryId, status])
+  @@index([startedAt(sort: Desc)])
+  @@map("incidents")
+}
+
+model IncidentReport {
+  id         String @id @default(uuid()) @db.Uuid
+  incidentId String @map("incident_id") @db.Uuid
+  reportId   String @map("report_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  incident Incident    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  report   IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([incidentId, reportId])
+  @@index([reportId])
+  @@map("incident_reports")
+}
+
+model IncidentUpdate {
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  authorId   String?  @map("author_id") @db.Uuid
+  body       String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, createdAt])
+  @@map("incident_updates")
+}
+
+model IncidentLocation {
+  id         String @id @default(uuid()) @db.Uuid
+  incidentId String @map("incident_id") @db.Uuid
+  label      String?
+  location   Unsupported("geography(Point, 4326)")?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId])
+  @@map("incident_locations")
+}
+
+// ===========================================================================
+// SOCIAL
+// ===========================================================================
+
+model Comment {
+  id         String        @id @default(uuid()) @db.Uuid
+  reportId   String?       @map("report_id") @db.Uuid
+  incidentId String?       @map("incident_id") @db.Uuid
+  parentId   String?       @map("parent_id") @db.Uuid
+  authorId   String?       @map("author_id") @db.Uuid
+  body       String
+  status     CommentStatus @default(VISIBLE)
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt  DateTime?     @map("deleted_at") @db.Timestamptz
+
+  report   IntelReport? @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  incident Incident?    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  parent   Comment?     @relation("comment_thread", fields: [parentId], references: [id], onDelete: SetNull)
+  replies  Comment[]    @relation("comment_thread")
+  author   User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@index([incidentId, createdAt])
+  @@index([authorId])
+  @@map("comments")
+}
+
+model Reaction {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  targetType TargetType   @map("target_type")
+  targetId   String       @map("target_id") @db.Uuid
+  kind       ReactionKind
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, targetType, targetId, kind])
+  @@index([targetType, targetId])
+  @@map("reactions")
+}
+
+model Bookmark {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  reportId     String   @map("report_id") @db.Uuid
+  collectionId String?  @map("collection_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report     IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  collection Collection? @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, reportId])
+  @@index([reportId])
+  @@map("bookmarks")
+}
+
+model Collection {
+  id          String         @id @default(uuid()) @db.Uuid
+  ownerId     String         @map("owner_id") @db.Uuid
+  name        String
+  description String?
+  kind        CollectionKind @default(CUSTOM)
+  visibility  Visibility     @default(RESTRICTED)
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz
+
+  owner     User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items     CollectionItem[]
+  bookmarks Bookmark[]
+
+  @@index([ownerId])
+  @@map("collections")
+}
+
+model CollectionItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  collectionId String   @map("collection_id") @db.Uuid
+  reportId     String   @map("report_id") @db.Uuid
+  position     Int      @default(0)
+  addedAt      DateTime @default(now()) @map("added_at") @db.Timestamptz
+
+  collection Collection  @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  report     IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, reportId])
+  @@index([reportId])
+  @@map("collection_items")
+}
+
+// ===========================================================================
+// TRUST & SAFETY
+// ===========================================================================
+
+/// Reviewer queue entries — humans corroborate flagged reports.
+model VerificationReview {
+  id         String       @id @default(uuid()) @db.Uuid
+  reportId   String       @map("report_id") @db.Uuid
+  reviewerId String?      @map("reviewer_id") @db.Uuid
+  status     ReviewStatus @default(PENDING)
+  notes      String?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt DateTime?    @map("resolved_at") @db.Timestamptz
+
+  report   IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reviewer User?       @relation("reviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reportId])
+  @@map("verification_reviews")
+}
+
+/// Immutable record of every verification transition.
+model VerificationDecision {
+  id         String             @id @default(uuid()) @db.Uuid
+  reportId   String             @map("report_id") @db.Uuid
+  decidedBy  String?            @map("decided_by") @db.Uuid // null = automated
+  fromStatus VerificationStatus @map("from_status")
+  toStatus   VerificationStatus @map("to_status")
+  rationale  String
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  report    IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  decider   User?       @relation(fields: [decidedBy], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@map("verification_decisions")
+}
+
+model ModerationCase {
+  id         String               @id @default(uuid()) @db.Uuid
+  targetType TargetType           @map("target_type")
+  targetId   String               @map("target_id") @db.Uuid
+  reporterId String?              @map("reporter_id") @db.Uuid
+  reason     ContentReportReason
+  status     ModerationCaseStatus @default(OPEN)
+  priority   Int                  @default(0)
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt DateTime?            @map("resolved_at") @db.Timestamptz
+
+  reporter User?              @relation("reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  actions  ModerationAction[]
+
+  @@index([status, priority(sort: Desc), createdAt])
+  @@index([targetType, targetId])
+  @@map("moderation_cases")
+}
+
+model ModerationAction {
+  id          String                @id @default(uuid()) @db.Uuid
+  caseId      String                @map("case_id") @db.Uuid
+  moderatorId String?               @map("moderator_id") @db.Uuid
+  kind        ModerationActionKind
+  reason      String?
+  expiresAt   DateTime?             @map("expires_at") @db.Timestamptz
+  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz
+
+  moderationCase ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  moderator      User?          @relation("moderator", fields: [moderatorId], references: [id], onDelete: SetNull)
+
+  @@index([caseId])
+  @@map("moderation_actions")
+}
+
+/// User-filed reports against content or accounts.
+model ContentReport {
+  id         String               @id @default(uuid()) @db.Uuid
+  reporterId String?              @map("reporter_id") @db.Uuid
+  targetType TargetType           @map("target_type")
+  targetId   String               @map("target_id") @db.Uuid
+  reason     ContentReportReason
+  detail     String?
+  status     ModerationCaseStatus @default(OPEN)
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  reporter User? @relation("reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId])
+  @@index([status, createdAt])
+  @@map("content_reports")
+}
+
+/// Append-only audit trail for privileged actions.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  targetType String?  @map("target_type")
+  targetId   String?  @map("target_id") @db.Uuid
+  metadata   Json?    @db.JsonB
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  actor User? @relation("actor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+/// Transactional outbox — domain events written in the same transaction as
+/// the state change; a relay publishes them to BullMQ/other services.
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id") @db.Uuid
+  eventType     String    @map("event_type")
+  payload       Json      @db.JsonB
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz
+
+  @@index([processedAt, occurredAt])
+  @@map("outbox_events")
+}
+
+// ===========================================================================
+// NOTIFICATIONS + MESSAGING (required by their modules' real operations)
+// ===========================================================================
+
+model Notification {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @map("user_id") @db.Uuid
+  kind       NotificationKind
+  title      String
+  body       String?
+  targetType TargetType?      @map("target_type")
+  targetId   String?          @map("target_id") @db.Uuid
+  readAt     DateTime?        @map("read_at") @db.Timestamptz
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  isGroup   Boolean  @default(false) @map("is_group")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  joinedAt       DateTime @default(now()) @map("joined_at") @db.Timestamptz
+  lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  senderId       String   @map("sender_id") @db.Uuid
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("sender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
 }

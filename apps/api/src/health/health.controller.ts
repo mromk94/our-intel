@@ -2,6 +2,7 @@ import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { ComponentHealth, HealthResponse } from '@our-intel/api-contracts';
+import { Public } from '../common/auth/public.decorator';
 import { SkipEnvelope } from '../common/interceptors/skip-envelope.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -9,6 +10,7 @@ import { RedisService } from '../redis/redis.service';
 const CHECK_TIMEOUT_MS = 2_000;
 
 @ApiTags('health')
+@Public()
 @Controller({ path: 'health', version: '1' })
 export class HealthController {
   constructor(

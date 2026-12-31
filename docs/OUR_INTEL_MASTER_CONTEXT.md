@@ -19,8 +19,8 @@ civilian (not military-surveillance aesthetic).
 | 01     | Foundation & architecture              | ✅ complete    |
 | 02     | Design system & brand                  | ✅ complete    |
 | 03     | UX & screen architecture               | ✅ complete    |
-| 04     | Backend + database schema              | ⬜ next        |
-| 05     | Geography engine                       | ⬜             |
+| 04     | Backend + database schema              | ✅ complete    |
+| 05     | Geography engine                       | ⬜ next        |
 | 06     | Auth & profiles                        | ⬜             |
 | 07     | Intel reporting & composer             | ⬜             |
 | 08     | Feed & interactions                    | ⬜             |
@@ -82,18 +82,47 @@ civilian (not military-surveillance aesthetic).
   intel detail/timeline. Web mirrors via `(app)`/`(auth)` route groups.
   `ScreenScaffold` enforces loading/empty/error/offline states.
   Docs: `docs/ux/` (inventory, navigation, journeys, interaction specs).
+- **Backend + schema (Prompt 04):** 46-table Prisma schema (identity ×8,
+  geography ×6 + area_follows, intel ×9, incidents ×4, social/messaging,
+  trust & safety ×6, outbox, revisions) — migration
+  `domain_foundation` + GiST spatial indexes. 19 modules wired into
+  `app.module.ts` with global `AuthGuard` (session tokens hashed in
+  `user_sessions`) + `RolesGuard`, `@Public()` opt-out. Cursor pagination
+  helper (`common/pagination/cursor.ts`), `idOrPublicRef` lookup helper.
+  Intel create is raw SQL (Prisma can't `create` models with required
+  `Unsupported` geography). Seed: 12 categories + subs, NG/US/GB, Lagos
+  area+locality, dev/moderator/admin users (`POST /auth/dev-session`).
+  shared-types enums synced to all 16 DB enums.
 
 ## Outstanding / known issues
 
 - Docker daemon must be started manually (`open -a Docker`).
 - **Host port note:** local Postgres/Redis already occupied 5432/6379 — docker
   publishes on **5433/6380**; `DATABASE_URL`/`REDIS_URL` reflect this.
-- `countries` is the only table — full schema in Prompt 04.
+- `prisma migrate dev` hangs on an interactive prompt in this environment —
+  use `npm run migrate:deploy` + `npm run generate` in `database/`.
+- `psql` is not on host PATH — use `docker exec our-intel-db psql -U our_intel -d our_intel`.
 - Workers have no job handlers yet; web/admin/mobile are connectivity shells.
-- WebSockets, throttling, auth guards intentionally absent until their prompts.
+- WebSockets, throttling intentionally absent until their prompts.
 - `next lint` deprecation warnings (cosmetic; ESLint still runs clean).
 - Jest "did not exit" warning after suites pass (open handle — non-blocking;
   investigate when suite grows).
+
+## Prompt 04 verification evidence
+
+- `prisma migrate deploy`: `domain_foundation` applied — 46 tables verified
+  in Postgres incl. GiST indexes on all geography columns.
+- Unit tests 12/12 (cursor pagination, VerificationService in isolation with
+  mocked Prisma, health contract). e2e 3/3.
+- `npm run lint` + `npm run typecheck`: all workspaces clean.
+- Live verified: `POST /auth/dev-session` → session token → `GET /users/me`;
+  `POST /intel` wrote real PostGIS point (public + restricted columns
+  separately, confirmed via `ST_AsText`); `GET /feed/global`,
+  `GET /map/markers` (bbox `ST_Intersects`), `POST .../confirm`,
+  `POST .../decision` (UNVERIFIED→CORROBORATED, outbox row written
+  atomically), `POST /evidence/...`, `GET /categories` (12 seeded).
+- Auth enforcement live: 401 without token, 403 on moderator route as USER.
+- OpenAPI: 47 paths at `/api/docs` (`/api/docs-json`).
 
 ## Prompt 03 verification evidence
 
