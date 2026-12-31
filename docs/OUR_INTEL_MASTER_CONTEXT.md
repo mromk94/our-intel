@@ -74,6 +74,21 @@ civilian (not military-surveillance aesthetic).
 ## Outstanding / known issues
 
 - Docker daemon must be started manually (`open -a Docker`).
+- **Host port note:** local Postgres/Redis already occupied 5432/6379 — docker
+  publishes on **5433/6380**; `DATABASE_URL`/`REDIS_URL` reflect this.
 - `countries` is the only table — full schema in Prompt 04.
 - Workers have no job handlers yet; web/admin/mobile are connectivity shells.
 - WebSockets, throttling, auth guards intentionally absent until their prompts.
+- `next lint` deprecation warnings (cosmetic; ESLint still runs clean).
+- Jest "did not exit" warning after suites pass (open handle — non-blocking;
+  investigate when suite grows).
+
+## Prompt 01 verification evidence
+
+- `npm install`: 937 packages, clean.
+- `prisma migrate dev`: `init` applied — postgis extension + `countries` table.
+- API unit tests 4/4, e2e 3/3. ai-engine pytest 3/3. flutter test 1/1.
+- `npm run lint` + `npm run typecheck`: all workspaces clean.
+- `next build` passes for web and admin.
+- Live: `GET /api/v1/health` → `ok` (database up, redis up); web + admin +
+  media-worker `/health` verified against real dependencies.

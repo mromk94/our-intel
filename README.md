@@ -52,3 +52,9 @@ npm run dev:admin             # Admin on http://localhost:3100
 Full instructions: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 Architecture: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md).
 Living project memory: [`docs/OUR_INTEL_MASTER_CONTEXT.md`](docs/OUR_INTEL_MASTER_CONTEXT.md).
+
+## License
+
+Proprietary — see [`LICENSE`](LICENSE). Public source is available for viewing,
+inspection, educational reference, security review and evaluation only. All
+other rights reserved by Obozunya Larry / Spintall Network Solutions Limited.
