@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
 import '../app/api.dart';
 import '../app/router.dart';
@@ -399,19 +400,113 @@ class _TrendsScreenState extends State<TrendsScreen> {
   }
 }
 
-/// Intel Live discovery — live/breaking coverage (Prompt 16+, post-MVP shell).
-class LiveDiscoveryScreen extends StatelessWidget {
+/// Intel Live discovery — real /v1/live feed of broadcasts + replays.
+class LiveDiscoveryScreen extends StatefulWidget {
   const LiveDiscoveryScreen({super.key});
 
   @override
+  State<LiveDiscoveryScreen> createState() => _LiveDiscoveryScreenState();
+}
+
+class _LiveDiscoveryScreenState extends State<LiveDiscoveryScreen> {
+  List<dynamic> _items = const [];
+  bool _loading = true;
+  String? _error;
+  String _tab = 'live';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final path = '/v1/live?limit=30&status=$_tab';
+    final res = await AuthState.instance.call('GET', path);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = res.ok ? null : res.error;
+      if (res.ok) _items = res.data?['items'] as List? ?? const [];
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const ScreenScaffold(
+    return ScreenScaffold(
       title: 'Intel Live',
-      child: EmptyView(
-        icon: Icons.live_tv_outlined,
-        title: 'Nothing live right now',
-        body: 'Live coverage of major developing events appears here. '
-            'This surface is reserved — the Live feature ships post-MVP.',
+      phase: _loading
+          ? ScreenPhase.loading
+          : _error != null
+              ? ScreenPhase.error
+              : ScreenPhase.ready,
+      errorMessage: _error,
+      onRetry: () { setState(() => _loading = true); _load(); },
+      empty: _items.isEmpty
+          ? const EmptyView(
+              icon: Icons.live_tv_outlined,
+              title: 'Nothing live right now',
+              body: 'Live coverage of developing events appears here.')
+          : null,
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.s4),
+          child: Row(children: [
+            FilterChipOi(
+              label: 'Live now', active: _tab == 'live',
+              onTap: () { setState(() { _tab = 'live'; _loading = true; }); _load(); }),
+            const SizedBox(width: AppSpacing.s3),
+            FilterChipOi(
+              label: 'Replays', active: _tab == 'replays',
+              onTap: () { setState(() { _tab = 'replays'; _loading = true; }); _load(); }),
+          ]),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView.builder(
+              itemCount: _items.length,
+              itemBuilder: (_, i) => _BroadcastCard(b: _items[i] as Map<String, dynamic>),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _BroadcastCard extends StatelessWidget {
+  const _BroadcastCard({required this.b});
+  final Map<String, dynamic> b;
+
+  @override
+  Widget build(BuildContext context) {
+    final country = b['country'] as Map<String, dynamic>?;
+    final locality = b['locality'] as Map<String, dynamic>?;
+    final host = b['host'] as Map<String, dynamic>?;
+    final isLive = b['status'] == 'LIVE';
+    final place = [locality?['name'], country?['name']]
+        .whereType<String>().join(', ');
+    return Card(
+      margin: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.s4, vertical: AppSpacing.s2),
+      child: ListTile(
+        onTap: () => context.push('/live/${b['id']}'),
+        leading: Icon(
+          isLive ? Icons.sensors : Icons.replay,
+          color: isLive ? AppColorsDark.danger : AppColorsDark.textTertiary),
+        title: Text(b['title'] as String? ?? 'Broadcast',
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+          '${host?['handle'] != null ? '@${host!['handle']}' : 'Anonymous'}'
+          '${place.isNotEmpty ? ' · $place' : ''}'
+          ' · ${b['viewerCount'] ?? 0} watching',
+          style: AppTypography.caption),
+        trailing: isLive
+            ? const Text('LIVE',
+                style: TextStyle(color: AppColorsDark.danger,
+                    fontWeight: FontWeight.w700, fontSize: 12))
+            : null,
       ),
     );
   }
@@ -605,6 +700,212 @@ class _CollectionTile extends StatelessWidget {
       subtitle: Text('$count items', style: AppTypography.caption),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => context.push(AppRoutes.searchResults(name)),
+    );
+  }
+}
+
+/// Intel Live broadcast room — metadata + replay (video_player) + live chat.
+/// Realtime media transport needs livekit_client (evaluated: docs/
+/// LIVE-PROVIDER-EVALUATION.md); until that SDK ships in-app the room
+/// shows status, chat and any replay.
+class LiveRoomScreen extends StatefulWidget {
+  const LiveRoomScreen({super.key, required this.broadcastId});
+  final String broadcastId;
+
+  @override
+  State<LiveRoomScreen> createState() => _LiveRoomScreenState();
+}
+
+class _LiveRoomScreenState extends State<LiveRoomScreen> {
+  Map<String, dynamic>? _b;
+  List<dynamic> _chat = const [];
+  bool _loading = true;
+  String? _error;
+  final _draft = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final res = await AuthState.instance
+        .call('GET', '/v1/live/${widget.broadcastId}');
+    final chat = await AuthState.instance
+        .call('GET', '/v1/live/${widget.broadcastId}/messages?limit=50');
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = res.ok ? null : res.error;
+      if (res.ok) _b = res.data as Map<String, dynamic>;
+      if (chat.ok) {
+        _chat = (chat.data as List? ?? const []).reversed.toList();
+      }
+    });
+  }
+
+  Future<void> _send() async {
+    final body = _draft.text.trim();
+    if (body.isEmpty) return;
+    _draft.clear();
+    final res = await AuthState.instance.call(
+        'POST', '/v1/live/${widget.broadcastId}/messages',
+        body: {'body': body});
+    if (res.ok) {
+      final chat = await AuthState.instance
+          .call('GET', '/v1/live/${widget.broadcastId}/messages?limit=50');
+      if (mounted && chat.ok) {
+        setState(() => _chat = (chat.data as List? ?? const []).reversed.toList());
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = _b;
+    final isLive = b?['status'] == 'LIVE';
+    final replay = b?['replayUrl'] as String?;
+    return ScreenScaffold(
+      title: isLive ? '● LIVE' : 'Broadcast',
+      phase: _loading
+          ? ScreenPhase.loading
+          : _error != null
+              ? ScreenPhase.error
+              : ScreenPhase.ready,
+      errorMessage: _error,
+      onRetry: () { setState(() => _loading = true); _load(); },
+      child: b == null
+          ? const SizedBox.shrink()
+          : Column(children: [
+              // Stage — replay video or status card
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Container(
+                  color: Colors.black,
+                  child: replay != null && !isLive
+                      ? _ReplayPlayer(url: replay)
+                      : Center(
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                    isLive
+                                        ? Icons.sensors
+                                        : Icons.live_tv_outlined,
+                                    color: Colors.white54, size: 44),
+                                const SizedBox(height: 8),
+                                Text(
+                                  isLive
+                                      ? 'Live now — ${b['viewerCount'] ?? 0} watching'
+                                      : b['status'] == 'TERMINATED'
+                                          ? 'Terminated by moderators'
+                                          : 'Broadcast ended',
+                                  style: const TextStyle(color: Colors.white70)),
+                              ]),
+                        ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.s4),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(b['title'] as String? ?? '',
+                          style: AppTypography.titleCard),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${(b['host'] as Map?)?['handle'] != null ? '@${(b['host'] as Map)['handle']}' : 'Anonymous'}'
+                        ' · ${[(b['locality'] as Map?)?['name'], (b['country'] as Map?)?['name']].whereType<String>().join(', ')}',
+                        style: AppTypography.caption),
+                    ]),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: _chat.isEmpty
+                    ? const Center(
+                        child: Text('No messages yet',
+                            style: TextStyle(color: Colors.white38)))
+                    : ListView.builder(
+                        itemCount: _chat.length,
+                        itemBuilder: (_, i) {
+                          final m = _chat[i] as Map<String, dynamic>;
+                          return ListTile(
+                            dense: true,
+                            leading: m['kind'] == 'QUESTION'
+                                ? const Icon(Icons.help_outline, size: 18)
+                                : null,
+                            title: Text(
+                                '@${(m['author'] as Map?)?['handle'] ?? 'anon'}',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.white54)),
+                            subtitle: Text('${m['body']}',
+                                style:
+                                    const TextStyle(color: Colors.white)),
+                          );
+                        },
+                      ),
+              ),
+              if (isLive)
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _draft,
+                        style: const TextStyle(color: Colors.white),
+                        decoration:
+                            const InputDecoration(hintText: 'Say something…'),
+                        onSubmitted: (_) => _send(),
+                      ),
+                    ),
+                    IconButton(
+                        icon: const Icon(Icons.send), onPressed: _send),
+                  ]),
+                ),
+            ]),
+    );
+  }
+}
+
+class _ReplayPlayer extends StatefulWidget {
+  const _ReplayPlayer({required this.url});
+  final String url;
+
+  @override
+  State<_ReplayPlayer> createState() => _ReplayPlayerState();
+}
+
+class _ReplayPlayerState extends State<_ReplayPlayer> {
+  late final VideoPlayerController _c;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = VideoPlayerController.networkUrl(Uri.parse(widget.url))
+      ..initialize().then((_) {
+        if (mounted) setState(() => _ready = true);
+      });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) return const Center(child: CircularProgressIndicator());
+    return GestureDetector(
+      onTap: () => setState(
+          () => _c.value.isPlaying ? _c.pause() : _c.play()),
+      child: Stack(alignment: Alignment.center, children: [
+        AspectRatio(aspectRatio: _c.value.aspectRatio, child: VideoPlayer(_c)),
+        if (!_c.value.isPlaying)
+          const Icon(Icons.play_arrow, color: Colors.white70, size: 56),
+      ]),
     );
   }
 }

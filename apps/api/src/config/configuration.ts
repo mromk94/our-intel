@@ -64,6 +64,13 @@ export const configuration = () => {
   web: {
     baseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
   },
+  live: {
+    /** LiveKit — managed realtime video (docs/LIVE-PROVIDER-EVALUATION.md). */
+    url: process.env.LIVEKIT_URL ?? '',
+    apiKey: process.env.LIVEKIT_API_KEY ?? '',
+    apiSecret: process.env.LIVEKIT_API_SECRET ?? '',
+    webhookToken: process.env.LIVEKIT_WEBHOOK_TOKEN ?? '',
+  },
   logging: {
     level: process.env.LOG_LEVEL ?? 'info',
   },

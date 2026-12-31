@@ -201,6 +201,38 @@ enum TargetType {
   INCIDENT
   USER
   MEDIA
+  BROADCAST
+}
+
+enum BroadcastStatus {
+  LIVE
+  ENDED
+  TERMINATED
+}
+
+/// How precisely a broadcaster shares their location — exact GPS is
+/// never mandatory. AREA snaps to ~11km, LOCALITY to ~1km display
+/// precision, EXACT only when the broadcaster explicitly opts in.
+enum GeoPrecision {
+  HIDDEN
+  AREA
+  LOCALITY
+  EXACT
+}
+
+/// Who may watch/join a broadcast.
+enum BroadcastAccess {
+  PUBLIC
+  /// Authenticated users only (sensitive broadcasts).
+  AUTHENTICATED
+  /// Accounts with correspondent standing (verified profile).
+  VERIFIED_ONLY
+}
+
+enum LiveMessageKind {
+  CHAT
+  QUESTION
+  MODERATION
 }
 
 enum ReactionKind {
@@ -332,6 +364,10 @@ model User {
   categoryFollows CategoryFollow[]
   reports        IntelReport[]
   intelViews     IntelView[]
+  broadcasts        LiveBroadcast[] @relation("broadcast_host")
+  broadcastsEnded   LiveBroadcast[] @relation("broadcast_terminator")
+  liveMessages      LiveMessage[]
+  liveMessagesHidden LiveMessage[]  @relation("live_msg_hider")
   evidence       IntelEvidence[]
   updates        IntelUpdate[]
   confirmations  IntelConfirmation[]
@@ -588,6 +624,7 @@ model Country {
   reports       IntelReport[]
   incidents     Incident[]
   geoAliases    GeographicAlias[] @relation("country")
+  liveBroadcasts LiveBroadcast[]
   geoBoundaries GeographicBoundary[] @relation("country")
   geoFollows    GeoFollow[]       @relation("geoFollow")
   profiles      UserProfile[]
@@ -621,6 +658,7 @@ model AdministrativeArea {
   landmarks  Landmark[]
   reports    IntelReport[]
   incidents  Incident[]
+  liveBroadcasts LiveBroadcast[]
   areaFollows AreaFollow[]
   geoAliases GeographicAlias[]    @relation("adminArea")
   geoBoundaries GeographicBoundary[] @relation("adminArea")
@@ -653,6 +691,7 @@ model Locality {
   adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
   landmarks Landmark[]
   reports   IntelReport[]
+  liveBroadcasts LiveBroadcast[]
   profiles  UserProfile[]
   geoAliases GeographicAlias[] @relation("locality")
   geoFollows GeoFollow[]       @relation("geoFollow")
@@ -810,6 +849,7 @@ model IntelCategory {
   reports         IntelReport[]
   incidents       Incident[]
   categoryFollows CategoryFollow[]
+  liveBroadcasts  LiveBroadcast[]
 
   @@map("intel_categories")
 }
@@ -879,6 +919,7 @@ model IntelReport {
   author        User?              @relation(fields: [authorId], references: [id], onDelete: SetNull)
   linkedReport  IntelReport?       @relation("short_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
   shortLinks    IntelReport[]      @relation("short_link")
+  broadcastLinks LiveBroadcast[]   @relation("broadcast_link")
   views         IntelView[]
   category      IntelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   subcategory   IntelSubcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
@@ -934,7 +975,8 @@ model IntelMedia {
   processingStatus MediaProcessingStatus  @default(PENDING) @map("processing_status")
   createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz
 
-  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  report           IntelReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  replayBroadcasts LiveBroadcast[]
 
   @@index([reportId])
   @@map("intel_media")
@@ -957,6 +999,89 @@ model IntelView {
   @@unique([reportId, viewerId, viewedDay])
   @@index([reportId])
   @@map("intel_views")
+}
+
+/// Intel Live — a real-time broadcast. Media transport is delegated to
+/// the configured LiveProvider (LiveKit); this table holds metadata,
+/// access/privacy policy and replay state — never media.
+model LiveBroadcast {
+  id          String          @id @default(uuid()) @db.Uuid
+  publicRef   String          @unique @map("public_ref")
+  hostId      String          @map("host_id") @db.Uuid
+  title       String
+  description String?
+  status      BroadcastStatus @default(LIVE)
+
+  /// Geo — raw coordinates are stored but only ever exposed at the
+  /// broadcaster-chosen `precision`. HIDDEN exposes nothing at all.
+  countryId   String?       @map("country_id") @db.Uuid
+  adminAreaId String?       @map("admin_area_id") @db.Uuid
+  localityId  String?       @map("locality_id") @db.Uuid
+  lat         Float?
+  lng         Float?
+  precision   GeoPrecision  @default(LOCALITY)
+
+  categoryId    String?         @map("category_id") @db.Uuid
+  linkedReportId String?        @map("linked_report_id") @db.Uuid
+  access        BroadcastAccess @default(PUBLIC)
+  /// Sensitive-person protection — hides host identity from non-staff.
+  anonymousDisplay Boolean      @default(false) @map("anonymous_display")
+
+  /// Provider plumbing — room name at the LiveProvider, egress id while
+  /// recording, replay pointer once materialized.
+  provider        String   @default("livekit")
+  roomName        String   @map("room_name")
+  egressId        String?  @map("egress_id")
+  recordingEnabled Boolean @default(false) @map("recording_enabled")
+  allowReplay     Boolean  @default(true) @map("allow_replay")
+  replayMediaId   String?  @map("replay_media_id") @db.Uuid
+  replayUrl       String?  @map("replay_url")
+
+  viewerCount Int @default(0) @map("viewer_count")
+  peakViewers Int @default(0) @map("peak_viewers")
+
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz
+  /// Who terminated it (moderator intervention) and why — audit trail.
+  terminatedById String? @map("terminated_by_id") @db.Uuid
+  terminateReason String? @map("terminate_reason")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  host          User          @relation("broadcast_host", fields: [hostId], references: [id])
+  terminatedBy  User?         @relation("broadcast_terminator", fields: [terminatedById], references: [id])
+  country       Country?      @relation(fields: [countryId], references: [id])
+  adminArea     AdministrativeArea? @relation(fields: [adminAreaId], references: [id])
+  locality      Locality?     @relation(fields: [localityId], references: [id])
+  category      IntelCategory? @relation(fields: [categoryId], references: [id])
+  linkedReport  IntelReport?  @relation("broadcast_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
+  replayMedia   IntelMedia?   @relation(fields: [replayMediaId], references: [id], onDelete: SetNull)
+  messages      LiveMessage[]
+
+  @@index([status, createdAt])
+  @@index([countryId, status])
+  @@index([hostId])
+  @@map("live_broadcasts")
+}
+
+/// Live chat/questions — persisted so moderation can act and replays
+/// can show the conversation in context.
+model LiveMessage {
+  id          String          @id @default(uuid()) @db.Uuid
+  broadcastId String          @map("broadcast_id") @db.Uuid
+  authorId    String?         @map("author_id") @db.Uuid
+  kind        LiveMessageKind @default(CHAT)
+  body        String          @db.VarChar(1000)
+  /// Moderator-hidden messages stay in the audit trail.
+  hiddenAt    DateTime?       @map("hidden_at") @db.Timestamptz
+  hiddenById  String?         @map("hidden_by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  broadcast LiveBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  author    User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  hiddenBy  User?         @relation("live_msg_hider", fields: [hiddenById], references: [id])
+
+  @@index([broadcastId, createdAt])
+  @@map("live_messages")
 }
 
 /// Community-submitted corroborating media — part of the evidence trail.

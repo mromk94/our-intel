@@ -78,3 +78,80 @@ body {
   background: #2563eb; color: #fff; font-weight: 600; cursor: pointer;
 }
 .clips-form button.primary:disabled { opacity: .5; }
+
+/* Intel Live — discovery + broadcast room */
+.live-page { max-width: 960px; margin: 0 auto; padding: 20px; color: var(--oi-text-primary); }
+.live-head { display: flex; justify-content: space-between; align-items: center; }
+.live-golive {
+  background: #dc2626; color: #fff; padding: 8px 18px; border-radius: 20px;
+  text-decoration: none; font-weight: 600; font-size: 14px;
+}
+.live-filters { display: flex; gap: 10px; margin: 16px 0; flex-wrap: wrap; }
+.live-filters input, .live-filters select {
+  background: #111827; border: 1px solid #374151; border-radius: 8px;
+  color: #fff; padding: 7px 10px; font-size: 13px;
+}
+.live-tabs { display: flex; gap: 4px; }
+.live-tabs button {
+  background: #1f2937; color: #9ca3af; border: 0; border-radius: 8px;
+  padding: 7px 14px; cursor: pointer; font-size: 13px;
+}
+.live-tabs button.on { background: #2563eb; color: #fff; }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.live-card {
+  display: block; background: #111827; border: 1px solid #1f2937; border-radius: 12px;
+  padding: 14px; text-decoration: none; color: #fff;
+}
+.live-card:hover { border-color: #374151; }
+.live-card-top { display: flex; justify-content: space-between; align-items: center; }
+.live-badge { color: #f87171; font-weight: 700; font-size: 13px; }
+.live-badge.ended { color: #9ca3af; }
+.live-viewers { color: #9ca3af; font-size: 12px; }
+.live-card h3 { margin: 8px 0 4px; font-size: 15px; }
+.live-card-meta { color: #9ca3af; font-size: 12px; margin: 0; }
+.live-card-tags { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.live-card-tags span { background: rgba(255,255,255,.1); padding: 2px 8px; border-radius: 10px; font-size: 11px; color: #d1d5db; }
+.live-map {
+  position: relative; height: 480px; border-radius: 12px; overflow: hidden;
+  background: linear-gradient(160deg, #0f172a, #1e293b); border: 1px solid #1f2937;
+}
+.live-map-pin {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 4px; color: #fff; font-size: 11px;
+  text-decoration: none; background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 12px;
+}
+.live-pin-dot { width: 8px; height: 8px; border-radius: 50%; background: #f87171; box-shadow: 0 0 8px #f87171; }
+.live-privacy { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.live-check { display: flex !important; gap: 8px; align-items: center; margin: 0 !important; font-size: 13px; }
+
+.live-room { display: flex; height: calc(100dvh - 56px); background: #000; }
+.live-stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; }
+.live-video { width: 100%; height: 100%; object-fit: contain; }
+.live-video video { width: 100%; height: 100%; object-fit: contain; }
+.live-statemsg { position: absolute; color: #9ca3af; }
+.live-room-top { position: absolute; top: 14px; left: 16px; display: flex; gap: 12px; align-items: center; }
+.live-rec { color: #f87171; font-size: 12px; font-weight: 700; }
+.live-room-meta { position: absolute; bottom: 16px; left: 16px; right: 16px; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.8); pointer-events: none; }
+.live-room-meta h2 { margin: 0 0 4px; font-size: 18px; }
+.live-room-meta p { margin: 0; font-size: 13px; color: #d1d5db; }
+.live-room-meta a { pointer-events: auto; }
+.live-room-actions { position: absolute; top: 14px; right: 16px; display: flex; gap: 8px; }
+.live-room-actions button {
+  background: rgba(20,20,20,.75); color: #fff; border: 1px solid #374151;
+  border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 13px;
+}
+.live-room-actions button.danger { background: #7f1d1d; border-color: #991b1b; }
+.live-chat {
+  width: 340px; background: #0f0f0f; border-left: 1px solid #1f2937;
+  display: flex; flex-direction: column;
+}
+.live-chat header { padding: 12px 14px; color: #fff; font-weight: 600; border-bottom: 1px solid #1f2937; }
+.live-chat-list { flex: 1; overflow-y: auto; padding: 10px 14px; color: #e5e7eb; font-size: 13px; }
+.live-chat-list p { margin: 0 0 8px; }
+.live-chat-list p.q { color: #93c5fd; }
+.live-chat footer { padding: 10px 14px; border-top: 1px solid #1f2937; }
+.live-chat input[type=text], .live-chat footer input {
+  flex: 1; background: #1f2937; border: 1px solid #374151; border-radius: 8px;
+  color: #fff; padding: 8px 10px;
+}
+.live-chat footer button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }

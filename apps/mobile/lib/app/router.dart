@@ -106,6 +106,10 @@ final appRouter = GoRouter(
     ),
     GoRoute(path: AppRoutes.trends, builder: (_, __) => const TrendsScreen()),
     GoRoute(path: AppRoutes.live, builder: (_, __) => const LiveDiscoveryScreen()),
+    GoRoute(
+      path: '/live/:id',
+      builder: (_, s) => LiveRoomScreen(broadcastId: s.pathParameters['id']!),
+    ),
     GoRoute(path: AppRoutes.notifications, builder: (_, __) => const NotificationsScreen()),
     GoRoute(path: AppRoutes.messages, builder: (_, __) => const MessagesScreen()),
     GoRoute(path: AppRoutes.collections, builder: (_, __) => const CollectionsScreen()),

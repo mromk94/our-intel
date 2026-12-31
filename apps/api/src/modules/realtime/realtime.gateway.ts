@@ -72,9 +72,27 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       case 'feed':
         socket.join('feed:global');
         break;
-      case 'live':
+      case 'live': {
         socket.join('live:global');
+        // Per-broadcast rooms — access-checked; membership drives the
+        // viewer count when no provider webhook is feeding it.
+        socket.on('subscribe', async (p: { broadcastId?: string }, ack?: (ok: unknown) => void) => {
+          const allowed = p?.broadcastId ? await this.canSeeBroadcast(p.broadcastId, userId) : false;
+          if (allowed) {
+            socket.join(`live:${p.broadcastId}`);
+            await this.bumpViewer(p.broadcastId!, +1);
+            socket.data.liveRooms = [...(socket.data.liveRooms ?? []), p.broadcastId];
+          }
+          ack?.(allowed ? { ok: true } : { ok: false, error: 'not_permitted' });
+        });
+        socket.on('unsubscribe', async (p: { broadcastId?: string }) => {
+          if (!p?.broadcastId) return;
+          socket.leave(`live:${p.broadcastId}`);
+          socket.data.liveRooms = (socket.data.liveRooms ?? []).filter((r: string) => r !== p.broadcastId);
+          await this.bumpViewer(p.broadcastId, -1);
+        });
         break;
+      }
       case 'intel':
         socket.on('subscribe', async (p: { reportId?: string }, ack?: (ok: unknown) => void) => {
           const allowed = p?.reportId ? await this.canSeeReport(p.reportId, userId) : false;
@@ -115,8 +133,48 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     return !(report.countryId && restricted.includes(report.countryId));
   }
 
+  /** Broadcast visibility — access tier + diplomatic fence. */
+  private async canSeeBroadcast(broadcastId: string, userId: string): Promise<boolean> {
+    const b = await this.prisma.liveBroadcast.findFirst({
+      where: { id: broadcastId }, select: { access: true, hostId: true, countryId: true },
+    });
+    if (!b) return false;
+    if (b.hostId === userId) return true;
+    if (b.access === 'VERIFIED_ONLY') {
+      const profile = await this.prisma.userProfile.findUnique({
+        where: { userId }, select: { isVerified: true },
+      });
+      if (!profile?.isVerified) return false;
+    }
+    if (b.countryId) {
+      const restricted = await this.diplomatic.restrictedCountryIds({ id: userId } as never);
+      if (restricted.includes(b.countryId)) return false;
+    }
+    return true;
+  }
+
+  private async bumpViewer(broadcastId: string, delta: number) {
+    const b = await this.prisma.liveBroadcast.findFirst({
+      where: { id: broadcastId }, select: { viewerCount: true, peakViewers: true, status: true },
+    });
+    if (!b || b.status !== 'LIVE') return;
+    const count = Math.max(0, b.viewerCount + delta);
+    const peak = Math.max(b.peakViewers, count);
+    await this.prisma.liveBroadcast.update({
+      where: { id: broadcastId }, data: { viewerCount: count, peakViewers: peak },
+    });
+    this.realtime.emitToRoom('live', `live:${broadcastId}`, {
+      id: randomUUID(), type: 'broadcast.viewers',
+      at: new Date().toISOString(), payload: { count, peak },
+    });
+  }
+
   handleConnection(_socket: Socket) { /* per-namespace connect handles auth */ }
   handleDisconnect(socket: Socket) {
+    // Viewer-count bookkeeping for live rooms this socket held.
+    for (const room of socket.data?.liveRooms ?? []) {
+      void this.bumpViewer(room, -1);
+    }
     this.log.debug(`disconnect ${socket.id} (${socket.data?.userId ?? 'anon'})`);
   }
 }

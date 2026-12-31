@@ -644,3 +644,58 @@ civilian (not military-surveillance aesthetic).
   deps incl. python@3.15). Transcode path is code-complete and gated on
   binary presence; live-verified upload/queue/READY path, full renditions
   E2E pending the binary landing.
+
+## Intel Clips rename + PROMPT 17 — Intel Live
+
+- **Clips rename**: Intel Shorts → Intel Clips everywhere — module
+  `clips`, routes `/v1/clips` + `/clips`, `ClipSlide`, mobile
+  `ClipsScreen`, enum `IntelReportType.SHORT→CLIP` via
+  `ALTER TYPE RENAME VALUE` (existing rows migrated in place; live
+  verified: /v1/clips serves all 3, /v1/shorts 404s).
+
+- **Provider choice: LiveKit** (docs/LIVE-PROVIDER-EVALUATION.md) —
+  open SFU, sub-second two-way latency (Agora priced per-viewer-minute,
+  Cloudflare Stream one-way HLS 3-10s), egress→S3/MinIO replay,
+  first-party Flutter SDK, self-host exit path. Access tokens are
+  hand-rolled HS256 JWTs with `video` grants — zero new deps.
+- **live_broadcasts**: publicRef LV-YYYY-NNNN, host, title, geo at
+  broadcaster-chosen `precision` (HIDDEN→null, AREA→0.5°, LOCALITY→
+  0.01°, EXACT→raw — exact GPS never mandatory), access tiers
+  (PUBLIC/AUTHENTICATED/VERIFIED_ONLY), anonymousDisplay, provider
+  roomName, egressId, recordingEnabled/allowReplay/replayUrl,
+  viewer/peak counts, terminatedById+reason.
+- **Endpoints**: POST /v1/live start (restriction-checked, room create,
+  optional egress, emits broadcast.live to live:global); GET /v1/live
+  feed w/ status/category/country/search; GET /v1/live/map (HIDDEN
+  excluded, coords degraded); GET /v1/live/:id + /host-token (host-only,
+  canPublish grant) + /join (viewer grant canPublish:false, or REPLAY
+  url); POST /:id/end (host), /:id/messages (CHAT/QUESTION, persisted +
+  socketed), /:id/report (→ moderation case, TargetType.BROADCAST);
+  PATCH /:id/recording (host); POST /:id/terminate + /:id/eject +
+  messages/:id/hide (MODERATION, audit-logged); GET admin/list
+  (STAFF_READ); POST /v1/webhooks/livekit (Bearer-gated) →
+  participant_joined/left→viewerCount, room_finished→ENDED,
+  egress_ended→replayUrl.
+- **Realtime**: /live namespace `subscribe {broadcastId}` →
+  live:{id} room, access-checked; socket membership drives viewerCount
+  when no provider webhook; broadcast.chat/question/viewers/ended/
+  terminated events. Spec-verified.
+- **Web**: /live discovery (tabs live/replays + map mode + filters +
+  realtime list updates), /live/new go-live wizard (title→category→
+  country→area→locality→precision picker→access→privacy toggles→
+  linked report; representative-point for shared coords, device GPS
+  only on EXACT), /live/[id] room (livekit-client dynamic import when
+  configured, replay <video>, socket chat + viewer counts, host
+  end/record controls, report).
+- **Mobile**: LiveDiscoveryScreen real feed; LiveRoomScreen — metadata,
+  replay via video_player, chat. livekit_client SDK deferred (real
+  transport needs it + platform permissions; provider seam ready).
+- **Live E2E**: LV-2026-0001 LOCALITY snapped 6.4474→6.45; viewer JWT
+  canPublish:false vs host true; HIDDEN→lat null; AUTHENTICATED anon
+  join→403; DANGEROUS_CONTENT report→moderation case; recording toggle
+  fails clean 400 when provider unreachable (bug found+fixed: unguarded
+  twirp call 500'd); end→ENDED; join ended+replayUrl→REPLAY url;
+  terminate→TERMINATED+audit moderation.broadcast_terminated; webhook
+  401 bad token, participant_joined→count 12, egress_ended→replay_url.
+- Tests 143/143, API tsc + eslint, web next build, flutter analyze
+  all clean. ffmpeg brew build still compiling (renditions path gated).
