@@ -5,9 +5,7 @@ import { StorageService } from '../../common/storage';
 import type { AppConfig } from '../../config/configuration';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
-
-export const MEDIA_QUEUE = 'media-processing';
-export const MEDIA_QUEUE_TOKEN = 'MEDIA_QUEUE';
+import { MEDIA_QUEUE, MEDIA_QUEUE_TOKEN } from './media.constants';
 
 @Module({
   controllers: [MediaController],

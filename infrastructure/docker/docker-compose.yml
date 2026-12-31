@@ -47,18 +47,18 @@ services:
   # S3-compatible object storage for media uploads (mirrors Cloudflare R2
   # in production — same SDK + presigned-URL contract).
   storage:
-    image: minio/minio:latest
+    image: bitnamilegacy/minio:2025.4.22
     container_name: our-intel-storage
     restart: unless-stopped
-    command: ['server', '/data', '--console-address', ':9001']
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-our_intel_dev}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-change_me_dev_only}
+      MINIO_DEFAULT_BUCKETS: ${S3_BUCKET:-our-intel-media}
     ports:
       - '9000:9000' # S3 API
       - '9001:9001' # Console
     volumes:
-      - our-intel-s3data:/data
+      - our-intel-s3data:/bitnami/minio/data
     healthcheck:
       test: ['CMD-SHELL', 'mc ready local || exit 1']
       interval: 10s

@@ -93,7 +93,7 @@ describe('FeedService', () => {
     expect(out.items.map((i) => i.id)).toEqual(['r1', 'r2']); // score order preserved
     expect(out.meta.nextCursor).not.toBeNull();
     const decoded = Buffer.from(out.meta.nextCursor!, 'base64').toString();
-    expect(decoded).toBe('4|r2'); // (score|id) keyset
+    expect(decoded).toMatch(/^4\|r2\|\d+$/); // (score|id|evalTs) keyset
   });
 
   it('for-you with sort=new uses chronological pagination, not the ranked query', async () => {

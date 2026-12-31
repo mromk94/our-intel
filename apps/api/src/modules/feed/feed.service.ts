@@ -173,21 +173,27 @@ export class FeedService {
         }))?.countryId ?? null
       : null;
 
-    // Opaque keyset cursor: base64("score|id")
+    // Opaque keyset cursor: base64("score|id|evalTs"). evalTs pins the
+    // freshness instant — without it now() drifts between page requests
+    // and boundary rows decay below the cursor, repeating on page 2+.
     let cursorScore = 9e15;
     let cursorId = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    let evalTs = Date.now();
     if (q.cursor) {
       try {
-        const [s, i] = Buffer.from(q.cursor, 'base64').toString('utf8').split('|');
+        const [s, i, t] = Buffer.from(q.cursor, 'base64').toString('utf8').split('|');
         const parsed = Number(s);
+        const ts = Number(t);
         if (Number.isFinite(parsed) && i) {
           cursorScore = parsed;
           cursorId = i;
+          if (Number.isFinite(ts) && ts > 0) evalTs = ts;
         }
       } catch {
         /* bad cursor → start from top */
       }
     }
+    const evalAt = new Date(evalTs).toISOString();
 
     const restrictedArr = restricted.length ? restricted : null;
     const excludedArr = excluded.length ? excluded : null;
@@ -196,8 +202,8 @@ export class FeedService {
       WITH ranked AS (
         SELECT r.id,
           (
-            -- freshness: 24h half-life
-            exp(-extract(epoch from (now() - coalesce(r.published_at, r.created_at))) / 86400.0) * 3.0
+            -- freshness: 24h half-life — pinned instant, stable across pages
+            exp(-extract(epoch from (${evalAt}::timestamptz - coalesce(r.published_at, r.created_at))) / 86400.0) * 3.0
             -- importance: confirmations + reposts + comments, log-damped
             + ln(1 + COALESCE(co.c, 0)) * 2.0
             + ln(1 + COALESCE(rp.c, 0)) * 1.5
@@ -260,7 +266,7 @@ export class FeedService {
 
     const last = page[page.length - 1];
     const nextCursor = hasMore
-      ? Buffer.from(`${last.score}|${last.id}`).toString('base64')
+      ? Buffer.from(`${last.score}|${last.id}|${evalTs}`).toString('base64')
       : null;
 
     return { items: await this.hydrate(items, viewer), meta: { nextCursor } };

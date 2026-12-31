@@ -77,12 +77,6 @@ export class DraftIntelDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) addressText?: string;
 }
 
-export class UpdateIntelDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) title?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @Length(20, 2000) description?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) addressText?: string;
-}
-
 export class LifecycleDto {
   @ApiPropertyOptional({ description: 'Reason recorded in revision history' })
   @IsOptional() @IsString() @MaxLength(500) reason?: string;

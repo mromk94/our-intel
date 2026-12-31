@@ -129,7 +129,17 @@ civilian (not military-surveillance aesthetic).
 
 ## Outstanding / known issues
 
-- Docker daemon must be started manually (`open -a Docker`).
+- Docker Desktop occasionally wedges (backend `ioreg` timeouts, dead socket);
+  recover via `kill <com.docker.backend pid>` then `open -a Docker` — a plain
+  `open -a Docker` while the wedged backend lives does NOT respawn it.
+- **MinIO image:** official `minio/minio` was pulled from Docker Hub and
+  quay.io now requires auth — the compose `storage` service uses
+  `bitnamilegacy/minio:2025.4.22` (Bitnami layout: data at
+  `/bitnami/minio/data`, `MINIO_DEFAULT_BUCKETS` auto-creates the bucket).
+- docker compose must run from repo root as
+  `docker compose -f infrastructure/docker/docker-compose.yml --env-file .env`
+  (root `.env` supplies POSTGRES_PORT=5433/REDIS_PORT=6380; running from the
+  compose dir silently falls back to 5432/6379).
 - **Host port note:** local Postgres/Redis already occupied 5432/6379 — docker
   publishes on **5433/6380**; `DATABASE_URL`/`REDIS_URL` reflect this.
 - `prisma migrate dev` hangs on an interactive prompt in this environment —
@@ -230,7 +240,7 @@ civilian (not military-surveillance aesthetic).
   `next build` (25 routes) + `flutter analyze` all clean.
 - **PENDING**: Docker Desktop daemon was unresponsive during this window —
   `migrate deploy`, MinIO boot, and the live publish/media E2E still need
-  to run once it recovers.
+  to run once it recovers. (RESOLVED — see Prompt 08 notes; all passed live.)
 
 ## Prompt 08 implementation notes (pending live verify)
 
@@ -258,8 +268,22 @@ civilian (not military-surveillance aesthetic).
   viewer stats) +6 interactions spec (repost gating/idempotency, unknown
   kind, foreign parent, author/staff delete, 404s).
 - Lint + typecheck + `next build` + `flutter analyze`/`flutter test` clean.
-- **PENDING**: Docker still down — `migrate deploy` for both pending
-  migrations + live feed/interaction E2E.
+- **VERIFIED LIVE** (Docker recovered): `migrate deploy` applied both
+  `intel_composer_p07` + `social_interactions_p08`. Bugs found & fixed during
+  E2E: (1) `media.service` imported `MEDIA_QUEUE_TOKEN` from `media.module` —
+  circular import → Nest DI index[3] undefined; token moved to
+  `media.constants.ts`. (2) `PATCH /intel/:id` bound `UpdateIntelDto` —
+  whitelist stripped geography/category from draft autosave; now binds
+  `DraftIntelDto`, published path applies title/description/address only
+  (20-char floor kept). (3) Ranked keyset cursor used `now()` — freshness
+  score drifted between pages, boundary row repeated on p2; cursor now pins
+  `evalTs` (score|id|evalTs) — verified non-overlapping pages live.
+  Live E2E evidence: draft→autosave(geo+cat)→publish gate fails→fix→
+  PUBLISHED (public_location derived); media sign→real MinIO PUT 200→
+  complete→worker READY + thumbnail; feed global (anon, NG filtered by
+  diplomatic) + for-you ranked + following (repost of foreign report
+  surfaces); comment+reply+UPVOTE+bookmark+repost+confirm all persisted;
+  detail viewer state correct; bookmarks list; content report → OPEN.
 
 ## Prompt 03 verification evidence
 

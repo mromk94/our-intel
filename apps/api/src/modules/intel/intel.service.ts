@@ -11,7 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
 import { InteractionsService } from '../interactions/interactions.service';
-import type { CreateIntelDto, DraftIntelDto, UpdateIntelDto } from './intel.dto';
+import type { CreateIntelDto, DraftIntelDto } from './intel.dto';
 
 const REPORT_SELECT = {
   id: true,
@@ -416,7 +416,7 @@ export class IntelService {
     return out;
   }
 
-  async update(id: string, user: User, dto: UpdateIntelDto) {
+  async update(id: string, user: User, dto: DraftIntelDto) {
     const existing = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -426,13 +426,23 @@ export class IntelService {
     }
     if (existing.lifecycle === 'DRAFT') {
       // Drafts autosave through the draft path — no revision noise.
-      return this.updateDraft(id, user, dto as DraftIntelDto);
+      return this.updateDraft(id, user, dto);
     }
 
+    // Published reports only allow text edits — geography/category/type are
+    // immutable after publication so the audit trail stays meaningful.
+    if (dto.description !== undefined && dto.description.trim().length < 20) {
+      throw new BadRequestException('Description must be at least 20 characters');
+    }
+    const patch = {
+      title: dto.title,
+      description: dto.description,
+      addressText: dto.addressText,
+    };
     const diff: Prisma.JsonObject = {};
     for (const key of ['title', 'description'] as const) {
-      if (dto[key] !== undefined && dto[key] !== existing[key]) {
-        diff[key] = { from: existing[key], to: dto[key] };
+      if (patch[key] !== undefined && patch[key] !== existing[key]) {
+        diff[key] = { from: existing[key], to: patch[key] };
       }
     }
     if (Object.keys(diff).length === 0) return this.findOne(existing.id, user);
@@ -440,7 +450,12 @@ export class IntelService {
     await this.prisma.$transaction(async (tx) => {
       await tx.intelReport.update({
         where: { id: existing.id },
-        data: { ...dto, lifecycle: 'UPDATED' },
+        data: {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.description !== undefined ? { description: patch.description } : {}),
+          ...(patch.addressText !== undefined ? { addressText: patch.addressText } : {}),
+          lifecycle: 'UPDATED',
+        },
       });
       await tx.intelRevision.create({
         data: { reportId: existing.id, editorId: user.id, diff },

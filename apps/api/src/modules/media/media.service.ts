@@ -13,7 +13,7 @@ import { idOrPublicRef } from '../../common/identifiers';
 import { StorageService } from '../../common/storage';
 import type { AppConfig } from '../../config/configuration';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MEDIA_QUEUE_TOKEN } from './media.module';
+import { MEDIA_QUEUE_TOKEN } from './media.constants';
 
 const EXT_BY_MIME: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',

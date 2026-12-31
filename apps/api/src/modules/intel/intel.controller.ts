@@ -4,7 +4,7 @@ import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
-import { CreateIntelDto, DraftIntelDto, LifecycleDto, UpdateIntelDto } from './intel.dto';
+import { CreateIntelDto, DraftIntelDto, LifecycleDto } from './intel.dto';
 import { IntelService } from './intel.service';
 
 @ApiTags('intel')
@@ -71,7 +71,7 @@ export class IntelController {
   @Patch(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Edit a report — drafts autosave; published records a revision' })
-  update(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: UpdateIntelDto) {
+  update(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: DraftIntelDto) {
     return this.intel.update(id, user, dto);
   }
 
