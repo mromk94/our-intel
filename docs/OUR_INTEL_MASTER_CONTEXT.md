@@ -1,0 +1,79 @@
+# OUR INTEL — MASTER CONTEXT
+
+> Living project memory. **Read this file before every new prompt.**
+> Update it at the end of every completed prompt.
+
+## Product vision
+
+Global, community-powered intelligence + social network: report, discover,
+verify, discuss and track real-world events. **"The world, reported by the
+people living in it."** Initial launch market: Nigeria (2027 elections
+ambition); architecture is global-ready from day one. Design language:
+"Global Intelligence Minimalism" — premium, dark-first, information-dense,
+civilian (not military-surveillance aesthetic).
+
+## Programme position
+
+| Prompt | Scope                                  | Status        |
+| ------ | -------------------------------------- | ------------- |
+| 01     | Foundation & architecture              | ✅ complete    |
+| 02     | Design system & brand                  | ⬜ next        |
+| 03     | UX & screen architecture               | ⬜             |
+| 04     | Backend + database schema              | ⬜             |
+| 05     | Geography engine                       | ⬜             |
+| 06     | Auth & profiles                        | ⬜             |
+| 07     | Intel reporting & composer             | ⬜             |
+| 08     | Feed & interactions                    | ⬜             |
+| 09     | Map & location intelligence            | ⬜             |
+| 10     | Verification & evidence                | ⬜             |
+| 11     | Search, trends, Intel Pulse            | ⬜             |
+| 12     | Notifications & realtime               | ⬜             |
+| 13     | Admin & trust/safety                   | ⬜             |
+| 14     | Security & production readiness        | ⬜             |
+| 15     | Final integration & release            | ⬜             |
+| 16–19  | Shorts, Live, AI, Pro/API (post-MVP)   | ⬜ later       |
+
+## Locked decisions
+
+- Monorepo, npm workspaces (ADR-0001). No orchestrator yet.
+- Stack + pins: NestJS ^11, Next.js ^15.5, Prisma ~6.19, TS ~5.9, BullMQ ^5,
+  Flutter 3.32.4, Python 3.12/FastAPI (ADR-0002).
+- Prisma lives in `database/`; PostGIS via extensions; geometry through
+  `Unsupported` + raw SQL (ADR-0003). Prisma 7/8 upgrade = planned work.
+- Env/secrets model: root `.env` catalog + per-app overrides + boot
+  validation (ADR-0004).
+
+## API conventions (must not drift)
+
+- `/api` prefix + URI version → `/api/v1/...`; OpenAPI at `/api/docs`.
+- Success `{ data, meta{requestId} }`; error `{ error{code,message,details,requestId} }`.
+- Cursor pagination for feeds; class-validator DTOs; pino structured logs.
+
+## Database conventions
+
+- UUID v4 PKs, UTC `timestamptz`, soft delete (`deletedAt`), revisions,
+  transactional outbox. PostGIS `geography(…,4326)`; public vs restricted
+  location always separated.
+
+## Domain rules burned in early
+
+- Report types ≠ categories. Verification status ≠ incident status.
+- AI suggests; never auto-verifies. Volume ≠ confirmed severity.
+- Likes/reactions ≠ evidence-based confirmation.
+
+## Completed so far
+
+- Repo audit, monorepo scaffold, docker infra (PostGIS/Redis/Mailpit).
+- NestJS API: config, logging, envelope, error filter, health/readiness,
+  OpenAPI, unit + e2e tests.
+- Next.js web + admin shells wired to API health. Flutter shell wired to API
+  health. FastAPI ai-engine. Two BullMQ worker scaffolds.
+- Docs: architecture, 4 ADRs, dependency manifest, dev setup, security
+  baseline, git conventions.
+
+## Outstanding / known issues
+
+- Docker daemon must be started manually (`open -a Docker`).
+- `countries` is the only table — full schema in Prompt 04.
+- Workers have no job handlers yet; web/admin/mobile are connectivity shells.
+- WebSockets, throttling, auth guards intentionally absent until their prompts.

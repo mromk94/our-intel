@@ -1,0 +1,30 @@
+{
+  "name": "@our-intel/admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Our Intel admin console (Next.js).",
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@our-intel/api-contracts": "*",
+    "@our-intel/design-tokens": "*",
+    "@our-intel/shared-types": "*",
+    "next": "^15.5.31",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.10",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.18.0",
+    "eslint-config-next": "^15.5.31",
+    "@eslint/eslintrc": "^3.2.0",
+    "typescript": "~5.9.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@our-intel/validation-schemas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zod validation schemas shared across clients and services.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3"
+  }
+}

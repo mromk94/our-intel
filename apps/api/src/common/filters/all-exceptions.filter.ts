@@ -1,0 +1,80 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
+import type { ApiErrorBody } from '@our-intel/api-contracts';
+import type { Request, Response } from 'express';
+
+interface HttpExceptionBody {
+  message?: string | string[];
+  error?: string;
+  statusCode?: number;
+  [key: string]: unknown;
+}
+
+/**
+ * Centralized error handling: every thrown error leaves the API in the same
+ * ApiErrorBody shape, with a request id, and 5xx errors are logged. Errors
+ * are never suppressed silently and never leak stack traces to clients.
+ */
+@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost) {
+    const ctx = host.switchToHttp();
+    const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request & { id?: string }>();
+
+    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let code = 'INTERNAL_ERROR';
+    let message = 'An unexpected error occurred.';
+    let details: unknown;
+
+    if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      const body = exception.getResponse();
+      if (typeof body === 'string') {
+        message = body;
+      } else if (body && typeof body === 'object') {
+        const parsed = body as HttpExceptionBody;
+        message = Array.isArray(parsed.message)
+          ? 'Validation failed.'
+          : (parsed.message ?? exception.message);
+        details = Array.isArray(parsed.message) ? parsed.message : undefined;
+      } else {
+        message = exception.message;
+      }
+      code = this.errorCodeFor(status, exception);
+    } else {
+      this.logger.error(
+        `Unhandled exception on ${request.method} ${request.url}`,
+        exception instanceof Error ? exception.stack : String(exception),
+      );
+    }
+
+    const body: ApiErrorBody = {
+      error: {
+        code,
+        message,
+        details,
+        requestId: request.id,
+      },
+    };
+    response.status(status).json(body);
+  }
+
+  private errorCodeFor(status: number, exception: HttpException): string {
+    if (status === HttpStatus.BAD_REQUEST) return 'VALIDATION_ERROR';
+    if (status === HttpStatus.UNAUTHORIZED) return 'UNAUTHORIZED';
+    if (status === HttpStatus.FORBIDDEN) return 'FORBIDDEN';
+    if (status === HttpStatus.NOT_FOUND) return 'NOT_FOUND';
+    if (status === HttpStatus.CONFLICT) return 'CONFLICT';
+    if (status === HttpStatus.TOO_MANY_REQUESTS) return 'RATE_LIMITED';
+    return exception.name.replace(/Exception$/, '').toUpperCase() || 'HTTP_ERROR';
+  }
+}

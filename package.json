@@ -1,0 +1,48 @@
+{
+  "name": "our-intel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OUR INTEL — Global community intelligence and social network.",
+  "engines": {
+    "node": ">=20.11.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "apps/admin",
+    "services/media-worker",
+    "services/incident-processor",
+    "packages/*",
+    "database"
+  ],
+  "scripts": {
+    "dev:api": "npm run start:dev --workspace @our-intel/api",
+    "dev:web": "npm run dev --workspace @our-intel/web",
+    "dev:admin": "npm run dev --workspace @our-intel/admin",
+    "dev:media-worker": "npm run dev --workspace @our-intel/media-worker",
+    "dev:incident-processor": "npm run dev --workspace @our-intel/incident-processor",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "docker:up": "docker compose --env-file .env -f infrastructure/docker/docker-compose.yml up -d",
+    "docker:down": "docker compose --env-file .env -f infrastructure/docker/docker-compose.yml down",
+    "docker:logs": "docker compose --env-file .env -f infrastructure/docker/docker-compose.yml logs -f",
+    "db:generate": "npm run generate --workspace @our-intel/database",
+    "db:migrate": "npm run migrate --workspace @our-intel/database",
+    "db:migrate:deploy": "npm run migrate:deploy --workspace @our-intel/database",
+    "db:seed": "npm run seed --workspace @our-intel/database",
+    "db:studio": "npm run studio --workspace @our-intel/database"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.20.0",
+    "eslint": "^9.18.0",
+    "eslint-config-prettier": "^9.1.0"
+  },
+  "packageManager": "npm@10.8.2"
+}

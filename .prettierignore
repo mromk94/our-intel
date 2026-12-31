@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.next
+**/.next
+build
+**/build
+coverage
+package-lock.json
+apps/mobile
+__pycache__
+.venv
+*.md
+vision.md

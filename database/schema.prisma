@@ -1,0 +1,43 @@
+// OUR INTEL — Prisma schema
+//
+// Scope for Prompt 01 (foundation): the schema intentionally contains only
+// enough structure to prove the migration pipeline, PostGIS enablement and
+// database connectivity. The full domain model (users, intel, incidents,
+// social, trust & safety) is implemented in Prompt 04.
+//
+// Conventions (locked for all future models):
+//   - Primary keys are UUID v4 (`@default(uuid())`).
+//   - All timestamps are stored in UTC (`@default(now())`, `@updatedAt`).
+//   - Geometry columns use PostGIS `geography` via Unsupported fields where
+//     Prisma lacks native support; specialized geospatial work is raw SQL.
+//   - Soft deletion uses a nullable `deletedAt` timestamp, never hard deletes
+//     for user-facing content.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis]
+}
+
+/// Sovereign states and territories (ISO 3166-1). Seed data lands in Prompt 05
+/// via the geography import pipeline — this table is the foundation anchor.
+model Country {
+  id          String   @id @default(uuid()) @db.Uuid
+  iso2        String   @unique @db.Char(2)
+  iso3        String   @unique @db.Char(3)
+  numericCode String?  @unique @db.Char(3) @map("numeric_code")
+  name        String
+  officialName String? @map("official_name")
+  isActive    Boolean  @default(true) @map("is_active")
+  // MultiPolygon boundary, WGS84. Populated by the geography import pipeline.
+  boundary    Unsupported("geography(MultiPolygon, 4326)")?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("countries")
+}

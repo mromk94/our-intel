@@ -1,0 +1,27 @@
+{
+  "name": "@our-intel/database",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prisma schema, migrations and seed data for the Our Intel platform.",
+  "scripts": {
+    "generate": "dotenv -e ../.env -- prisma generate",
+    "migrate": "dotenv -e ../.env -- prisma migrate dev",
+    "migrate:deploy": "dotenv -e ../.env -- prisma migrate deploy",
+    "migrate:status": "dotenv -e ../.env -- prisma migrate status",
+    "seed": "dotenv -e ../.env -- tsx seeds/seed.ts",
+    "studio": "dotenv -e ../.env -- prisma studio"
+  },
+  "dependencies": {
+    "@prisma/client": "~6.19.3"
+  },
+  "devDependencies": {
+    "dotenv-cli": "^7.4.4",
+    "prisma": "~6.19.3",
+    "tsx": "^4.19.2",
+    "typescript": "~5.9.3"
+  },
+  "prisma": {
+    "schema": "schema.prisma",
+    "seed": "dotenv -e ../.env -- tsx seeds/seed.ts"
+  }
+}
