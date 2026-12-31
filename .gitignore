@@ -57,3 +57,6 @@ generated/
 .cache/
 tmp/
 *.tsbuildinfo
+
+# Internal product vision document — not for public repo
+vision.md
