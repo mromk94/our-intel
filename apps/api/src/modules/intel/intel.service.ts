@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -9,7 +10,7 @@ import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
-import type { CreateIntelDto, UpdateIntelDto } from './intel.dto';
+import type { CreateIntelDto, DraftIntelDto, UpdateIntelDto } from './intel.dto';
 
 const REPORT_SELECT = {
   id: true,
@@ -60,6 +61,22 @@ export class IntelService {
   }
 
   async create(user: User, dto: CreateIntelDto) {
+    // Same publish gate the draft path enforces — category must be live,
+    // subcategory must belong to it.
+    const [category, subcategory] = await Promise.all([
+      dto.categoryId
+        ? this.prisma.intelCategory.findUnique({ where: { id: dto.categoryId } })
+        : null,
+      dto.subcategoryId
+        ? this.prisma.intelSubcategory.findUnique({ where: { id: dto.subcategoryId } })
+        : null,
+    ]);
+    if (dto.categoryId && (!category || !category.isActive)) {
+      throw new BadRequestException('The selected category is not available');
+    }
+    if (dto.subcategoryId && (!subcategory || !subcategory.isActive || subcategory.categoryId !== dto.categoryId)) {
+      throw new BadRequestException('The selected subcategory is not valid for this category');
+    }
     const publicRef = await this.nextPublicRef();
     // Prisma cannot `create` this model — public_location is a required
     // Unsupported geography column — so the insert is raw SQL with
@@ -71,7 +88,7 @@ export class IntelService {
         INSERT INTO intel_reports (
           id, public_ref, author_id, report_type, category_id, subcategory_id,
           title, description, country_id, admin_area_id, locality_id, landmark_id,
-          public_location, restricted_location, event_at, published_at,
+          address_text, public_location, restricted_location, event_at, published_at,
           lifecycle, anonymous_display, language, updated_at
         ) VALUES (
           ${id}::uuid, ${publicRef}, ${user.id}::uuid,
@@ -79,7 +96,7 @@ export class IntelService {
           ${dto.categoryId ?? null}::uuid, ${dto.subcategoryId ?? null}::uuid,
           ${dto.title ?? null}, ${dto.description}, ${dto.countryId}::uuid,
           ${dto.adminAreaId ?? null}::uuid, ${dto.localityId ?? null}::uuid,
-          ${dto.landmarkId ?? null}::uuid,
+          ${dto.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
           ST_GeogFromText(${`POINT(${dto.lng} ${dto.lat})`}),
           ${dto.restrictedLng != null && dto.restrictedLat != null
             ? Prisma.sql`ST_GeogFromText(${`POINT(${dto.restrictedLng} ${dto.restrictedLat})`})`
@@ -103,6 +120,241 @@ export class IntelService {
       });
     });
     return this.findOne(id, user);
+  }
+
+  // ------------------------------------------------------------------
+  // Composer: drafts → publish → lifecycle transitions
+  // ------------------------------------------------------------------
+
+  /**
+   * Create a draft — every field optional. Drafts are the server's
+   * autosave target: a composer crash never loses work. Nothing leaves
+   * the device publicly until `publish()` validates and transitions.
+   */
+  async createDraft(user: User, dto: DraftIntelDto) {
+    const id = crypto.randomUUID();
+    const publicRef = await this.nextPublicRef();
+    const hasPoint = dto.lng != null && dto.lat != null;
+    await this.prisma.$executeRaw`
+      INSERT INTO intel_reports (
+        id, public_ref, author_id, report_type, category_id, subcategory_id,
+        title, description, country_id, admin_area_id, locality_id, landmark_id,
+        address_text, public_location, restricted_location, event_at,
+        lifecycle, anonymous_display, language, updated_at
+      ) VALUES (
+        ${id}::uuid, ${publicRef}, ${user.id}::uuid,
+        ${dto.reportType ?? 'OBSERVATION'}::"IntelReportType",
+        ${dto.categoryId ?? null}::uuid, ${dto.subcategoryId ?? null}::uuid,
+        ${dto.title ?? null}, ${dto.description ?? ''}, ${dto.countryId ?? null}::uuid,
+        ${dto.adminAreaId ?? null}::uuid, ${dto.localityId ?? null}::uuid,
+        ${dto.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
+        ${hasPoint
+          ? Prisma.sql`ST_GeogFromText(${`POINT(${dto.lng} ${dto.lat})`})`
+          : Prisma.sql`NULL`},
+        ${dto.restrictedLng != null && dto.restrictedLat != null
+          ? Prisma.sql`ST_GeogFromText(${`POINT(${dto.restrictedLng} ${dto.restrictedLat})`})`
+          : Prisma.sql`NULL`},
+        ${dto.eventAt ? new Date(dto.eventAt) : null},
+        'DRAFT'::"ReportLifecycle",
+        ${dto.anonymousDisplay ?? false}, ${dto.language ?? 'en'}::char(5),
+        CURRENT_TIMESTAMP
+      )`;
+    return this.findOne(id, user);
+  }
+
+  /** Draft autosave — updates any composer field, no revision recorded. */
+  async updateDraft(id: string, user: User, dto: DraftIntelDto) {
+    const existing = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(id), deletedAt: null },
+    });
+    if (!existing) throw new NotFoundException('Report not found');
+    if (existing.authorId !== user.id) {
+      throw new ForbiddenException('Only the author can edit a draft');
+    }
+    if (existing.lifecycle !== 'DRAFT') {
+      throw new BadRequestException('Only drafts use this update path — published reports record revisions');
+    }
+
+    await this.prisma.intelReport.update({
+      where: { id: existing.id },
+      data: {
+        reportType: dto.reportType,
+        categoryId: dto.categoryId,
+        subcategoryId: dto.subcategoryId,
+        title: dto.title,
+        description: dto.description,
+        countryId: dto.countryId,
+        adminAreaId: dto.adminAreaId,
+        localityId: dto.localityId,
+        landmarkId: dto.landmarkId,
+        addressText: dto.addressText,
+        eventAt: dto.eventAt ? new Date(dto.eventAt) : undefined,
+        anonymousDisplay: dto.anonymousDisplay,
+        language: dto.language,
+      },
+    });
+    // Location columns live outside Prisma's typed surface.
+    if (dto.lng != null && dto.lat != null) {
+      await this.prisma.$executeRaw`
+        UPDATE intel_reports
+        SET public_location = ST_GeogFromText(${`POINT(${dto.lng} ${dto.lat})`})
+        WHERE id = ${existing.id}::uuid`;
+    }
+    if (dto.restrictedLng != null && dto.restrictedLat != null) {
+      await this.prisma.$executeRaw`
+        UPDATE intel_reports
+        SET restricted_location = ST_GeogFromText(${`POINT(${dto.restrictedLng} ${dto.restrictedLat})`})
+        WHERE id = ${existing.id}::uuid`;
+    }
+    return this.findOne(existing.id, user);
+  }
+
+  /** My drafts — powers "continue where you left off" in the composer. */
+  async listDrafts(user: User) {
+    return this.prisma.intelReport.findMany({
+      where: { authorId: user.id, lifecycle: 'DRAFT', deletedAt: null },
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        ...REPORT_SELECT,
+        media: { orderBy: { position: 'asc' } },
+      },
+    });
+  }
+
+  /**
+   * Publish gate — the ONLY path a draft becomes public through.
+   * Server-side authoritative validation: no amount of client trickery
+   * publishes a report missing a country, a meaningful area, a category,
+   * or a substantive description.
+   */
+  async publish(id: string, user: User) {
+    const report = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(id), deletedAt: null },
+    });
+    if (!report) throw new NotFoundException('Report not found');
+    if (report.authorId !== user.id) {
+      throw new ForbiddenException('Only the author can publish this report');
+    }
+    if (report.lifecycle !== 'DRAFT') {
+      throw new BadRequestException(`Report is already ${report.lifecycle.toLowerCase()}`);
+    }
+
+    const failures: string[] = [];
+    if ((report.description ?? '').trim().length < 20) {
+      failures.push('Description must be at least 20 characters');
+    }
+    if (!report.countryId) failures.push('A country is required');
+    if (!report.categoryId) failures.push('A category is required');
+
+    // Derive the public point from the chosen geography when the user
+    // didn't give coordinates — landmark → locality → admin-area center.
+    await this.prisma.$executeRaw`
+      UPDATE intel_reports r SET public_location = COALESCE(
+        (SELECT l.location FROM landmarks l WHERE l.id = r.landmark_id),
+        (SELECT l.location FROM localities l WHERE l.id = r.locality_id),
+        (SELECT a.center FROM administrative_areas a WHERE a.id = r.admin_area_id)
+      )
+      WHERE r.id = ${report.id}::uuid AND r.public_location IS NULL`;
+
+    const [hasLocation, category, subcategory] = await Promise.all([
+      this.prisma.$queryRaw<[{ ok: boolean }]>`
+        SELECT (public_location IS NOT NULL) AS ok
+        FROM intel_reports WHERE id = ${report.id}::uuid`,
+      report.categoryId
+        ? this.prisma.intelCategory.findUnique({ where: { id: report.categoryId } })
+        : null,
+      report.subcategoryId
+        ? this.prisma.intelSubcategory.findUnique({ where: { id: report.subcategoryId } })
+        : null,
+    ]);
+    // "A country and a meaningful area" — area id, locality, or coordinates.
+    if (report.countryId && !report.adminAreaId && !report.localityId && !hasLocation[0].ok) {
+      failures.push('An administrative area, locality, or coordinates are required');
+    }
+    if (report.categoryId && (!category || !category.isActive)) {
+      failures.push('The selected category is no longer available');
+    }
+    if (
+      report.subcategoryId &&
+      (!subcategory || !subcategory.isActive || subcategory.categoryId !== report.categoryId)
+    ) {
+      failures.push('The selected subcategory is not valid for this category');
+    }
+    if (failures.length) {
+      throw new BadRequestException({ message: 'Report cannot be published', failures });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.intelReport.update({
+        where: { id: report.id },
+        data: { lifecycle: 'PUBLISHED', publishedAt: new Date() },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INTEL_REPORT',
+          aggregateId: report.id,
+          eventType: 'intel.report.published',
+          payload: { publicRef: report.publicRef, authorId: user.id },
+        },
+      });
+      await recordReputation(tx, {
+        userId: user.id, kind: 'ORIGINAL_REPORT',
+        subjectType: 'intel_report', subjectId: report.id,
+      });
+    });
+    return this.findOne(report.id, user);
+  }
+
+  /** Author issues a correction — public lifecycle marker + revision note. */
+  async correct(id: string, user: User, reason?: string) {
+    const report = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(id), deletedAt: null },
+    });
+    if (!report) throw new NotFoundException('Report not found');
+    if (report.authorId !== user.id) {
+      throw new ForbiddenException('Only the author can correct this report');
+    }
+    if (!['PUBLISHED', 'UPDATED'].includes(report.lifecycle)) {
+      throw new BadRequestException(`A ${report.lifecycle.toLowerCase()} report cannot be corrected`);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.intelReport.update({
+        where: { id: report.id },
+        data: { lifecycle: 'CORRECTED' },
+      });
+      await tx.intelRevision.create({
+        data: {
+          reportId: report.id, editorId: user.id,
+          diff: { lifecycle: { from: report.lifecycle, to: 'CORRECTED' } },
+          reason: reason ?? 'Author correction',
+        },
+      });
+      await recordReputation(tx, {
+        userId: user.id, kind: 'CORRECTION',
+        subjectType: 'intel_report', subjectId: report.id,
+      });
+    });
+    return this.findOne(report.id, user);
+  }
+
+  /** Append-only revision trail — public for published reports. */
+  async revisions(id: string, viewer?: User) {
+    const report = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(id), deletedAt: null },
+      select: { id: true, authorId: true, lifecycle: true },
+    });
+    if (!report) throw new NotFoundException('Report not found');
+    if (report.lifecycle === 'DRAFT' && report.authorId !== viewer?.id) {
+      throw new NotFoundException('Report not found');
+    }
+    const rows = await this.prisma.intelRevision.findMany({
+      where: { reportId: report.id },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        editor: { select: { handle: true, profile: { select: { displayName: true } } } },
+      },
+    });
+    return { items: rows };
   }
 
   private async nextPublicRef(): Promise<string> {
@@ -139,7 +391,18 @@ export class IntelService {
       },
     });
     if (!report) throw new NotFoundException('Report not found');
-    if (report.visibility !== 'PUBLIC' && report.authorId !== viewer?.id) {
+    const isStaff = viewer?.role === 'ADMIN' || viewer?.role === 'MODERATOR';
+    // Drafts and withdrawn reports are never publicly readable.
+    if (
+      report.lifecycle !== 'PUBLISHED' &&
+      report.lifecycle !== 'UPDATED' &&
+      report.lifecycle !== 'CORRECTED' &&
+      report.authorId !== viewer?.id &&
+      !isStaff
+    ) {
+      throw new NotFoundException('Report not found');
+    }
+    if (report.visibility !== 'PUBLIC' && report.authorId !== viewer?.id && !isStaff) {
       throw new ForbiddenException('This report is not public');
     }
     // Diplomatic layer — restricted countries gate by residency tier.
@@ -154,6 +417,10 @@ export class IntelService {
     if (!existing) throw new NotFoundException('Report not found');
     if (existing.authorId !== user.id && user.role === 'USER') {
       throw new ForbiddenException('Only the author can edit this report');
+    }
+    if (existing.lifecycle === 'DRAFT') {
+      // Drafts autosave through the draft path — no revision noise.
+      return this.updateDraft(id, user, dto as DraftIntelDto);
     }
 
     const diff: Prisma.JsonObject = {};
@@ -180,18 +447,45 @@ export class IntelService {
     return this.findOne(existing.id, user);
   }
 
-  async remove(id: string, user: User) {
+  /**
+   * Withdrawal — author retracts (RETRACTED, recoverable intent); staff
+   * remove for policy (REMOVED + deletionReason, hard audit trail).
+   */
+  async remove(id: string, user: User, reason?: string) {
     const existing = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Report not found');
-    if (existing.authorId !== user.id && user.role !== 'ADMIN' && user.role !== 'MODERATOR') {
+    const isStaff = user.role === 'ADMIN' || user.role === 'MODERATOR';
+    if (existing.authorId !== user.id && !isStaff) {
       throw new ForbiddenException('Only the author or moderation can remove this report');
     }
-    await this.prisma.intelReport.update({
-      where: { id: existing.id },
-      data: { lifecycle: 'RETRACTED', deletedAt: new Date(), deletedBy: user.id },
+    const byStaff = isStaff && existing.authorId !== user.id;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.intelReport.update({
+        where: { id: existing.id },
+        data: {
+          lifecycle: byStaff ? 'REMOVED' : 'RETRACTED',
+          deletedAt: new Date(),
+          deletedBy: user.id,
+          deletionReason: reason ?? (byStaff ? 'Removed by moderation' : 'Retracted by author'),
+        },
+      });
+      if (byStaff) {
+        await tx.outboxEvent.create({
+          data: {
+            aggregateType: 'INTEL_REPORT',
+            aggregateId: existing.id,
+            eventType: 'intel.report.removed',
+            payload: { publicRef: existing.publicRef, by: user.id, reason },
+          },
+        });
+      }
     });
-    return { id: existing.id, publicRef: existing.publicRef, status: 'RETRACTED' };
+    return {
+      id: existing.id,
+      publicRef: existing.publicRef,
+      status: byStaff ? 'REMOVED' : 'RETRACTED',
+    };
   }
 }

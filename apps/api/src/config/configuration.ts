@@ -34,6 +34,25 @@ export const configuration = () => ({
     password: process.env.SMTP_PASSWORD ?? '',
     from: process.env.SMTP_FROM ?? 'no-reply@ourintel.local',
   },
+  storage: {
+    endpoint: process.env.S3_ENDPOINT ?? 'http://localhost:9000',
+    region: process.env.S3_REGION ?? 'us-east-1',
+    accessKey: process.env.S3_ACCESS_KEY ?? 'our_intel_dev',
+    secretKey: process.env.S3_SECRET_KEY ?? 'change_me_dev_only',
+    bucket: process.env.S3_BUCKET ?? 'our-intel-media-dev',
+    /** Public URL base for stored objects (CDN in prod). */
+    publicUrl: process.env.S3_PUBLIC_URL ?? '',
+    /** Presigned PUT lifetime, seconds. */
+    uploadUrlTtl: parseInt(process.env.S3_UPLOAD_URL_TTL ?? '900', 10),
+  },
+  media: {
+    /** Per-kind byte-size caps for uploads. */
+    maxBytes: {
+      image: parseInt(process.env.MEDIA_MAX_IMAGE_BYTES ?? '20971520', 10), // 20MB
+      video: parseInt(process.env.MEDIA_MAX_VIDEO_BYTES ?? '104857600', 10), // 100MB
+      audio: parseInt(process.env.MEDIA_MAX_AUDIO_BYTES ?? '26214400', 10), // 25MB
+    },
+  },
   web: {
     baseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
   },

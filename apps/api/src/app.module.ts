@@ -32,6 +32,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AiModule } from './modules/ai/ai.module';
 import { DiplomaticModule } from './modules/diplomatic/diplomatic.module';
 import { ReputationModule } from './modules/reputation/reputation.module';
+import { MediaModule } from './modules/media/media.module';
 
 @Module({
   imports: [
@@ -100,6 +101,7 @@ import { ReputationModule } from './modules/reputation/reputation.module';
     AiModule,
     DiplomaticModule,
     ReputationModule,
+    MediaModule,
   ],
   controllers: [AppController],
   providers: [

@@ -4,7 +4,7 @@ import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
-import { CreateIntelDto, UpdateIntelDto } from './intel.dto';
+import { CreateIntelDto, DraftIntelDto, LifecycleDto, UpdateIntelDto } from './intel.dto';
 import { IntelService } from './intel.service';
 
 @ApiTags('intel')
@@ -17,6 +17,41 @@ export class IntelController {
   @ApiOperation({ summary: 'Public report feed — cursor paginated' })
   list(@Query() q: CursorQueryDto) {
     return this.intel.list(q);
+  }
+
+  @Get('drafts')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'My unfinished drafts (composer resume)' })
+  drafts(@CurrentUser() user: User) {
+    return this.intel.listDrafts(user);
+  }
+
+  @Post('drafts')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create a draft — composer autosave target' })
+  createDraft(@CurrentUser() user: User, @Body() dto: DraftIntelDto) {
+    return this.intel.createDraft(user, dto);
+  }
+
+  @Post(':id/publish')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Publish a draft — validates location + category' })
+  publish(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.intel.publish(id, user);
+  }
+
+  @Post(':id/correct')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Mark a published report as corrected' })
+  correct(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: LifecycleDto) {
+    return this.intel.correct(id, user, dto.reason);
+  }
+
+  @Get(':id/revisions')
+  @Public()
+  @ApiOperation({ summary: 'Append-only revision history' })
+  revisions(@Param('id') id: string, @CurrentUser() user?: User) {
+    return this.intel.revisions(id, user);
   }
 
   @Get(':id')
@@ -35,15 +70,15 @@ export class IntelController {
 
   @Patch(':id')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Edit a report (records a revision)' })
+  @ApiOperation({ summary: 'Edit a report — drafts autosave; published records a revision' })
   update(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: UpdateIntelDto) {
     return this.intel.update(id, user, dto);
   }
 
   @Delete(':id')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Retract a report (soft delete)' })
-  remove(@Param('id') id: string, @CurrentUser() user: User) {
-    return this.intel.remove(id, user);
+  @ApiOperation({ summary: 'Retract (author) or remove (staff) a report' })
+  remove(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: LifecycleDto) {
+    return this.intel.remove(id, user, dto.reason);
   }
 }

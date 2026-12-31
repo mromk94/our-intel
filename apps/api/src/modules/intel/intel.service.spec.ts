@@ -1,0 +1,151 @@
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import type { User } from '@prisma/client';
+import { IntelService } from './intel.service';
+
+const user = { id: 'u-1', role: 'USER' } as User;
+const other = { id: 'u-2', role: 'USER' } as User;
+
+function prismaWith(report: Record<string, unknown> | null, opts: {
+  hasLocation?: boolean;
+  category?: { isActive: boolean } | null;
+  subcategory?: { isActive: boolean; categoryId: string } | null;
+} = {}) {
+  const tx = {
+    intelReport: { update: jest.fn() },
+    outboxEvent: { create: jest.fn() },
+    reputationEvent: { create: jest.fn() },
+  };
+  return {
+    intelReport: {
+      findFirst: jest.fn().mockResolvedValue(report),
+      findMany: jest.fn(),
+    },
+    intelCategory: { findUnique: jest.fn().mockResolvedValue(opts.category ?? null) },
+    intelSubcategory: { findUnique: jest.fn().mockResolvedValue(opts.subcategory ?? null) },
+    intelRevision: { findMany: jest.fn().mockResolvedValue([]) },
+    $queryRaw: jest.fn().mockResolvedValue([{ ok: opts.hasLocation ?? true }]),
+    $executeRaw: jest.fn(),
+    $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+  };
+}
+
+const diplomatic = { assertAccess: jest.fn() };
+
+function svc(prisma: unknown) {
+  return new IntelService(prisma as never, diplomatic as never);
+}
+
+const baseDraft = {
+  id: 'r-1', publicRef: 'OI-2026-0009', authorId: 'u-1', lifecycle: 'DRAFT',
+  description: 'A sufficiently long description of the observed event.',
+  countryId: 'c-1', categoryId: 'cat-1', subcategoryId: null,
+  adminAreaId: 'aa-1', localityId: null, deletedAt: null,
+};
+
+describe('IntelService.publish — the draft → public gate', () => {
+  it('publishes a complete draft', async () => {
+    const prisma = prismaWith({ ...baseDraft }, {
+      category: { isActive: true },
+    });
+    // publish → findOne at the end; stub the second lookup
+    prisma.intelReport.findFirst
+      .mockResolvedValueOnce({ ...baseDraft })
+      .mockResolvedValueOnce({ ...baseDraft, lifecycle: 'PUBLISHED', visibility: 'PUBLIC' });
+    const res = await svc(prisma).publish('r-1', user);
+    expect(res).toBeTruthy();
+    expect(prisma.$transaction).toHaveBeenCalled();
+  });
+
+  it('rejects when description is too short', async () => {
+    const prisma = prismaWith({ ...baseDraft, description: 'short' });
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects without a country', async () => {
+    const prisma = prismaWith({ ...baseDraft, countryId: null });
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects without a category', async () => {
+    const prisma = prismaWith({ ...baseDraft, categoryId: null });
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects when no meaningful area and no coordinates', async () => {
+    const prisma = prismaWith(
+      { ...baseDraft, adminAreaId: null, localityId: null },
+      { hasLocation: false, category: { isActive: true } },
+    );
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects an inactive category', async () => {
+    const prisma = prismaWith(baseDraft, { category: { isActive: false } });
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects a subcategory that belongs to another category', async () => {
+    const prisma = prismaWith(
+      { ...baseDraft, subcategoryId: 'sub-9' },
+      { category: { isActive: true }, subcategory: { isActive: true, categoryId: 'cat-OTHER' } },
+    );
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects a non-author publish', async () => {
+    const prisma = prismaWith(baseDraft);
+    await expect(svc(prisma).publish('r-1', other)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('rejects publishing an already-published report', async () => {
+    const prisma = prismaWith({ ...baseDraft, lifecycle: 'PUBLISHED' });
+    await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('404s missing reports', async () => {
+    const prisma = prismaWith(null);
+    await expect(svc(prisma).publish('nope', user)).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('IntelService — draft & lifecycle guards', () => {
+  it('hides drafts from non-authors in findOne', async () => {
+    const prisma = prismaWith({ ...baseDraft, lifecycle: 'DRAFT', visibility: 'PUBLIC' });
+    await expect(svc(prisma).findOne('r-1', other)).rejects.toThrow(NotFoundException);
+    await expect(svc(prisma).findOne('r-1')).rejects.toThrow(NotFoundException);
+  });
+
+  it('lets the author read their own draft', async () => {
+    const prisma = prismaWith({ ...baseDraft, visibility: 'PUBLIC', country: { id: 'c-1' } });
+    prisma.intelReport.findFirst.mockResolvedValue({
+      ...baseDraft, visibility: 'PUBLIC', country: { id: 'c-1' },
+      anonymousDisplay: false,
+    });
+    const res = await svc(prisma).findOne('r-1', user);
+    expect(res).toBeTruthy();
+  });
+
+  it('updateDraft refuses non-draft reports', async () => {
+    const prisma = prismaWith({ ...baseDraft, lifecycle: 'PUBLISHED' });
+    await expect(
+      svc(prisma).updateDraft('r-1', user, { title: 'x' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('author retract → RETRACTED, staff remove → REMOVED', async () => {
+    const updateMock = jest.fn();
+    const prisma = prismaWith({ ...baseDraft, lifecycle: 'PUBLISHED' });
+    prisma.$transaction = jest.fn((fn: (t: unknown) => unknown) =>
+      fn({ intelReport: { update: updateMock }, outboxEvent: { create: jest.fn() } }));
+
+    const admin = { id: 'admin-1', role: 'ADMIN' } as User;
+    await svc(prisma).remove('r-1', user, 'changed my mind');
+    expect(updateMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ lifecycle: 'RETRACTED' }),
+    }));
+    await svc(prisma).remove('r-1', admin, 'policy violation');
+    expect(updateMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ lifecycle: 'REMOVED', deletionReason: 'policy violation' }),
+    }));
+  });
+});

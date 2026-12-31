@@ -22,7 +22,7 @@ civilian (not military-surveillance aesthetic).
 | 04     | Backend + database schema              | ✅ complete    |
 | 05     | Geography engine                       | ✅ complete    |
 | 06     | Auth & profiles                        | ✅ complete    |
-| 07     | Intel reporting & composer             | ⬜             |
+| 07     | Intel reporting & composer             | 🟡 code done — live verify pending Docker |
 | 08     | Feed & interactions                    | ⬜             |
 | 09     | Map & location intelligence            | ⬜             |
 | 10     | Verification & evidence                | ⬜             |
@@ -175,6 +175,41 @@ civilian (not military-surveillance aesthetic).
   auth screens + profile/edit/followers/following/public-profile all wired.
   `flutter analyze` clean, `flutter test` 1/1.
 - Tests 19/19; lint + typecheck clean across all workspaces.
+
+## Prompt 07 implementation notes (pending live verify)
+
+- Migration `intel_composer_p07` (written, apply on Docker recovery):
+  `public_location`/`country_id` nullable for drafts, `address_text`,
+  subcategory `position`, media `storage_key/mime_type/byte_size/sha256`.
+- Composer: `POST /intel/drafts` + autosave `PATCH` (DRAFT-only path, no
+  revisions), `POST /intel/:id/publish` — server gate enforces description
+  ≥20 chars, country, active category, valid subcategory, and a meaningful
+  area (adminArea/locality/coords; `public_location` derived from
+  landmark → locality → area center when coords absent). Drafts hidden
+  from non-authors in `findOne`.
+- Lifecycle: `PATCH` published → UPDATED + revision; `POST /:id/correct` →
+  CORRECTED + revision; `DELETE /:id` → RETRACTED (author) / REMOVED
+  (staff + deletionReason + outbox). `GET /:id/revisions` public.
+- Media: `POST /intel/:id/media/sign` validates kind/MIME/size (docs
+  rejected) → presigned PUT → `POST .../complete` verifies stored size →
+  BullMQ `media.process` → worker sniffs magic bytes (exe/ELF/Mach-O/
+  shebang rejected → FAILED), sharp thumbnail + webp variant, originals
+  preserved. MinIO added to docker-compose (S3-compatible, mirrors R2).
+- Categories admin: full CRUD + deactivate + reorder via `position` on
+  both levels; `GET /categories` stays public+active for the composer.
+- Web composer: real geography cascade (252-country search → areas →
+  localities → landmarks + address), live categories, debounced draft
+  autosave w/ save-state indicator, media sign→PUT→complete per file,
+  publish failures surfaced without losing the draft.
+- Mobile composer: same flow (`FilePicker.pickFiles` + presigned PUT);
+  `api.dart` `ApiResult.data` widened to `dynamic` — array endpoints were
+  unreachable before.
+- Unit tests 43/43 (10 media-policy + 14 intel-lifecycle incl. publish
+  gate matrix, draft privacy, retract/remove split). Lint + typecheck +
+  `next build` (25 routes) + `flutter analyze` all clean.
+- **PENDING**: Docker Desktop daemon was unresponsive during this window —
+  `migrate deploy`, MinIO boot, and the live publish/media E2E still need
+  to run once it recovers.
 
 ## Prompt 03 verification evidence
 

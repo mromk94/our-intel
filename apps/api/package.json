@@ -15,6 +15,8 @@
     "test:e2e": "jest --config test/jest-e2e.json --runInBand"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.705.0",
+    "@aws-sdk/s3-request-presigner": "^3.705.0",
     "@nestjs/common": "^11.2.16",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.2.16",
@@ -23,6 +25,7 @@
     "@our-intel/api-contracts": "*",
     "@our-intel/shared-types": "*",
     "@prisma/client": "~6.19.3",
+    "bullmq": "^5.34.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "compression": "^1.7.5",

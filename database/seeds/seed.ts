@@ -47,11 +47,11 @@ async function seedCategories() {
       create: { key: cat.key, label: cat.label, position: cat.position },
       update: { label: cat.label, position: cat.position },
     });
-    for (const sub of cat.subs) {
+    for (const [i, sub] of cat.subs.entries()) {
       await prisma.intelSubcategory.upsert({
         where: { categoryId_key: { categoryId: category.id, key: sub } },
-        create: { categoryId: category.id, key: sub, label: sub.replace(/_/g, ' ') },
-        update: {},
+        create: { categoryId: category.id, key: sub, label: sub.replace(/_/g, ' '), position: i },
+        update: { position: i },
       });
     }
   }

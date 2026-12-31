@@ -13,7 +13,8 @@ const String kApiBase = String.fromEnvironment(
 class ApiResult {
   final bool ok;
   final int status;
-  final Map<String, dynamic>? data;
+  /// Response envelope `data` — may be a Map or a List depending on endpoint.
+  final dynamic data;
   final String? error;
   const ApiResult(this.ok, this.status, this.data, this.error);
 }
@@ -54,7 +55,7 @@ class AuthState extends ChangeNotifier {
         final err = (json?['error'] as Map?)?['message'] ?? 'HTTP ${res.statusCode}';
         return ApiResult(false, res.statusCode, null, err.toString());
       }
-      return ApiResult(true, res.statusCode, json?['data'] as Map<String, dynamic>?, null);
+      return ApiResult(true, res.statusCode, json?['data'], null);
     } catch (e) {
       return ApiResult(false, 0, null, 'Network error: $e');
     }
