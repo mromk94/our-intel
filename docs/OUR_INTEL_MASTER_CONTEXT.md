@@ -17,8 +17,8 @@ civilian (not military-surveillance aesthetic).
 | Prompt | Scope                                  | Status        |
 | ------ | -------------------------------------- | ------------- |
 | 01     | Foundation & architecture              | ✅ complete    |
-| 02     | Design system & brand                  | ⬜ next        |
-| 03     | UX & screen architecture               | ⬜             |
+| 02     | Design system & brand                  | ✅ complete    |
+| 03     | UX & screen architecture               | ⬜ next        |
 | 04     | Backend + database schema              | ⬜             |
 | 05     | Geography engine                       | ⬜             |
 | 06     | Auth & profiles                        | ⬜             |
@@ -70,6 +70,12 @@ civilian (not military-surveillance aesthetic).
   health. FastAPI ai-engine. Two BullMQ worker scaffolds.
 - Docs: architecture, 4 ADRs, dependency manifest, dev setup, security
   baseline, git conventions.
+- **Design system (Prompt 02):** semantic tokens (`design-tokens` → CSS vars
+  + generated Dart), `packages/ui` React library (30 components incl.
+  signature `LocationHeader`), dark+light themes w/ `ThemeProvider`, motion
+  tokens, typography scale, Flutter `design_system/` (theme + widgets +
+  showcase), web showcase at `/design-system`, full docs in
+  `docs/design-system/DESIGN-SYSTEM.md`.
 
 ## Outstanding / known issues
 
@@ -82,6 +88,15 @@ civilian (not military-surveillance aesthetic).
 - `next lint` deprecation warnings (cosmetic; ESLint still runs clean).
 - Jest "did not exit" warning after suites pass (open handle — non-blocking;
   investigate when suite grows).
+
+## Prompt 02 verification evidence
+
+- `@our-intel/ui` lint + typecheck clean; consumed by web + admin
+  (`transpilePackages` in both `next.config.ts`).
+- `npm run generate:dart` → `apps/mobile/lib/design_system/tokens.dart`.
+- `next build`: web (incl. `/design-system` route) + admin clean.
+- `flutter analyze`: no issues; `flutter test` 1/1 pass.
+- `npm run lint` + `npm run typecheck`: all 10 workspaces clean.
 
 ## Prompt 01 verification evidence
 

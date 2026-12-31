@@ -1,0 +1,497 @@
+import 'package:flutter/material.dart';
+
+import 'theme.dart';
+import 'tokens.dart';
+
+/// ISO 3166-1 alpha-2 → regional-indicator flag emoji (zero-asset flags).
+String flagEmoji(String iso2) {
+  final code = iso2.trim().toUpperCase();
+  if (code.length != 2 || !RegExp(r'^[A-Z]{2}$').hasMatch(code)) return '🏳️';
+  return String.fromCharCodes(
+    code.codeUnits.map((c) => 0x1F1E6 + c - 0x41),
+  );
+}
+
+/// Signature location header — the visual identity of an Intel report.
+/// Compact single line: 🇳🇬 NIGERIA | LAGOS | ETI-OSA · landmark · category.
+class LocationHeader extends StatelessWidget {
+  const LocationHeader({
+    super.key,
+    required this.countryCode,
+    required this.country,
+    this.region,
+    this.locality,
+    this.landmark,
+    this.categoryLabel,
+    this.categoryKey,
+  });
+
+  final String countryCode;
+  final String country;
+  final String? region;
+  final String? locality;
+  final String? landmark;
+  final String? categoryLabel;
+  final String? categoryKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = [country, region, locality].whereType<String>();
+    final sep = TextSpan(
+      text: '  |  ',
+      style: AppTypography.caption.copyWith(
+        color: Theme.of(context).colorScheme.outline,
+      ),
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(flagEmoji(countryCode), style: const TextStyle(fontSize: 14)),
+        const SizedBox(width: AppSpacing.s3),
+        Flexible(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                for (var i = 0; i < parts.length; i++) ...[
+                  if (i > 0) sep,
+                  TextSpan(
+                    text: parts.elementAt(i).toUpperCase(),
+                    style: AppTypography.caption.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ],
+                if (landmark != null)
+                  TextSpan(
+                    text: '  ·  $landmark',
+                    style: AppTypography.caption.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (categoryLabel != null) ...[
+          const SizedBox(width: AppSpacing.s3),
+          _CategoryBadge(label: categoryLabel!, colorKey: categoryKey ?? 'general'),
+        ],
+      ],
+    );
+  }
+}
+
+class _CategoryBadge extends StatelessWidget {
+  const _CategoryBadge({required this.label, required this.colorKey});
+
+  final String label;
+  final String colorKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.categoryColors[colorKey] ?? context.categoryColors['general']!;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        label.toUpperCase(),
+        style: AppTypography.overline.copyWith(color: color, fontSize: 10),
+      ),
+    );
+  }
+}
+
+/// Verification badge — status carried by icon + label + color (never color alone).
+class VerificationBadge extends StatelessWidget {
+  const VerificationBadge({super.key, required this.status, this.compact = false});
+
+  /// 'unverified' | 'corroborated' | 'verified' | 'disputed' | 'falseOrRetracted'
+  final String status;
+  final bool compact;
+
+  static const _meta = <String, (String label, String icon)>{
+    'unverified': ('Unverified', '◌'),
+    'corroborated': ('Corroborated', '◍'),
+    'verified': ('Verified', '✓'),
+    'disputed': ('Disputed', '⚠'),
+    'falseOrRetracted': ('False', '✕'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = _meta[status] ?? _meta['unverified']!;
+    final color = context.verificationColors[status] ??
+        context.verificationColors['unverified']!;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(meta.$2, style: TextStyle(color: color, fontSize: 11)),
+          if (!compact) ...[
+            const SizedBox(width: 4),
+            Text(meta.$1, style: AppTypography.caption.copyWith(color: color)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Incident status dot + label — lifecycle dimension, independent of
+/// verification. `active` carries the live pulse animation.
+class StatusIndicator extends StatelessWidget {
+  const StatusIndicator({super.key, required this.status});
+
+  /// 'unknown' | 'developing' | 'active' | 'resolved' | 'closed'
+  final String status;
+
+  static const _labels = <String, String>{
+    'unknown': 'Status unknown',
+    'developing': 'Developing',
+    'active': 'Active',
+    'resolved': 'Resolved',
+    'closed': 'Closed',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.incidentColors[status] ?? context.incidentColors['unknown']!;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        status == 'active' ? _PulsingDot(color: color) : _Dot(color: color),
+        const SizedBox(width: AppSpacing.s2),
+        Text(
+          _labels[status] ?? status,
+          style: AppTypography.caption.copyWith(color: color),
+        ),
+      ],
+    );
+  }
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot({required this.color});
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+}
+
+class _PulsingDot extends StatefulWidget {
+  const _PulsingDot({required this.color});
+  final Color color;
+
+  @override
+  State<_PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<_PulsingDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween(begin: 0.4, end: 1.0).animate(
+        CurvedAnimation(parent: _c, curve: Curves.easeInOut),
+      ),
+      child: _Dot(color: widget.color),
+    );
+  }
+}
+
+/// Compact location pill — followed areas and filter summaries.
+class LocationPill extends StatelessWidget {
+  const LocationPill({super.key, this.countryCode, required this.label, this.accent = false});
+
+  final String? countryCode;
+  final String label;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: accent ? scheme.primary.withValues(alpha: 0.12) : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+        border: accent ? null : Border.all(color: scheme.outline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (countryCode != null) ...[
+            Text(flagEmoji(countryCode!), style: const TextStyle(fontSize: 12)),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            label,
+            style: AppTypography.caption.copyWith(
+              color: accent ? scheme.primary : scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Toggleable filter chip (feed/map/search filters).
+class FilterChipOi extends StatelessWidget {
+  const FilterChipOi({
+    super.key,
+    required this.label,
+    this.active = false,
+    this.count,
+    this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final int? count;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: active ? scheme.primary.withValues(alpha: 0.12) : scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+            border: Border.all(color: active ? scheme.primary : scheme.outline),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: AppTypography.meta.copyWith(
+                  color: active ? scheme.primary : scheme.onSurface,
+                ),
+              ),
+              if (count != null) ...[
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Feed card — location header, author, description, badges, stats strip.
+class IntelCard extends StatelessWidget {
+  const IntelCard({
+    super.key,
+    required this.locationHeader,
+    required this.description,
+    this.title,
+    this.author,
+    this.relativeTime,
+    this.verificationStatus,
+    this.incidentStatus,
+    this.stats,
+    this.onTap,
+  });
+
+  final LocationHeader locationHeader;
+  final String? title;
+  final String description;
+  final String? author;
+  final String? relativeTime;
+  final String? verificationStatus;
+  final String? incidentStatus;
+  final String? stats;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.s6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: locationHeader),
+                  if (relativeTime != null)
+                    Text(
+                      relativeTime!,
+                      style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                ],
+              ),
+              if (author != null) ...[
+                const SizedBox(height: AppSpacing.s2),
+                Text(author!, style: AppTypography.meta),
+              ],
+              if (title != null) ...[
+                const SizedBox(height: AppSpacing.s3),
+                Text(title!, style: AppTypography.titleCard),
+              ],
+              const SizedBox(height: AppSpacing.s3),
+              Text(description, style: AppTypography.bodySmall),
+              if (verificationStatus != null || incidentStatus != null) ...[
+                const SizedBox(height: AppSpacing.s4),
+                Wrap(
+                  spacing: AppSpacing.s2,
+                  children: [
+                    if (verificationStatus != null)
+                      VerificationBadge(status: verificationStatus!),
+                    if (incidentStatus != null) StatusIndicator(status: incidentStatus!),
+                  ],
+                ),
+              ],
+              if (stats != null) ...[
+                const SizedBox(height: AppSpacing.s4),
+                Text(
+                  stats!,
+                  style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact user identity row.
+class ProfileCard extends StatelessWidget {
+  const ProfileCard({
+    super.key,
+    required this.name,
+    required this.handle,
+    this.meta,
+    this.verified = false,
+    this.trailing,
+    this.onTap,
+  });
+
+  final String name;
+  final String handle;
+  final String? meta;
+  final bool verified;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final initials = name
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .take(2)
+        .map((p) => p[0])
+        .join()
+        .toUpperCase();
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.s5),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: scheme.primary.withValues(alpha: 0.15),
+                child: Text(initials, style: AppTypography.titleCard.copyWith(color: scheme.primary)),
+              ),
+              const SizedBox(width: AppSpacing.s5),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(name, style: AppTypography.titleCard, overflow: TextOverflow.ellipsis),
+                        ),
+                        if (verified) ...[
+                          const SizedBox(width: 4),
+                          Icon(Icons.check_circle, size: 15, color: scheme.primary),
+                        ],
+                      ],
+                    ),
+                    Text(
+                      '@$handle${meta != null ? ' · $meta' : ''}',
+                      style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shimmer placeholder — shape-matched, never a spinner for content areas.
+class OiSkeleton extends StatelessWidget {
+  const OiSkeleton({super.key, this.width, this.height = 16, this.circle = false});
+
+  final double? width;
+  final double height;
+  final bool circle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: circle ? null : BorderRadius.circular(AppRadius.sm.toDouble()),
+        shape: circle ? BoxShape.circle : BoxShape.rectangle,
+      ),
+    );
+  }
+}

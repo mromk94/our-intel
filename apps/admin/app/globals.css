@@ -1,29 +1,8 @@
-:root {
-  --bg-primary: #090d14;
-  --bg-secondary: #111824;
-  --bg-elevated: #182333;
-  --accent-primary: #39a7ff;
-  --accent-secondary: #54d6c8;
-  --text-primary: #f4f7fb;
-  --text-secondary: #98a6b8;
-  --border: #263447;
-  --success: #36c98f;
-  --warning: #f4b84a;
-  --danger: #f05b68;
-}
-
-* {
-  box-sizing: border-box;
-}
+/* App-level shell only — component styling lives in @our-intel/ui/styles.css
+   and semantic values in @our-intel/design-tokens. */
 
 body {
   margin: 0;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family:
-    Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  background: var(--oi-bg-primary);
+  color: var(--oi-text-primary);
 }

@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'design_system/showcase.dart';
+import 'design_system/theme.dart';
+
 /// API base URL. Override at build/run time:
 ///   flutter run --dart-define=API_URL=http://10.0.2.2:3001/api
 /// (10.0.2.2 reaches the host machine from the Android emulator.)
@@ -23,16 +26,9 @@ class OurIntelApp extends StatelessWidget {
     return MaterialApp(
       title: 'Our Intel',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF090D14),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF39A7FF),
-          secondary: Color(0xFF54D6C8),
-          surface: Color(0xFF111824),
-        ),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: ThemeMode.dark, // dark-first brand; user override arrives in Prompt 03
       home: const FoundationStatusScreen(),
     );
   }
@@ -128,6 +124,14 @@ class _FoundationStatusScreenState extends State<FoundationStatusScreen> {
                     onRetry: _retry,
                   );
                 },
+              ),
+              const SizedBox(height: 24),
+              TextButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const DesignSystemScreen()),
+                ),
+                icon: const Icon(Icons.palette_outlined, size: 18),
+                label: const Text('Open design system showcase'),
               ),
             ],
           ),
