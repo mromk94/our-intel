@@ -21,7 +21,7 @@ class SignUploadDto {
 }
 
 class CompleteDto {
-  /** Shorts trim — rendition window in seconds; original stays intact. */
+  /** Clips trim — rendition window in seconds; original stays intact. */
   @IsOptional() @IsNumber() @Min(0) @Max(3600) trimStartSec?: number;
   @IsOptional() @IsNumber() @Min(0) @Max(3600) trimEndSec?: number;
 }

@@ -51,7 +51,7 @@ export class CreateIntelDto {
   @ApiPropertyOptional({ description: 'Optional street/address refinement' })
   @IsOptional() @IsString() @MaxLength(300) addressText?: string;
 
-  @ApiPropertyOptional({ description: 'SHORT reports — the intel report this video documents' })
+  @ApiPropertyOptional({ description: 'CLIP reports — the intel report this video documents' })
   @IsOptional() @IsUUID() linkedReportId?: string;
 }
 

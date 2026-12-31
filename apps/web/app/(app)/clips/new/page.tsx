@@ -10,7 +10,7 @@ interface ReportOption { id: string; publicRef: string; title: string | null }
 
 const MAX_SEC = 60;
 
-export default function NewShortPage() {
+export default function NewClipPage() {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -104,11 +104,11 @@ export default function NewShortPage() {
       `/v1/geography/representative-point?${localityId ? `localityId=${localityId}` : `adminAreaId=${adminAreaId}`}`,
     );
     if (!geo.ok || !geo.data) {
-      setBusy(false); setError('Choose a locality or state/region — the short needs a publish location');
+      setBusy(false); setError('Choose a locality or state/region — the clip needs a publish location');
       return;
     }
 
-    const created = await api.post<{ id: string; publicRef: string }>('/v1/shorts', {
+    const created = await api.post<{ id: string; publicRef: string }>('/v1/clips', {
       description: description.trim(),
       countryId,
       adminAreaId: adminAreaId || undefined,
@@ -120,7 +120,7 @@ export default function NewShortPage() {
       lat: geo.data.lat,
     });
     if (!created.ok || !created.data) {
-      setBusy(false); setError(created.error ?? 'Could not create the short');
+      setBusy(false); setError(created.error ?? 'Could not create the clip');
       return;
     }
     const reportId = created.data.id;
@@ -139,12 +139,12 @@ export default function NewShortPage() {
     });
     setBusy(false);
     if (!done.ok) { setError(done.error ?? 'Processing kickoff failed'); return; }
-    router.push(`/shorts/${created.data.publicRef}`);
+    router.push(`/clips/${created.data.publicRef}`);
   };
 
   return (
-    <div className="shorts-form">
-      <h1>New Intel Short</h1>
+    <div className="clips-form">
+      <h1>New Intel Clip</h1>
 
       <label>Video (max 60s)</label>
       <input type="file" accept="video/*" onChange={(e) => pickFile(e.target.files?.[0] ?? null)} />
@@ -206,7 +206,7 @@ export default function NewShortPage() {
 
       <label>Link an Intel Report (optional)</label>
       <select value={linkedRef} onChange={(e) => setLinkedRef(e.target.value)}>
-        <option value="">None — standalone short</option>
+        <option value="">None — standalone clip</option>
         {linkedReports.map((r) => <option key={r.id} value={r.publicRef}>{r.publicRef}{r.title ? ` — ${r.title}` : ''}</option>)}
       </select>
 
@@ -217,7 +217,7 @@ export default function NewShortPage() {
 
       {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
       <button className="primary" disabled={!canPublish || busy} onClick={() => void publish()}>
-        {busy ? 'Publishing…' : 'Publish short'}
+        {busy ? 'Publishing…' : 'Publish clip'}
       </button>
     </div>
   );

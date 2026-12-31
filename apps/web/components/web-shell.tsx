@@ -6,7 +6,7 @@ import { BottomNav, Button } from '@our-intel/ui';
 
 /**
  * Web app shell — mirrors the mobile navigation contract:
- * primary destinations Home / Map / [REPORT] / Shorts / Profile,
+ * primary destinations Home / Map / [REPORT] / Clips / Profile,
  * secondary destinations in the left rail on desktop and the
  * top-nav overflow on smaller screens.
  */
@@ -16,7 +16,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const primary = [
     { href: '/', label: 'Home', icon: '📰' },
     { href: '/map', label: 'Map', icon: '🗺' },
-    { href: '/shorts', label: 'Shorts', icon: '▶' },
+    { href: '/clips', label: 'Clips', icon: '▶' },
     { href: '/profile', label: 'Profile', icon: '👤' },
   ];
   const secondary = [
@@ -111,7 +111,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
           items={[
             { key: '/', label: 'Home', icon: '📰' },
             { key: '/map', label: 'Map', icon: '🗺' },
-            { key: '/shorts', label: 'Shorts', icon: '▶' },
+            { key: '/clips', label: 'Clips', icon: '▶' },
             { key: '/profile', label: 'Profile', icon: '👤' },
           ]}
           activeKey={primary.find((i) => isActive(i.href))?.href ?? ''}

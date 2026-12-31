@@ -3,19 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
-import { ShortSlide, type Short } from '../../../components/short-slide';
+import { ClipSlide, type Clip } from '../../../components/clip-slide';
 
-export default function ShortsPage() {
-  const [shorts, setShorts] = useState<Short[]>([]);
+export default function ClipsPage() {
+  const [clips, setClips] = useState<Clip[]>([]);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const observer = useRef<IntersectionObserver | null>(null);
 
   useEffect(() => {
-    void api.get<{ items: Short[] }>('/v1/shorts?limit=20').then((res) => {
-      if (res.ok) setShorts(res.data?.items ?? []);
-      else setError(res.error ?? 'Could not load shorts');
+    void api.get<{ items: Clip[] }>('/v1/clips?limit=20').then((res) => {
+      if (res.ok) setClips(res.data?.items ?? []);
+      else setError(res.error ?? 'Could not load clips');
     });
   }, []);
 
@@ -34,33 +34,33 @@ export default function ShortsPage() {
       },
       { root: container, threshold: [0.6] },
     );
-    container.querySelectorAll('.short-slide').forEach((el) => observer.current!.observe(el));
+    container.querySelectorAll('.clip-slide').forEach((el) => observer.current!.observe(el));
     return () => observer.current?.disconnect();
-  }, [shorts.length]);
+  }, [clips.length]);
 
   const recordView = useCallback((id: string) => {
-    void api.post(`/v1/shorts/${id}/view`, {});
+    void api.post(`/v1/clips/${id}/view`, {});
   }, []);
 
-  if (error) return <div className="shorts-root"><p className="short-dim">{error}</p></div>;
-  if (shorts.length === 0) {
+  if (error) return <div className="clips-root"><p className="clip-dim">{error}</p></div>;
+  if (clips.length === 0) {
     return (
-      <div className="shorts-root">
-        <p className="short-dim">No shorts yet — <Link href="/shorts/new">publish the first one</Link>.</p>
+      <div className="clips-root">
+        <p className="clip-dim">No clips yet — <Link href="/clips/new">publish the first one</Link>.</p>
       </div>
     );
   }
 
   return (
-    <div className="shorts-root">
-      <div className="shorts-rail" ref={containerRef}>
-        {shorts.map((s, i) => (
+    <div className="clips-root">
+      <div className="clips-rail" ref={containerRef}>
+        {clips.map((s, i) => (
           <div key={s.id} data-index={i}>
-            <ShortSlide short={s} active={i === active} onView={() => recordView(s.id)} />
+            <ClipSlide clip={s} active={i === active} onView={() => recordView(s.id)} />
           </div>
         ))}
       </div>
-      <Link href="/shorts/new" className="shorts-new" aria-label="New short">+</Link>
+      <Link href="/clips/new" className="clips-new" aria-label="New clip">+</Link>
     </div>
   );
 }

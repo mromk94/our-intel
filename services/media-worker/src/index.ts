@@ -9,7 +9,7 @@
  *      Originals are always preserved untouched.
  *   3. Video (ffmpeg/ffprobe on PATH or FFMPEG_PATH/FFPROBE_PATH):
  *      probes metadata, generates a poster frame + mobile renditions
- *      (360p/720p mp4), enforces the 60s Shorts cap, stores the rendition
+ *      (360p/720p mp4), enforces the 60s Clips cap, stores the rendition
  *      ladder on the media row for adaptive playback. Without ffmpeg the
  *      row is still marked READY (metadata-only) — transcode degrades
  *      gracefully instead of stalling the pipeline.
@@ -205,7 +205,7 @@ async function processMedia(job: Job) {
 const execFileAsync = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe';
-const SHORTS_MAX_SEC = 61; // 60s cap + 1s muxing grace
+const CLIPS_MAX_SEC = 61; // 60s cap + 1s muxing grace
 
 async function probe(path: string): Promise<{ width: number | null; height: number | null; durationSec: number | null }> {
   const { stdout } = await execFileAsync(FFPROBE, [
@@ -254,9 +254,9 @@ async function processVideo(
       effectiveDuration = trim.end - (trim.start ?? 0);
     }
 
-    // Shorts cap — enforced on the *effective* (post-trim) duration.
-    if (reportType === 'SHORT' && effectiveDuration != null && effectiveDuration > SHORTS_MAX_SEC) {
-      return { ...meta, thumbKey: null, renditions: [], fail: `duration ${effectiveDuration}s exceeds the 60s Shorts limit` };
+    // Clips cap — enforced on the *effective* (post-trim) duration.
+    if (reportType === 'CLIP' && effectiveDuration != null && effectiveDuration > CLIPS_MAX_SEC) {
+      return { ...meta, thumbKey: null, renditions: [], fail: `duration ${effectiveDuration}s exceeds the 60s Clips limit` };
     }
     meta.durationSec = effectiveDuration ?? meta.durationSec;
 

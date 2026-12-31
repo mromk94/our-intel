@@ -13,7 +13,7 @@ import { DiplomaticService } from '../diplomatic/diplomatic.service';
 import { IntelService } from '../intel/intel.service';
 
 // Hard cap of 60s is enforced by the media worker on the trimmed duration.
-const SHORT_SELECT = {
+const CLIP_SELECT = {
   id: true,
   publicRef: true,
   title: true,
@@ -55,10 +55,10 @@ const SHORT_SELECT = {
   _count: { select: { comments: true, confirmations: true, reposts: true, evidence: true } },
 } satisfies Prisma.IntelReportSelect;
 
-type ShortRow = Prisma.IntelReportGetPayload<{ select: typeof SHORT_SELECT }>;
+type ClipRow = Prisma.IntelReportGetPayload<{ select: typeof CLIP_SELECT }>;
 
 @Injectable()
-export class ShortsService {
+export class ClipsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly diplomatic: DiplomaticService,
@@ -80,11 +80,11 @@ export class ShortsService {
   }
 
   /**
-   * Publish a Short — creates a PUBLISHED SHORT report via the intel
+   * Publish a Clip — creates a PUBLISHED CLIP report via the intel
    * pipeline (outbox event, reputation, sensitive-category escalation all
    * included), then the existing media sign/complete flow attaches the
    * video. `linkedReportId` points at the report the video documents;
-   * omit it and the Short stands alone.
+   * omit it and the Clip stands alone.
    */
   async publish(user: User, dto: {
     description: string;
@@ -123,26 +123,26 @@ export class ShortsService {
 
     const report = await this.intel.create(user, {
       ...dto,
-      reportType: 'SHORT',
+      reportType: 'CLIP',
       title: dto.title ?? dto.description.slice(0, 80),
     });
     return report;
   }
 
-  /** Single short + stream metadata. */
+  /** Single clip + stream metadata. */
   async get(id: string, viewer?: User) {
     const report = await this.prisma.intelReport.findFirst({
       where: {
         ...idOrPublicRef(id),
-        reportType: 'SHORT',
+        reportType: 'CLIP',
         deletedAt: null,
         lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
       },
-      select: SHORT_SELECT,
+      select: CLIP_SELECT,
     });
-    if (!report) throw new NotFoundException('Short not found');
+    if (!report) throw new NotFoundException('Clip not found');
     if (report.visibility !== 'PUBLIC' && report.authorId !== viewer?.id) {
-      throw new ForbiddenException('This short is not public');
+      throw new ForbiddenException('This clip is not public');
     }
     await this.diplomatic.assertAccess(viewer, report.country?.id ?? null);
     const out = this.present(report, viewer) as Record<string, unknown>;
@@ -196,17 +196,17 @@ export class ShortsService {
     const delegate = {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       findMany: (args: any) =>
-        this.prisma.intelReport.findMany(args) as unknown as Promise<ShortRow[]>,
+        this.prisma.intelReport.findMany(args) as unknown as Promise<ClipRow[]>,
     };
-    const page = await paginateById<ShortRow>(delegate, { ...q, limit: q.limit ?? 10 }, {
+    const page = await paginateById<ClipRow>(delegate, { ...q, limit: q.limit ?? 10 }, {
       where: {
-        reportType: 'SHORT',
+        reportType: 'CLIP',
         lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
         visibility: 'PUBLIC',
         deletedAt: null,
         ...(restricted.length ? { countryId: { notIn: restricted } } : {}),
       },
-      select: SHORT_SELECT,
+      select: CLIP_SELECT,
     });
 
     const followedIds = new Set(followed.map((f) => f.followedId));
@@ -267,10 +267,10 @@ export class ShortsService {
    */
   async view(id: string, viewer: User | undefined, watchMs = 0) {
     const report = await this.prisma.intelReport.findFirst({
-      where: { ...idOrPublicRef(id), reportType: 'SHORT', deletedAt: null },
+      where: { ...idOrPublicRef(id), reportType: 'CLIP', deletedAt: null },
       select: { id: true, viewCount: true },
     });
-    if (!report) throw new NotFoundException('Short not found');
+    if (!report) throw new NotFoundException('Clip not found');
 
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
@@ -301,10 +301,10 @@ export class ShortsService {
   /** Set or replace the caption track (WebVTT URL) — author only. */
   async setCaptions(id: string, user: User, captionUrl: string | null) {
     const report = await this.prisma.intelReport.findFirst({
-      where: { ...idOrPublicRef(id), reportType: 'SHORT', deletedAt: null },
+      where: { ...idOrPublicRef(id), reportType: 'CLIP', deletedAt: null },
       select: { id: true, authorId: true },
     });
-    if (!report) throw new NotFoundException('Short not found');
+    if (!report) throw new NotFoundException('Clip not found');
     if (report.authorId !== user.id && user.role === 'USER') {
       throw new ForbiddenException('Only the author can set captions');
     }

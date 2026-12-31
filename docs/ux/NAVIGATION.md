@@ -4,7 +4,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  Home        Map        (＋)        Shorts      Profile   │
+│  Home        Map        (＋)        Clips      Profile   │
 │  feed        intel map  REPORT      video       you       │
 │                          ↑ raised accent FAB              │
 └──────────────────────────────────────────────────────────┘
@@ -29,7 +29,7 @@
    └───┬──────────┬──────────┬───────────────┬────────────┘
        │          │          │               │
    ┌───▼───┐  ┌───▼───┐  ┌───▼───┐      ┌────▼─────┐
-   │ Home  │  │  Map  │  │Shorts │      │ Profile  │── settings/*
+   │ Home  │  │  Map  │  │Clips │      │ Profile  │── settings/*
    └───┬───┘  └───┬───┘  └───────┘      │          │── edit/followers/following
        │          │                     └──────────┘
        │          │  /compose (modal) ← REPORT FAB (global)

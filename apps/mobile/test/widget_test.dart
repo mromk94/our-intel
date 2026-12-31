@@ -12,7 +12,7 @@ void main() {
     expect(find.text('OUR INTEL'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Map'), findsOneWidget);
-    expect(find.text('Shorts'), findsOneWidget);
+    expect(find.text('Clips'), findsOneWidget);
     expect(find.text('Profile'), findsOneWidget);
     // Prominent Report action (center FAB).
     expect(find.byTooltip('Report'), findsOneWidget);

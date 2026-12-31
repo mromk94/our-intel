@@ -10,7 +10,7 @@ import '../screens/map.dart';
 import '../screens/profile.dart';
 import '../screens/secondary.dart';
 import '../screens/settings.dart';
-import '../screens/shorts.dart';
+import '../screens/clips.dart';
 import 'shell.dart';
 
 /// Route table — navigation architecture for Prompt 03.
@@ -20,7 +20,7 @@ import 'shell.dart';
 abstract final class AppRoutes {
   static const home = '/';
   static const map = '/map';
-  static const shorts = '/shorts';
+  static const clips = '/clips';
   static const profile = '/profile';
 
   static const compose = '/compose';
@@ -71,7 +71,7 @@ final appRouter = GoRouter(
           GoRoute(path: AppRoutes.map, builder: (_, __) => const MapScreen()),
         ]),
         StatefulShellBranch(routes: [
-          GoRoute(path: AppRoutes.shorts, builder: (_, __) => const ShortsScreen()),
+          GoRoute(path: AppRoutes.clips, builder: (_, __) => const ClipsScreen()),
         ]),
         StatefulShellBranch(routes: [
           GoRoute(path: AppRoutes.profile, builder: (_, __) => const ProfileScreen()),

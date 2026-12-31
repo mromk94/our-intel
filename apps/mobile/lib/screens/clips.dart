@@ -10,7 +10,7 @@ import '../app/router.dart';
 import '../design_system/components.dart';
 import '../design_system/tokens.dart';
 
-String _relTimeShort(String? iso) {
+String _relTimeClip(String? iso) {
   if (iso == null || iso.isEmpty) return '';
   final at = DateTime.tryParse(iso);
   if (at == null) return '';
@@ -29,8 +29,8 @@ String _fmtCount(num? n) {
 }
 
 /// Pick the best rendition for a phone screen — prefer ≤720p mp4.
-String? _streamUrl(Map<String, dynamic> short) {
-  final stream = short['stream'] as Map<String, dynamic>?;
+String? _streamUrl(Map<String, dynamic> clip) {
+  final stream = clip['stream'] as Map<String, dynamic>?;
   if (stream == null) return null;
   final rends = (stream['renditions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
   for (final r in rends) {
@@ -41,23 +41,23 @@ String? _streamUrl(Map<String, dynamic> short) {
   return stream['url'] as String?;
 }
 
-/// Intel Shorts — vertical short-video feed (Prompt 16).
+/// Intel Clips — vertical clip-video feed (Prompt 16).
 ///
-/// Full-screen snap-scroll playback backed by GET /v1/shorts. Autoplays the
+/// Full-screen snap-scroll playback backed by GET /v1/clips. Autoplays the
 /// visible page, pauses on swipe, tracks views with watch-time, and reuses
 /// the standard intel interaction endpoints (reactions, repost, bookmark,
-/// comments, report) — shorts ARE intel reports.
-class ShortsScreen extends StatefulWidget {
-  const ShortsScreen({super.key, this.initialId});
+/// comments, report) — clips ARE intel reports.
+class ClipsScreen extends StatefulWidget {
+  const ClipsScreen({super.key, this.initialId});
 
-  /// Optional deep-link target — jumps straight to this short.
+  /// Optional deep-link target — jumps straight to this clip.
   final String? initialId;
 
   @override
-  State<ShortsScreen> createState() => _ShortsScreenState();
+  State<ClipsScreen> createState() => _ClipsScreenState();
 }
 
-class _ShortsScreenState extends State<ShortsScreen> {
+class _ClipsScreenState extends State<ClipsScreen> {
   final _page = PageController();
   final List<Map<String, dynamic>> _items = [];
   String? _cursor;
@@ -86,7 +86,7 @@ class _ShortsScreenState extends State<ShortsScreen> {
   }
 
   Future<void> _load({String? cursor}) async {
-    var path = '/v1/shorts?limit=10';
+    var path = '/v1/clips?limit=10';
     if (cursor != null) path += '&cursor=$cursor';
     final res = await AuthState.instance.call('GET', path);
     if (!mounted) return;
@@ -135,7 +135,7 @@ class _ShortsScreenState extends State<ShortsScreen> {
       final watchMs = DateTime.now().difference(_viewStarted!).inMilliseconds;
       if (id != null && watchMs > 0) {
         unawaited(AuthState.instance
-            .call('POST', '/v1/shorts/$id/view', body: {'watchMs': watchMs}));
+            .call('POST', '/v1/clips/$id/view', body: {'watchMs': watchMs}));
       }
     }
     _controllers[_index]?.pause();
@@ -162,7 +162,7 @@ class _ShortsScreenState extends State<ShortsScreen> {
     _viewStarted = DateTime.now();
     final id = _items[i]['id'] as String?;
     if (id == null) return;
-    unawaited(AuthState.instance.call('POST', '/v1/shorts/$id/view'));
+    unawaited(AuthState.instance.call('POST', '/v1/clips/$id/view'));
   }
 
   void _toggleMute() {
@@ -178,7 +178,7 @@ class _ShortsScreenState extends State<ShortsScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Shorts', style: TextStyle(color: Colors.white)),
+        title: const Text('Clips', style: TextStyle(color: Colors.white)),
         iconTheme: const IconThemeData(color: Colors.white),
       ),
       body: _loading
@@ -192,14 +192,14 @@ class _ShortsScreenState extends State<ShortsScreen> {
                   _load();
                 })
               : _items.isEmpty
-                  ? const _EmptyShorts()
+                  ? const _EmptyClips()
                   : PageView.builder(
                       controller: _page,
                       scrollDirection: Axis.vertical,
                       onPageChanged: _onPageChanged,
                       itemCount: _items.length,
-                      itemBuilder: (context, i) => _ShortSlide(
-                        short: _items[i],
+                      itemBuilder: (context, i) => _ClipSlide(
+                        clip: _items[i],
                         controller: _controllers[i],
                         active: i == _index,
                         muted: _muted,
@@ -210,32 +210,32 @@ class _ShortsScreenState extends State<ShortsScreen> {
   }
 }
 
-class _ShortSlide extends StatefulWidget {
-  const _ShortSlide({
-    required this.short,
+class _ClipSlide extends StatefulWidget {
+  const _ClipSlide({
+    required this.clip,
     required this.controller,
     required this.active,
     required this.muted,
     required this.onToggleMute,
   });
 
-  final Map<String, dynamic> short;
+  final Map<String, dynamic> clip;
   final VideoPlayerController? controller;
   final bool active;
   final bool muted;
   final VoidCallback onToggleMute;
 
   @override
-  State<_ShortSlide> createState() => _ShortSlideState();
+  State<_ClipSlide> createState() => _ClipSlideState();
 }
 
-class _ShortSlideState extends State<_ShortSlide> {
+class _ClipSlideState extends State<_ClipSlide> {
   bool _paused = false;
 
   Map<String, dynamic>? get _counts =>
-      (widget.short['_count'] as Map?)?.cast<String, dynamic>();
+      (widget.clip['_count'] as Map?)?.cast<String, dynamic>();
   Map<String, dynamic>? get _author =>
-      (widget.short['author'] as Map?)?.cast<String, dynamic>();
+      (widget.clip['author'] as Map?)?.cast<String, dynamic>();
 
   void _togglePlay() {
     final c = widget.controller;
@@ -247,12 +247,12 @@ class _ShortSlideState extends State<_ShortSlide> {
   }
 
   Future<void> _act(String action) async {
-    final id = widget.short['id'] as String;
+    final id = widget.clip['id'] as String;
     await AuthState.instance.call('POST', '/v1/intel/$id/$action');
   }
 
   Future<void> _confirm() async {
-    final id = widget.short['id'] as String;
+    final id = widget.clip['id'] as String;
     await AuthState.instance
         .call('POST', '/v1/verification/reports/$id/confirm');
   }
@@ -261,7 +261,7 @@ class _ShortSlideState extends State<_ShortSlide> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => _CommentsSheet(reportId: widget.short['id'] as String),
+      builder: (_) => _CommentsSheet(reportId: widget.clip['id'] as String),
     );
   }
 
@@ -284,7 +284,7 @@ class _ShortSlideState extends State<_ShortSlide> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   await AuthState.instance.call(
-                      'POST', '/v1/intel/${widget.short['id']}/report',
+                      'POST', '/v1/intel/${widget.clip['id']}/report',
                       body: {'reason': reason});
                 },
               ),
@@ -298,11 +298,11 @@ class _ShortSlideState extends State<_ShortSlide> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final ready = c != null && c.value.isInitialized;
-    final stream = widget.short['stream'] as Map<String, dynamic>?;
-    final country = widget.short['country'] as Map<String, dynamic>?;
-    final locality = widget.short['locality'] as Map<String, dynamic>?;
-    final category = widget.short['category'] as Map<String, dynamic>?;
-    final linked = widget.short['linkedReport'] as Map<String, dynamic>?;
+    final stream = widget.clip['stream'] as Map<String, dynamic>?;
+    final country = widget.clip['country'] as Map<String, dynamic>?;
+    final locality = widget.clip['locality'] as Map<String, dynamic>?;
+    final category = widget.clip['category'] as Map<String, dynamic>?;
+    final linked = widget.clip['linkedReport'] as Map<String, dynamic>?;
     final profile = _author?['profile'] as Map<String, dynamic>?;
 
     return GestureDetector(
@@ -382,7 +382,7 @@ class _ShortSlideState extends State<_ShortSlide> {
                     const SizedBox(width: 8),
                     VerificationBadge(
                       compact: true,
-                      status: (widget.short['verificationStatus'] as String? ??
+                      status: (widget.clip['verificationStatus'] as String? ??
                               'UNVERIFIED')
                           .toString()
                           .toLowerCase()
@@ -390,9 +390,9 @@ class _ShortSlideState extends State<_ShortSlide> {
                     ),
                   ]),
                   const SizedBox(height: 10),
-                  if (widget.short['description'] is String)
+                  if (widget.clip['description'] is String)
                     Text(
-                      widget.short['description'] as String,
+                      widget.clip['description'] as String,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, fontSize: 14),
@@ -414,8 +414,8 @@ class _ShortSlideState extends State<_ShortSlide> {
                             label: '${category['label']}'),
                       _Tag(
                           icon: Icons.schedule,
-                          label: _relTimeShort(
-                              widget.short['publishedAt'] as String?)),
+                          label: _relTimeClip(
+                              widget.clip['publishedAt'] as String?)),
                     ],
                   ),
                   if (linked != null) ...[
@@ -654,8 +654,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
   }
 }
 
-class _EmptyShorts extends StatelessWidget {
-  const _EmptyShorts();
+class _EmptyClips extends StatelessWidget {
+  const _EmptyClips();
 
   @override
   Widget build(BuildContext context) {
@@ -663,7 +663,7 @@ class _EmptyShorts extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.play_circle_outline, color: Colors.white24, size: 64),
         SizedBox(height: 12),
-        Text('No shorts yet', style: TextStyle(color: Colors.white70)),
+        Text('No clips yet', style: TextStyle(color: Colors.white70)),
         SizedBox(height: 4),
         Text('Field videos from correspondents will appear here.',
             style: TextStyle(color: Colors.white38, fontSize: 12)),

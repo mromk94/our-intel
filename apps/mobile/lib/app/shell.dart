@@ -5,7 +5,7 @@ import '../design_system/tokens.dart';
 import 'router.dart';
 
 /// Primary mobile navigation — five destinations:
-///   Home · Map · [REPORT] · Shorts · Profile
+///   Home · Map · [REPORT] · Clips · Profile
 /// Report is a raised, accent-colored center action that pushes the composer
 /// modally (it is a creation flow, not a browsing destination).
 class AppShell extends StatelessWidget {
@@ -41,7 +41,7 @@ class AppShell extends StatelessWidget {
                 active: index == 1, onTap: () => _go(1)),
             const Expanded(child: SizedBox()), // FAB dock gap
             _NavItem(icon: Icons.play_circle_outline, activeIcon: Icons.play_circle,
-                label: 'Shorts', active: index == 2, onTap: () => _go(2)),
+                label: 'Clips', active: index == 2, onTap: () => _go(2)),
             _NavItem(icon: Icons.person_outline, activeIcon: Icons.person, label: 'Profile',
                 active: index == 3, onTap: () => _go(3)),
           ],

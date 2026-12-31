@@ -17,9 +17,9 @@ import {
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
-import { ShortsService } from './shorts.service';
+import { ClipsService } from './clips.service';
 
-class PublishShortDto {
+class PublishClipDto {
   @IsString() @Length(1, 2000) description!: string;
   @IsOptional() @IsString() @MaxLength(200) title?: string;
   @IsUUID() countryId!: string;
@@ -46,43 +46,43 @@ class CaptionsDto {
   @IsString() @MaxLength(500) captionUrl!: string;
 }
 
-@ApiTags('shorts')
-@Controller({ path: 'shorts', version: '1' })
-export class ShortsController {
-  constructor(private readonly shorts: ShortsService) {}
+@ApiTags('clips')
+@Controller({ path: 'clips', version: '1' })
+export class ClipsController {
+  constructor(private readonly clips: ClipsService) {}
 
   @Post()
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Publish an Intel Short — creates a SHORT report; attach video via media sign/complete (≤60s)' })
-  publish(@CurrentUser() user: User, @Body() dto: PublishShortDto) {
-    return this.shorts.publish(user, dto);
+  @ApiOperation({ summary: 'Publish an Intel Clip — creates a CLIP report; attach video via media sign/complete (≤60s)' })
+  publish(@CurrentUser() user: User, @Body() dto: PublishClipDto) {
+    return this.clips.publish(user, dto);
   }
 
   @Get()
   @Public()
-  @ApiOperation({ summary: 'Shorts discovery feed — scored by follows/geo/categories/freshness/evidence, never raw engagement' })
+  @ApiOperation({ summary: 'Clips discovery feed — scored by follows/geo/categories/freshness/evidence, never raw engagement' })
   feed(@Query() q: CursorQueryDto, @CurrentUser() viewer?: User) {
-    return this.shorts.feed(q, viewer);
+    return this.clips.feed(q, viewer);
   }
 
   @Get(':id')
   @Public()
-  @ApiOperation({ summary: 'Single short + stream metadata (renditions, poster, captions)' })
+  @ApiOperation({ summary: 'Single clip + stream metadata (renditions, poster, captions)' })
   get(@Param('id') id: string, @CurrentUser() viewer?: User) {
-    return this.shorts.get(id, viewer);
+    return this.clips.get(id, viewer);
   }
 
   @Post(':id/view')
   @Public()
   @ApiOperation({ summary: 'Record a view — deduplicated per viewer per day; watchMs accumulates' })
   view(@Param('id') id: string, @CurrentUser() viewer: User | undefined, @Body() dto: ViewDto) {
-    return this.shorts.view(id, viewer, dto.watchMs ?? 0);
+    return this.clips.view(id, viewer, dto.watchMs ?? 0);
   }
 
   @Put(':id/captions')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Set the caption track URL (WebVTT) — author only' })
   captions(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: CaptionsDto) {
-    return this.shorts.setCaptions(id, user, dto.captionUrl);
+    return this.clips.setCaptions(id, user, dto.captionUrl);
   }
 }

@@ -11,7 +11,7 @@
 | Search | `SearchField` · `LocationPill` · tabbed results (`IntelCard`/`ProfileCard`) |
 | Profile | `Avatar`/`ProfileCard` · `StatCard` grid · `LocationPill` · tabs |
 | Notifications | grouped list rows → intel |
-| Shorts/Live | `EmptyState` (reserved surfaces) |
+| Clips/Live | `EmptyState` (reserved surfaces) |
 | Auth | `Input`/`Button` forms; code fields |
 | All | `ScreenScaffold` (mobile) / `ScreenStub` (web) — loading/empty/error/offline chrome |
 

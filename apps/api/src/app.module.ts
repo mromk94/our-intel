@@ -22,7 +22,7 @@ import { EvidenceModule } from './modules/evidence/evidence.module';
 import { VerificationModule } from './modules/verification/verification.module';
 import { IncidentsModule } from './modules/incidents/incidents.module';
 import { PulseModule } from './modules/pulse/pulse.module';
-import { ShortsModule } from './modules/shorts/shorts.module';
+import { ClipsModule } from './modules/clips/clips.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { SearchModule } from './modules/search/search.module';
 import { MapModule } from './modules/map/map.module';
@@ -95,7 +95,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     VerificationModule,
     IncidentsModule,
     PulseModule,
-    ShortsModule,
+    ClipsModule,
     FeedModule,
     SearchModule,
     MapModule,

@@ -1,11 +1,11 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ShortsService } from './shorts.service';
+import { ClipsService } from './clips.service';
 
 const viewer = { id: 'u-viewer', role: 'USER' } as never;
 
-function shortRow(id: string, extra: Record<string, unknown> = {}) {
+function clipRow(id: string, extra: Record<string, unknown> = {}) {
   return {
-    id, publicRef: `OI-2026-${id}`, reportType: 'SHORT',
+    id, publicRef: `OI-2026-${id}`, reportType: 'CLIP',
     title: 't', description: 'a field video',
     verificationStatus: 'UNVERIFIED', incidentStatus: null,
     lifecycle: 'PUBLISHED', visibility: 'PUBLIC',
@@ -28,7 +28,7 @@ function shortRow(id: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function makeSvc(rows: unknown[] = [shortRow('0001')], overrides: Record<string, unknown> = {}) {
+function makeSvc(rows: unknown[] = [clipRow('0001')], overrides: Record<string, unknown> = {}) {
   const prisma = {
     intelReport: {
       findMany: jest.fn().mockResolvedValue(rows),
@@ -55,11 +55,11 @@ function makeSvc(rows: unknown[] = [shortRow('0001')], overrides: Record<string,
     assertAccess: jest.fn().mockResolvedValue(undefined),
   };
   const intel = { create: jest.fn().mockResolvedValue({ id: 'new' }) };
-  const svc = new ShortsService(prisma as never, diplomatic as never, intel as never);
+  const svc = new ClipsService(prisma as never, diplomatic as never, intel as never);
   return { svc, prisma, diplomatic, intel };
 }
 
-describe('ShortsService', () => {
+describe('ClipsService', () => {
   it('feed returns scored items with stream metadata', async () => {
     const { svc } = makeSvc();
     const res = await svc.feed({} as never, viewer);
@@ -81,49 +81,49 @@ describe('ShortsService', () => {
     expect(args.where.countryId?.notIn).toEqual(['c-x']);
   });
 
-  it('verified shorts outrank unverified engagement-heavy ones', async () => {
-    const verified = shortRow('v', { verificationStatus: 'VERIFIED', viewCount: 5 });
-    const viral = shortRow('w', {
+  it('verified clips outrank unverified engagement-heavy ones', async () => {
+    const verified = clipRow('v', { verificationStatus: 'VERIFIED', viewCount: 5 });
+    const viral = clipRow('w', {
       viewCount: 500000,
       _count: { comments: 900, confirmations: 0, reposts: 0, evidence: 0 },
     });
     const { svc } = makeSvc([viral, verified]);
     const res = await svc.feed({} as never, viewer);
-    expect((res.items[0] as { id: string }).id).toBe('v');
+    expect((res.items[0] as unknown as { id: string }).id).toBe('v');
   });
 
   it('followed creators rank higher', async () => {
-    const followed = shortRow('f', { authorId: 'a-followed' });
-    const other = shortRow('g', { authorId: 'a-stranger' });
+    const followed = clipRow('f', { authorId: 'a-followed' });
+    const other = clipRow('g', { authorId: 'a-stranger' });
     const { svc, prisma } = makeSvc([other, followed]);
     prisma.userFollow.findMany.mockResolvedValue([{ followedId: 'a-followed' }]);
     const res = await svc.feed({} as never, viewer);
-    expect((res.items[0] as { id: string }).id).toBe('f');
+    expect((res.items[0] as unknown as { id: string }).id).toBe('f');
   });
 
-  it('hides author + authorId on anonymous shorts for non-authors', async () => {
-    const anon = shortRow('a', { anonymousDisplay: true });
+  it('hides author + authorId on anonymous clips for non-authors', async () => {
+    const anon = clipRow('a', { anonymousDisplay: true });
     const { svc } = makeSvc([anon]);
     const res = await svc.feed({} as never, viewer);
-    const item = res.items[0] as { author: unknown; authorId: unknown };
+    const item = res.items[0] as unknown as { author: unknown; authorId: unknown };
     expect(item.author).toBeNull();
     expect(item.authorId).toBeNull();
   });
 
   it('keeps author visible to the author themselves', async () => {
-    const anon = shortRow('a', { anonymousDisplay: true });
+    const anon = clipRow('a', { anonymousDisplay: true });
     const { svc } = makeSvc([anon]);
     const res = await svc.feed({} as never, { id: 'a1', role: 'USER' } as never);
-    expect((res.items[0] as { authorId: unknown }).authorId).toBe('a1');
+    expect((res.items[0] as unknown as { authorId: unknown }).authorId).toBe('a1');
   });
 
-  it('get returns the short with stream metadata', async () => {
+  it('get returns the clip with stream metadata', async () => {
     const { svc } = makeSvc();
     const res = await svc.get('OI-2026-0001', viewer) as Record<string, unknown>;
     expect(res.stream).toMatchObject({ url: 'https://cdn/x.mp4', durationSec: 30 });
   });
 
-  it('get 404s on missing short', async () => {
+  it('get 404s on missing clip', async () => {
     const { svc } = makeSvc([]);
     await expect(svc.get('nope', viewer)).rejects.toThrow(NotFoundException);
   });
@@ -153,14 +153,14 @@ describe('ShortsService', () => {
     expect(res).toMatchObject({ mediaId: 'm1', captionUrl: 'https://c/v.vtt' });
   });
 
-  it('publish delegates to intel.create with reportType SHORT', async () => {
+  it('publish delegates to intel.create with reportType CLIP', async () => {
     const { svc, intel } = makeSvc();
     await svc.publish(viewer, {
       description: 'flooding on the expressway',
       countryId: 'c-ng', lng: 3.39, lat: 6.45,
     });
     expect(intel.create).toHaveBeenCalledWith(viewer, expect.objectContaining({
-      reportType: 'SHORT',
+      reportType: 'CLIP',
       title: 'flooding on the expressway',
     }));
   });

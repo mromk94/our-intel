@@ -47,9 +47,9 @@ enum IntelReportType {
   ANNOUNCEMENT
   INTELLIGENCE
   REQUEST
-  /// Vertical short-form video (Intel Shorts) — a report whose primary
+  /// Vertical short-form video (Intel Clips) — a report whose primary
   /// payload is one VIDEO media attachment.
-  SHORT
+  CLIP
 }
 
 /// Verification dimension — never merge with incident status.
@@ -865,9 +865,9 @@ model IntelReport {
   anonymousDisplay     Boolean            @default(false) @map("anonymous_display")
   /// Sensitivity flags — stricter privileged-access handling. Set by staff.
   sensitiveTags        SensitivityTag[]   @default([]) @map("sensitive_tags")
-  /// Shorts — a SHORT report may point at the intel report it documents.
+  /// Clips — a CLIP report may point at the intel report it documents.
   linkedReportId       String?            @map("linked_report_id") @db.Uuid
-  /// Shorts — deduplicated view counter (IntelView backs the count).
+  /// Clips — deduplicated view counter (IntelView backs the count).
   viewCount            Int                @default(0) @map("view_count")
   language             String             @default("en") @db.Char(5)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz

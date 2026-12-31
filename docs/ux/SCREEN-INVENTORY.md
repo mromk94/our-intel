@@ -44,7 +44,7 @@ real auth + guards).
 | Search | `/search` | Query entry + trending places | SearchField, LocationPills |
 | Search results | `/search/results?q=` | Tabbed results | Reports/People/Places tabs |
 | Trends | `/trends` | Trending topics/places | ranked list → search results |
-| Shorts | `/shorts` | Reserved (post-MVP) | EmptyState |
+| Clips | `/clips` | Reserved (post-MVP) | EmptyState |
 | Live discovery | `/live` | Reserved (post-MVP) | EmptyState |
 | Notifications | `/notifications` | Updates/confirms/follows/system | grouped list → intel detail |
 | Messages | `/messages` | Private threads | EmptyState (MVP) |
