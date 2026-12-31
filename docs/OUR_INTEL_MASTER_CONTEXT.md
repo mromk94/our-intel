@@ -592,3 +592,55 @@ civilian (not military-surveillance aesthetic).
   B1–B10 (single-node realtime, no TLS/LB, dev secrets, dev-dataset perf,
   media backups, legal review, availability unmeasured).
 - Swagger defaults off in production. Tests 112/112, tsc + eslint clean.
+
+## PROMPT 16 — Intel Shorts (short-form vertical video)
+
+- **Model**: a Short IS an `IntelReport` with `reportType=SHORT` — reuses
+  lifecycle, visibility, geo hierarchy, categories, moderation, social
+  actions, notifications, verification. `linkedReportId` points at the
+  report the clip documents (validated published, nullable).
+- **Schema**: `IntelReportType.SHORT`; `ContentReportReason` gained
+  `COPYRIGHT` + `DANGEROUS_CONTENT`; `intel_media` gained `caption_url`
+  (WebVTT) + `renditions` (jsonb); new `intel_views` table — unique
+  (report_id, viewer_id, viewed_day) for once-per-day-per-viewer dedupe
+  with accumulated watch_ms.
+- **API** (`shorts` module): `POST /v1/shorts` publish (delegates to
+  intel.create → outbox event, reputation, sensitive-category escalation
+  included); `GET /v1/shorts` discovery feed scored on followed creators
+  (+4)/geo follows (+2-3)/category follows (+2)/home geo (+1-1.5)/
+  freshness decay (2·e^-h/48)/evidence quality (≤+2)/verification
+  (+1-2, DISPUTED/FALSE -4) — engagement is only a 0.1·log tie-breaker so
+  unverified viral can never outrank verified local intel;
+  `GET /v1/shorts/:id` (public, diplomatic-checked, visibility-enforced);
+  `POST /v1/shorts/:id/view` (dedupe + watchMs accumulate);
+  `PUT /v1/shorts/:id/captions` (author-only WebVTT).
+- **Publish flow**: existing media sign→PUT→complete. `complete` accepts
+  `trimStartSec`/`trimEndSec` → passed through the BullMQ job payload →
+  worker applies -ss/-to to renditions + poster seek, original preserved.
+- **Worker video path**: ffprobe → poster JPEG (seek trim.start+0.5) →
+  360p/720p mp4 renditions (H.264/AAC, faststart) → renditions jsonb.
+  60s cap enforced on the *trimmed* duration for SHORT reports. Gated on
+  `ffmpegAvailable()` — without ffmpeg the video falls through to the
+  generic READY path (no renditions), so dev machines without ffmpeg
+  still work.
+- **Web**: `/shorts` vertical snap-scroll (IntersectionObserver autoplay
+  >0.6, mute toggle, captions track, verification badge, action rail);
+  `/shorts/new` publish (pick→trim→description→geo/category→optional
+  linked report→sign/PUT/complete); `/shorts/[id]` deep-link; shared
+  `components/short-slide.tsx`.
+- **Mobile**: `ShortsScreen` — PageView vertical, per-index
+  VideoPlayerController lifecycle (init on show, prefetch ±1, dispose
+  <-1), tap pause/resume, long-press mute, view+watchMs tracking,
+  comments bottom sheet, action rail (confirm/comment/repost/bookmark/
+  mute/report incl. COPYRIGHT + DANGEROUS_CONTENT), linked-report chip.
+- **Live E2E**: published OI-2026-0050 (+ anon OI-2026-0052 linked to
+  OI-2026-0001) → sign→PUT→complete(trim 2-45s)→PROCESSING→READY;
+  view dedupe (counted:true then false); anon short hides author+authorId
+  from others, shows self to author; comment/repost/bookmark/UPVOTE all
+  reuse intel endpoints; DANGEROUS_CONTENT flag lands in content_reports;
+  anon (unauthenticated) feed returns [] under diplomatic NG fence — same
+  rule as intel feed.
+- ffmpeg install via Homebrew in progress (Intel Mac — source build of
+  deps incl. python@3.15). Transcode path is code-complete and gated on
+  binary presence; live-verified upload/queue/READY path, full renditions
+  E2E pending the binary landing.

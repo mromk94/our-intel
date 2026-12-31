@@ -78,7 +78,7 @@ export default function HomePage() {
   const load = useCallback(async (seg: string, reset: boolean, cur?: string | null) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
-    reset ? setRefreshing(true) : setLoading(true);
+    if (reset) setRefreshing(true); else setLoading(true);
     setError(null);
     const def = SEGMENTS.find((s) => s.key === seg)!;
     const params = new URLSearchParams();
@@ -239,7 +239,6 @@ export default function HomePage() {
                   reactions: c.stats.reactions,
                 },
                 media: c.media?.[0] ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={c.media[0].thumbnailUrl ?? c.media[0].url}
                     alt="" loading="lazy"

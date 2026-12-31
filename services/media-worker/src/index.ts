@@ -7,11 +7,20 @@
  *      never served as media).
  *   2. Images: generates a thumbnail + compressed web variant via sharp.
  *      Originals are always preserved untouched.
- *   3. Video/audio: marked READY after integrity check (transcode requires
- *      ffmpeg — deliberately out of the local worker's scope).
+ *   3. Video (ffmpeg/ffprobe on PATH or FFMPEG_PATH/FFPROBE_PATH):
+ *      probes metadata, generates a poster frame + mobile renditions
+ *      (360p/720p mp4), enforces the 60s Shorts cap, stores the rendition
+ *      ladder on the media row for adaptive playback. Without ffmpeg the
+ *      row is still marked READY (metadata-only) — transcode degrades
+ *      gracefully instead of stalling the pipeline.
  */
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { Worker, Job } from 'bullmq';
 import Redis from 'ioredis';
 import { pino } from 'pino';
@@ -101,8 +110,9 @@ async function fetchObject(key: string): Promise<Buffer> {
 }
 
 async function processMedia(job: Job) {
-  const { mediaId, key, kind, claimedMime } = job.data as {
+  const { mediaId, key, kind, claimedMime, trimStartSec, trimEndSec } = job.data as {
     mediaId: string; key: string; kind: string; claimedMime: string | null;
+    trimStartSec: number | null; trimEndSec: number | null;
   };
 
   const bytes = await fetchObject(key);
@@ -122,8 +132,30 @@ async function processMedia(job: Job) {
   let width: number | null = null;
   let height: number | null = null;
   let durationSec: number | null = null;
+  let renditions: RenditionOut[] | null = null;
 
-  if (kind === 'IMAGE') {
+  if (kind === 'VIDEO' && (await ffmpegAvailable())) {
+    const media = await prisma.intelMedia.findUnique({
+      where: { id: mediaId },
+      select: { report: { select: { reportType: true } } },
+    });
+    const video = await processVideo(bytes, key, media?.report.reportType ?? null, {
+      start: trimStartSec, end: trimEndSec,
+    });
+    if (video.fail) {
+      await prisma.intelMedia.update({
+        where: { id: mediaId },
+        data: { processingStatus: 'FAILED', sha256 },
+      });
+      logger.warn({ mediaId, reason: video.fail }, 'video rejected');
+      return { processed: false, rejected: video.fail };
+    }
+    width = video.width;
+    height = video.height;
+    durationSec = video.durationSec;
+    thumbKey = video.thumbKey;
+    renditions = video.renditions;
+  } else if (kind === 'IMAGE') {
     const img = sharp(bytes, { failOn: 'truncated' });
     const meta = await img.metadata();
     width = meta.width ?? null;
@@ -160,10 +192,131 @@ async function processMedia(job: Job) {
       height,
       durationSec,
       thumbnailUrl: thumbKey ? `${PUBLIC_BASE}/${thumbKey}` : null,
+      renditions: renditions == null ? undefined : (renditions as unknown as import('@prisma/client').Prisma.InputJsonValue),
     },
   });
   logger.info({ mediaId, kind, detected }, 'media processed');
   return { processed: true };
+}
+
+// ---------------------------------------------------------------------------
+// Video processing — ffprobe/ffmpeg gated on availability.
+// ---------------------------------------------------------------------------
+const execFileAsync = promisify(execFile);
+const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg';
+const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe';
+const SHORTS_MAX_SEC = 61; // 60s cap + 1s muxing grace
+
+async function probe(path: string): Promise<{ width: number | null; height: number | null; durationSec: number | null }> {
+  const { stdout } = await execFileAsync(FFPROBE, [
+    '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', path,
+  ]);
+  const info = JSON.parse(stdout) as {
+    format?: { duration?: string };
+    streams?: { codec_type?: string; width?: number; height?: number }[];
+  };
+  const video = info.streams?.find((s) => s.codec_type === 'video');
+  return {
+    width: video?.width ?? null,
+    height: video?.height ?? null,
+    durationSec: info.format?.duration ? Math.round(parseFloat(info.format.duration) * 10) / 10 : null,
+  };
+}
+
+const RENDITIONS = [
+  { label: '360p', height: 360, bitrateKbps: 600 },
+  { label: '720p', height: 720, bitrateKbps: 1800 },
+] as const;
+
+interface RenditionOut { label: string; url: string; width: number; height: number; bitrateKbps: number }
+
+async function processVideo(
+  bytes: Buffer,
+  key: string,
+  reportType: string | null,
+  trim: { start: number | null; end: number | null },
+): Promise<{
+  width: number | null; height: number | null; durationSec: number | null;
+  thumbKey: string | null; renditions: RenditionOut[]; fail?: string;
+}> {
+  const dir = mkdtempSync(join(tmpdir(), 'oi-video-'));
+  try {
+    const src = join(dir, 'src');
+    writeFileSync(src, bytes);
+    const meta = await probe(src).catch(() => ({ width: null, height: null, durationSec: null }));
+
+    // Trim window — applies to renditions/poster; the original is intact.
+    const trimArgs: string[] = [];
+    let effectiveDuration = meta.durationSec;
+    if (trim.start != null && trim.start > 0) trimArgs.push('-ss', String(trim.start));
+    if (trim.end != null && trim.end > (trim.start ?? 0)) {
+      trimArgs.push('-to', String(trim.end));
+      effectiveDuration = trim.end - (trim.start ?? 0);
+    }
+
+    // Shorts cap — enforced on the *effective* (post-trim) duration.
+    if (reportType === 'SHORT' && effectiveDuration != null && effectiveDuration > SHORTS_MAX_SEC) {
+      return { ...meta, thumbKey: null, renditions: [], fail: `duration ${effectiveDuration}s exceeds the 60s Shorts limit` };
+    }
+    meta.durationSec = effectiveDuration ?? meta.durationSec;
+
+    // Poster frame at 0.5s (or first frame for very short clips).
+    const posterPath = join(dir, 'poster.jpg');
+    let thumbKey: string | null = null;
+    try {
+      await execFileAsync(FFMPEG, [
+        '-y', '-ss', String((trim.start ?? 0) + 0.5), '-i', src, '-frames:v', '1',
+        '-vf', "scale='min(480,iw)':-2", '-q:v', '4', posterPath,
+      ]);
+      thumbKey = key.replace(/(\.[^.]+)?$/, '.poster.jpg');
+      await s3.send(new PutObjectCommand({
+        Bucket: BUCKET, Key: thumbKey, Body: readFileSync(posterPath), ContentType: 'image/jpeg',
+      }));
+    } catch (e) {
+      logger.warn({ err: String(e) }, 'poster generation failed — continuing without');
+    }
+
+    // Mobile-friendly rendition ladder (h264/aac mp4, scale-to-height).
+    const renditions: RenditionOut[] = [];
+    for (const r of RENDITIONS) {
+      if (meta.height != null && meta.height <= r.height) continue; // no upscaling
+      const outPath = join(dir, `${r.label}.mp4`);
+      try {
+        await execFileAsync(FFMPEG, [
+          '-y', ...trimArgs, '-i', src,
+          '-vf', `scale=-2:${r.height}`,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28',
+          '-b:v', `${r.bitrateKbps}k`, '-maxrate', `${r.bitrateKbps}k`, '-bufsize', `${r.bitrateKbps * 2}k`,
+          '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart',
+          outPath,
+        ]);
+        const outKey = key.replace(/(\.[^.]+)?$/, `.${r.label}.mp4`);
+        await s3.send(new PutObjectCommand({
+          Bucket: BUCKET, Key: outKey, Body: readFileSync(outPath), ContentType: 'video/mp4',
+        }));
+        renditions.push({
+          label: r.label, url: `${PUBLIC_BASE}/${outKey}`,
+          width: Math.round(((meta.width ?? 0) * r.height) / Math.max(1, meta.height ?? 1)),
+          height: r.height, bitrateKbps: r.bitrateKbps,
+        });
+      } catch (e) {
+        logger.warn({ label: r.label, err: String(e) }, 'rendition failed — skipping');
+      }
+    }
+    return { ...meta, thumbKey, renditions };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function ffmpegAvailable(): Promise<boolean> {
+  try {
+    await execFileAsync(FFPROBE, ['-version']);
+    await execFileAsync(FFMPEG, ['-version']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const connection = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6380', {

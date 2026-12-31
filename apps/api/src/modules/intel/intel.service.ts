@@ -105,7 +105,7 @@ export class IntelService {
           id, public_ref, author_id, report_type, category_id, subcategory_id,
           title, description, country_id, admin_area_id, locality_id, landmark_id,
           address_text, public_location, restricted_location, event_at, published_at,
-          lifecycle, anonymous_display, language, updated_at
+          lifecycle, anonymous_display, language, linked_report_id, updated_at
         ) VALUES (
           ${id}::uuid, ${publicRef}, ${user.id}::uuid,
           ${dto.reportType ?? 'OBSERVATION'}::"IntelReportType",
@@ -120,7 +120,7 @@ export class IntelService {
           ${dto.eventAt ? new Date(dto.eventAt) : null},
           CURRENT_TIMESTAMP, 'PUBLISHED'::"ReportLifecycle",
           ${dto.anonymousDisplay ?? false}, ${dto.language ?? 'en'}::char(5),
-          CURRENT_TIMESTAMP
+          ${dto.linkedReportId ?? null}::uuid, CURRENT_TIMESTAMP
         )`;
       await tx.outboxEvent.create({
         data: {

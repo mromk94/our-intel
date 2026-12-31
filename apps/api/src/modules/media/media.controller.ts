@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MediaKind } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
+import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { MediaService } from './media.service';
@@ -18,6 +18,12 @@ class SignUploadDto {
   @IsInt() @Min(1) @Max(200 * 1024 * 1024) byteSize!: number;
   /** Optional client-computed SHA-256 (hex) — stored for integrity audit. */
   @IsOptional() @Matches(/^[a-f0-9]{64}$/i) sha256?: string;
+}
+
+class CompleteDto {
+  /** Shorts trim — rendition window in seconds; original stays intact. */
+  @IsOptional() @IsNumber() @Min(0) @Max(3600) trimStartSec?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(3600) trimEndSec?: number;
 }
 
 @ApiTags('media')
@@ -37,13 +43,14 @@ export class MediaController {
   }
 
   @Post(':mediaId/complete')
-  @ApiOperation({ summary: 'Confirm an uploaded object; queues processing' })
+  @ApiOperation({ summary: 'Confirm an uploaded object; queues processing. Optional trim bounds (seconds) apply to generated renditions — the original is preserved.' })
   complete(
     @Param('reportId') reportId: string,
     @Param('mediaId') mediaId: string,
     @CurrentUser() user: User,
+    @Body() dto?: CompleteDto,
   ) {
-    return this.media.complete(reportId, mediaId, user);
+    return this.media.complete(reportId, mediaId, user, dto);
   }
 
   @Delete(':mediaId')

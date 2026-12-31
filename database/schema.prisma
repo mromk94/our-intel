@@ -47,6 +47,9 @@ enum IntelReportType {
   ANNOUNCEMENT
   INTELLIGENCE
   REQUEST
+  /// Vertical short-form video (Intel Shorts) — a report whose primary
+  /// payload is one VIDEO media attachment.
+  SHORT
 }
 
 /// Verification dimension — never merge with incident status.
@@ -185,6 +188,10 @@ enum ContentReportReason {
   HARASSMENT
   VIOLENCE
   PRIVACY
+  /// Copyright/IP claim — rights-holder takedown path.
+  COPYRIGHT
+  /// Dangerous acts/challenges, instructions for harm.
+  DANGEROUS_CONTENT
   OTHER
 }
 
@@ -324,6 +331,7 @@ model User {
   geoFollows     GeoFollow[]
   categoryFollows CategoryFollow[]
   reports        IntelReport[]
+  intelViews     IntelView[]
   evidence       IntelEvidence[]
   updates        IntelUpdate[]
   confirmations  IntelConfirmation[]
@@ -857,6 +865,10 @@ model IntelReport {
   anonymousDisplay     Boolean            @default(false) @map("anonymous_display")
   /// Sensitivity flags — stricter privileged-access handling. Set by staff.
   sensitiveTags        SensitivityTag[]   @default([]) @map("sensitive_tags")
+  /// Shorts — a SHORT report may point at the intel report it documents.
+  linkedReportId       String?            @map("linked_report_id") @db.Uuid
+  /// Shorts — deduplicated view counter (IntelView backs the count).
+  viewCount            Int                @default(0) @map("view_count")
   language             String             @default("en") @db.Char(5)
   createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz
@@ -865,6 +877,9 @@ model IntelReport {
   deletionReason       String?            @map("deletion_reason")
 
   author        User?              @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  linkedReport  IntelReport?       @relation("short_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
+  shortLinks    IntelReport[]      @relation("short_link")
+  views         IntelView[]
   category      IntelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   subcategory   IntelSubcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
   country       Country?           @relation(fields: [countryId], references: [id])
@@ -911,6 +926,11 @@ model IntelMedia {
   height           Int?
   durationSec      Float?                 @map("duration_sec")
   position         Int                    @default(0)
+  /// Async-processing outputs — rendition ladder [{label,url,width,height,bitrateKbps}]
+  /// for adaptive playback; empty until ffmpeg transcode lands.
+  renditions       Json?
+  /// WebVTT captions object URL (uploaded by the creator or generated).
+  captionUrl       String?                @map("caption_url")
   processingStatus MediaProcessingStatus  @default(PENDING) @map("processing_status")
   createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz
 
@@ -918,6 +938,25 @@ model IntelMedia {
 
   @@index([reportId])
   @@map("intel_media")
+}
+
+/// Short views — one row per viewer per report per UTC day backs the
+/// deduplicated viewCount and watch analytics.
+model IntelView {
+  id        String   @id @default(uuid()) @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  viewerId  String?  @map("viewer_id") @db.Uuid
+  /// UTC day bucket for per-viewer dedupe.
+  viewedDay DateTime @db.Date @map("viewed_day")
+  watchMs   Int      @default(0) @map("watch_ms")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  viewer User?       @relation(fields: [viewerId], references: [id], onDelete: SetNull)
+
+  @@unique([reportId, viewerId, viewedDay])
+  @@index([reportId])
+  @@map("intel_views")
 }
 
 /// Community-submitted corroborating media — part of the evidence trail.

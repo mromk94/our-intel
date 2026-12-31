@@ -80,7 +80,12 @@ export class MediaService {
   }
 
   /** Verify the object landed with the declared size, then queue processing. */
-  async complete(reportId: string, mediaId: string, user: User) {
+  async complete(
+    reportId: string,
+    mediaId: string,
+    user: User,
+    opts?: { trimStartSec?: number; trimEndSec?: number },
+  ) {
     await this.assertAttachable(reportId, user);
     const media = await this.prisma.intelMedia.findFirst({
       where: { id: mediaId, reportId: (await this.reportUuid(reportId)) },
@@ -104,6 +109,8 @@ export class MediaService {
       key: media.storageKey,
       kind: media.kind,
       claimedMime: media.mimeType,
+      trimStartSec: opts?.trimStartSec ?? null,
+      trimEndSec: opts?.trimEndSec ?? null,
     });
     return { mediaId: media.id, status: 'PROCESSING' };
   }
