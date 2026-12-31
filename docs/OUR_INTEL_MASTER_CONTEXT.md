@@ -126,6 +126,23 @@ civilian (not military-surveillance aesthetic).
   intel detail (real comments/optimistic actions/share/report) + mobile
   home (4 segments, pull-to-refresh, scroll load-more, optimistic actions)
   + intel detail all wired to real API.
+- **Map & geo-intelligence (Prompt 09):** `geo_follows` polymorphic
+  subscriptions (COUNTRY/ADMIN_AREA/LOCALITY/LANDMARK, `NULLS NOT DISTINCT`
+  unique index — Prisma compound-unique can't express it, service uses
+  findFirst+create w/ P2002 fallback) + migrations
+  `geo_intelligence_p09` / `geo_follows_nulls_not_distinct`.
+  `GET /map/markers` — raw-SQL PostGIS: `ST_SnapToGrid` cell clusters below
+  zoom 10 (count+centroid+dominant category+verified/developing splits),
+  raw markers ≥10 (entity ids on payload power geo-follow), `ST_Intersects`
+  bbox filter skipped for ≥180°-wide bboxes (antipodal-edge guard).
+  `/map/density` volume-only cells; `/map/hotspots` keeps report_count vs
+  confirmed/verified/developing as separate numbers — volume is never
+  labelled severity. Filters: category/since/verification/incidentStatus +
+  diplomatic exclusion on every endpoint. Social routes
+  `POST|DELETE /social/geo/:type/:id/follow`, `GET /social/geo/following`.
+  Web `/map` — MapLibre GL + OSM raster tiles, cluster circles, 4 filter
+  axes, popup preview w/ delegated follow; mobile `map.dart` — flutter_map
+  + OSM. Provider/licensing rationale in `docs/MAP-PROVIDERS.md`.
 
 ## Outstanding / known issues
 
@@ -284,6 +301,32 @@ civilian (not military-surveillance aesthetic).
   diplomatic) + for-you ranked + following (repost of foreign report
   surfaces); comment+reply+UPVOTE+bookmark+repost+confirm all persisted;
   detail viewer state correct; bookmarks list; content report → OPEN.
+
+## Prompt 09 verification evidence
+
+- Live E2E (real Postgres+PostGIS): zoom-4 world bbox → 2 cluster cells
+  (Lagos count 2 dominant `security`, NYC count 1); zoom-12 Lagos bbox →
+  raw markers w/ entity ids; `/map/hotspots` → Lagos cell report_count 2 /
+  confirmed 2 / verified 0 / developing 0, 1-report NYC cell excluded by
+  `HAVING >= 2`; `/map/density` volume-only cells.
+- Filters live-verified: category=traffic → cluster dominant key `traffic`;
+  `since` excludes older reports; `verification=CORROBORATED` narrows to
+  OI-2026-0001; `incidentStatus` works; invalid enum → 400 VALIDATION_ERROR.
+- Diplomatic exclusion: anonymous viewer gets 0 markers over Lagos (NG
+  restricted) but 1 over NYC — spatial privacy gate holds on map paths.
+- Geo-follows live-verified: follow NG → row, re-follow idempotent (same
+  row), list resolves target name/iso2, unfollow → empty list.
+- Bugs found & fixed during live verify: (1) invented `ESCALATING`
+  IncidentStatus literal → 22P02, corrected to enum's `DEVELOPING`/`ACTIVE`;
+  (2) correlated dominant-category subquery referenced ungrouped outer
+  column → restructured to derived-table `g.cell` grouping; (3) PostGIS
+  geography antipodal edge on ≥180° bbox → spatial filter skipped at
+  near-worldwide span; (4) `count(*)` BigInt broke JSON serialization →
+  `::int` casts; (5) dominant-category subquery ignored filters → aliased
+  `filters(q, restricted, 'r2')`.
+- Tests 60/60 (map spec 4), API tsc clean, `next build` 24 routes clean
+  (`/map` 278 kB w/ MapLibre), eslint clean, `flutter analyze` clean,
+  `flutter test` 1/1.
 
 ## Prompt 03 verification evidence
 

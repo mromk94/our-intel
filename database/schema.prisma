@@ -235,6 +235,7 @@ model User {
   mutesMade      UserMute[]     @relation("muter")
   mutesReceived  UserMute[]     @relation("muted")
   areaFollows    AreaFollow[]
+  geoFollows     GeoFollow[]
   reports        IntelReport[]
   evidence       IntelEvidence[]
   updates        IntelUpdate[]
@@ -416,6 +417,7 @@ model Country {
   incidents     Incident[]
   geoAliases    GeographicAlias[] @relation("country")
   geoBoundaries GeographicBoundary[] @relation("country")
+  geoFollows    GeoFollow[]       @relation("geoFollow")
   profiles      UserProfile[]
   accessPolicy  CountryAccessPolicy?
 
@@ -450,6 +452,7 @@ model AdministrativeArea {
   areaFollows AreaFollow[]
   geoAliases GeographicAlias[]    @relation("adminArea")
   geoBoundaries GeographicBoundary[] @relation("adminArea")
+  geoFollows   GeoFollow[]        @relation("geoFollow")
 
   @@unique([countryId, parentId, name])
   @@index([countryId])
@@ -480,6 +483,7 @@ model Locality {
   reports   IntelReport[]
   profiles  UserProfile[]
   geoAliases GeographicAlias[] @relation("locality")
+  geoFollows GeoFollow[]       @relation("geoFollow")
 
   @@index([countryId])
   @@index([adminAreaId])
@@ -503,6 +507,7 @@ model Landmark {
   locality  Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
   reports   IntelReport[]
   geoAliases GeographicAlias[]  @relation("landmark")
+  geoFollows GeoFollow[]        @relation("geoFollow")
 
   @@index([adminAreaId])
   @@index([localityId])
@@ -568,6 +573,30 @@ model AreaFollow {
   @@unique([userId, adminAreaId])
   @@index([adminAreaId])
   @@map("area_follows")
+}
+
+/// Geographic subscriptions — follow any geo entity level (Prompt 09).
+/// Polymorphic target mirrors GeographicAlias: targetType selects which FK
+/// is populated. area_follows remains for the feed's hot path.
+model GeoFollow {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  targetType  GeoTargetType @map("target_type")
+  countryId   String?       @map("country_id") @db.Uuid
+  adminAreaId String?       @map("admin_area_id") @db.Uuid
+  localityId  String?       @map("locality_id") @db.Uuid
+  landmarkId  String?       @map("landmark_id") @db.Uuid
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  country   Country?            @relation("geoFollow", fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea AdministrativeArea? @relation("geoFollow", fields: [adminAreaId], references: [id], onDelete: Cascade)
+  locality  Locality?           @relation("geoFollow", fields: [localityId], references: [id], onDelete: Cascade)
+  landmark  Landmark?           @relation("geoFollow", fields: [landmarkId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, targetType, countryId, adminAreaId, localityId, landmarkId])
+  @@index([userId])
+  @@map("geo_follows")
 }
 
 // ===========================================================================

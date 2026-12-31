@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { GeoTargetType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 
@@ -144,6 +145,70 @@ export class SocialService {
   async unfollowArea(userId: string, adminAreaId: string) {
     await this.prisma.areaFollow.deleteMany({ where: { userId, adminAreaId } });
     return { following: false };
+  }
+
+  // ------------------------------------------------------------------
+  // geographic subscriptions (Prompt 09) — follow any geo level
+  // ------------------------------------------------------------------
+
+  /** Resolve targetType → which FK column holds the id + its delegate. */
+  private geoTarget(targetType: GeoTargetType) {
+    const map = {
+      COUNTRY: { fk: 'countryId' as const, delegate: this.prisma.country },
+      ADMIN_AREA: { fk: 'adminAreaId' as const, delegate: this.prisma.administrativeArea },
+      LOCALITY: { fk: 'localityId' as const, delegate: this.prisma.locality },
+      LANDMARK: { fk: 'landmarkId' as const, delegate: this.prisma.landmark },
+    }[targetType];
+    if (!map) throw new BadRequestException(`Unknown geo target type '${targetType}'`);
+    return map;
+  }
+
+  async followGeo(userId: string, targetType: GeoTargetType, targetId: string) {
+    const { fk, delegate } = this.geoTarget(targetType);
+    const target = await (delegate as { findUnique(a: unknown): Promise<unknown> }).findUnique({
+      where: { id: targetId }, select: { id: true },
+    });
+    if (!target) throw new NotFoundException('Geographic target not found');
+    const where = { userId, targetType, [fk]: targetId };
+    const existing = await this.prisma.geoFollow.findFirst({ where });
+    if (existing) return existing;
+    try {
+      // NULLS NOT DISTINCT unique index enforces dedupe under races.
+      return await this.prisma.geoFollow.create({ data: where });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') {
+        return (await this.prisma.geoFollow.findFirst({ where }))!;
+      }
+      throw e;
+    }
+  }
+
+  async unfollowGeo(userId: string, targetType: GeoTargetType, targetId: string) {
+    const { fk } = this.geoTarget(targetType);
+    await this.prisma.geoFollow.deleteMany({
+      where: { userId, targetType, [fk]: targetId },
+    });
+    return { following: false };
+  }
+
+  async myGeoFollows(userId: string) {
+    const rows = await this.prisma.geoFollow.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, targetType: true, createdAt: true,
+        country: { select: { id: true, iso2: true, name: true } },
+        adminArea: { select: { id: true, name: true } },
+        locality: { select: { id: true, name: true } },
+        landmark: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      since: r.createdAt,
+      targetType: r.targetType,
+      target: r.country ?? r.adminArea ?? r.locality ?? r.landmark,
+    }));
   }
 
   // ------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { User } from '@prisma/client';
+import { GeoTargetType, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
 import { SocialService } from './social.service';
@@ -54,6 +54,26 @@ export class SocialController {
   @Delete('areas/:adminAreaId/follow')
   unfollowArea(@CurrentUser() user: User, @Param('adminAreaId') adminAreaId: string) {
     return this.social.unfollowArea(user.id, adminAreaId);
+  }
+
+  // ---- geographic subscriptions (Prompt 09) --------------------------
+
+  @Post('geo/:type/:id/follow')
+  @ApiOperation({ summary: 'Follow a country / admin area / locality / landmark' })
+  followGeo(@CurrentUser() user: User, @Param('type') type: GeoTargetType, @Param('id') id: string) {
+    return this.social.followGeo(user.id, type, id);
+  }
+
+  @Delete('geo/:type/:id/follow')
+  @ApiOperation({ summary: 'Unfollow a geographic entity' })
+  unfollowGeo(@CurrentUser() user: User, @Param('type') type: GeoTargetType, @Param('id') id: string) {
+    return this.social.unfollowGeo(user.id, type, id);
+  }
+
+  @Get('geo/following')
+  @ApiOperation({ summary: 'My geographic subscriptions' })
+  geoFollowing(@CurrentUser() user: User) {
+    return this.social.myGeoFollows(user.id);
   }
 
   // ------------------------------------------------------------------
