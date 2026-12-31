@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { IncidentStatus, User } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
@@ -69,5 +70,38 @@ export class IncidentsService {
       create: { incidentId: incident.id, reportId: report.id },
       update: {},
     });
+  }
+
+  /** Staff lifecycle transitions — RESOLVED/CLOSED fan out INCIDENT_RESOLVED alerts. */
+  async updateStatus(idOrRef: string, status: IncidentStatus, staff: User) {
+    const incident = await this.prisma.incident.findFirst({
+      where: { ...idOrPublicRef(idOrRef), deletedAt: null },
+      select: { id: true, status: true, title: true },
+    });
+    if (!incident) throw new NotFoundException('Incident not found');
+    if (incident.status === status) return { id: incident.id, status };
+    if (['RESOLVED', 'CLOSED'].includes(incident.status) && !['RESOLVED', 'CLOSED'].includes(status)) {
+      throw new BadRequestException('Re-opening a resolved incident needs a new incident');
+    }
+    const terminal = status === 'RESOLVED' || status === 'CLOSED';
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const u = await tx.incident.update({
+        where: { id: incident.id },
+        data: {
+          status,
+          ...(terminal ? { resolvedAt: new Date() } : {}),
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INCIDENT',
+          aggregateId: incident.id,
+          eventType: terminal ? 'incident.resolved' : 'incident.status_changed',
+          payload: { from: incident.status, to: status, by: staff.id },
+        },
+      });
+      return u;
+    });
+    return { id: updated.id, status: updated.status };
   }
 }

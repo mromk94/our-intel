@@ -135,6 +135,16 @@ export class InteractionsService {
       create: { userId: user.id, targetType, targetId, kind },
       update: {},
     });
+    if (targetType === 'REPORT') {
+      await this.prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'INTEL_REPORT',
+          aggregateId: targetId,
+          eventType: 'intel.reaction.added',
+          payload: { targetType, targetId, kind, actorId: user.id },
+        },
+      });
+    }
     return { targetType, targetId, kind, active: true };
   }
 
@@ -169,6 +179,14 @@ export class InteractionsService {
       subjectType: 'intel_report',
       subjectId: reportId,
       note: 'repost',
+    });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'INTEL_REPORT',
+        aggregateId: reportId,
+        eventType: 'intel.repost.added',
+        payload: { reportId, actorId: user.id },
+      },
     });
     return { reportId, reposted: true };
   }

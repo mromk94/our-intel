@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { GeoTargetType } from '@prisma/client';
+import type { GeoTargetType, NotificationFrequency } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 
@@ -46,6 +46,14 @@ export class SocialService {
       });
       if (existing) return existing;
       const follow = await tx.userFollow.create({ data: { followerId, followedId } });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'USER',
+          aggregateId: followedId,
+          eventType: 'social.follow.created',
+          payload: { followerId, followedId },
+        },
+      });
       await tx.userProfile.updateMany({
         where: { userId: followedId },
         data: { followerCount: { increment: 1 } },
@@ -197,6 +205,7 @@ export class SocialService {
       orderBy: { createdAt: 'desc' },
       select: {
         id: true, targetType: true, createdAt: true,
+        categoryKeys: true, frequency: true,
         country: { select: { id: true, iso2: true, name: true } },
         adminArea: { select: { id: true, name: true } },
         locality: { select: { id: true, name: true } },
@@ -208,6 +217,92 @@ export class SocialService {
       since: r.createdAt,
       targetType: r.targetType,
       target: r.country ?? r.adminArea ?? r.locality ?? r.landmark,
+      categoryKeys: r.categoryKeys,
+      frequency: r.frequency,
+    }));
+  }
+
+  /** Per-follow alert preferences — which categories, how often. */
+  async updateGeoFollow(
+    userId: string, targetType: GeoTargetType, targetId: string,
+    dto: { categoryKeys?: string[]; frequency?: NotificationFrequency },
+  ) {
+    const { fk } = this.geoTarget(targetType);
+    const follow = await this.prisma.geoFollow.findFirst({
+      where: { userId, targetType, [fk]: targetId },
+    });
+    if (!follow) throw new NotFoundException('Not following this geographic target');
+    if (dto.categoryKeys?.length) {
+      const valid = await this.prisma.intelCategory.count({
+        where: { key: { in: dto.categoryKeys }, isActive: true },
+      });
+      if (valid !== dto.categoryKeys.length) {
+        throw new BadRequestException('Unknown category keys');
+      }
+    }
+    return this.prisma.geoFollow.update({
+      where: { id: follow.id },
+      data: {
+        ...(dto.categoryKeys ? { categoryKeys: dto.categoryKeys } : {}),
+        ...(dto.frequency ? { frequency: dto.frequency } : {}),
+      },
+      select: { id: true, categoryKeys: true, frequency: true },
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // topic subscriptions (Prompt 12) — follow categories/subcategories
+  // ------------------------------------------------------------------
+
+  async followTopic(
+    userId: string, categoryId: string,
+    dto: { subcategoryId?: string; frequency?: NotificationFrequency } = {},
+  ) {
+    const category = await this.prisma.intelCategory.findUnique({
+      where: { id: categoryId }, select: { id: true, isActive: true },
+    });
+    if (!category?.isActive) throw new NotFoundException('Category not found');
+    if (dto.subcategoryId) {
+      const sub = await this.prisma.intelSubcategory.findFirst({
+        where: { id: dto.subcategoryId, categoryId }, select: { id: true },
+      });
+      if (!sub) throw new NotFoundException('Subcategory not found in this category');
+    }
+    const where = { userId, categoryId, subcategoryId: dto.subcategoryId ?? null };
+    const existing = await this.prisma.categoryFollow.findFirst({ where });
+    if (existing) return existing;
+    try {
+      return await this.prisma.categoryFollow.create({
+        data: { ...where, frequency: dto.frequency ?? 'INSTANT' },
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') {
+        return (await this.prisma.categoryFollow.findFirst({ where }))!;
+      }
+      throw e;
+    }
+  }
+
+  async unfollowTopic(userId: string, categoryId: string, subcategoryId?: string) {
+    await this.prisma.categoryFollow.deleteMany({
+      where: { userId, categoryId, subcategoryId: subcategoryId ?? null },
+    });
+    return { following: false };
+  }
+
+  async myTopicFollows(userId: string) {
+    const rows = await this.prisma.categoryFollow.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, frequency: true, createdAt: true,
+        category: { select: { id: true, key: true, label: true } },
+        subcategory: { select: { id: true, key: true, label: true } },
+      },
+    });
+    return rows.map((r) => ({
+      id: r.id, since: r.createdAt, frequency: r.frequency,
+      category: r.category, subcategory: r.subcategory,
     }));
   }
 

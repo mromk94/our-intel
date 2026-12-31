@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
 import '../app/router.dart';
@@ -416,39 +417,137 @@ class LiveDiscoveryScreen extends StatelessWidget {
   }
 }
 
-/// Notifications — grouped: report updates, confirmations, follows, system.
-class NotificationsScreen extends StatelessWidget {
+/// Notifications — real /v1/notifications list + mark-read + push device
+/// registration (dev token stored per-install).
+class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
 
   @override
+  State<NotificationsScreen> createState() => _NotificationsScreenState();
+}
+
+class _NotificationsScreenState extends State<NotificationsScreen> {
+  List<dynamic> _items = const [];
+  int _unread = 0;
+  bool _loading = true;
+
+  static const _icons = {
+    'REPORT_UPDATE': Icons.article_outlined,
+    'CONFIRMATION': Icons.check_circle_outline,
+    'COMMENT': Icons.chat_bubble_outline,
+    'REPLY': Icons.reply,
+    'FOLLOW': Icons.person_add_alt,
+    'REACTION': Icons.thumb_up_alt_outlined,
+    'REPOST': Icons.repeat,
+    'VERIFICATION': Icons.verified_outlined,
+    'LOCATION_ALERT': Icons.place_outlined,
+    'TOPIC_ALERT': Icons.label_outline,
+    'INCIDENT': Icons.warning_amber_outlined,
+    'INCIDENT_RESOLVED': Icons.task_alt,
+    'EMERGENCY': Icons.emergency_outlined,
+    'SYSTEM': Icons.info_outline,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _registerDevice();
+    _load();
+  }
+
+  /// Dev push registration — a per-install token exercises the PUSH channel
+  /// end-to-end; real FCM/APNs tokens replace this on device builds.
+  Future<void> _registerDevice() async {
+    final prefs = await SharedPreferences.getInstance();
+    var token = prefs.getString('oi_push_token');
+    if (token == null) {
+      token = 'dev-${DateTime.now().millisecondsSinceEpoch}-'
+          '${prefs.hashCode.toRadixString(16)}';
+      await prefs.setString('oi_push_token', token);
+    }
+    await AuthState.instance.call('POST', '/v1/notifications/devices',
+        body: {'kind': 'android', 'pushToken': token});
+  }
+
+  Future<void> _load() async {
+    final r = await AuthState.instance.call('GET', '/v1/notifications');
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (r.ok) {
+        _items = (r.data?['items'] as List?) ?? const [];
+        _unread = (r.data?['meta']?['unreadCount'] as int?) ?? 0;
+      }
+    });
+  }
+
+  Future<void> _open(Map<String, dynamic> n) async {
+    if (n['readAt'] == null) {
+      await AuthState.instance.call('POST', '/v1/notifications/${n['id']}/read');
+      _load();
+    }
+    if (!mounted) return;
+    if (n['targetType'] == 'REPORT' && n['targetId'] != null) {
+      context.push(AppRoutes.intel(n['targetId'] as String));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final items = [
-      (Icons.check_circle_outline, '48 confirmations on your report in Lagos', '12m'),
-      (Icons.article_outlined, 'Update: INEC released a statement', '1h'),
-      (Icons.person_add_alt, '@chidi started following you', '3h'),
-    ];
     return ScreenScaffold(
       title: 'Notifications',
-      empty: const EmptyView(
-        icon: Icons.notifications_none,
-        title: 'All caught up',
-        body: 'Report updates, confirmations and follows appear here.',
-      ),
-      child: ListView.separated(
-        padding: const EdgeInsets.all(AppSpacing.s5),
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const Divider(height: AppSpacing.s5),
-        itemBuilder: (context, i) {
-          final (icon, text, time) = items[i];
-          return ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
-            title: Text(text, style: AppTypography.bodySmall),
-            trailing: Text(time, style: AppTypography.caption),
-            onTap: () => context.push(AppRoutes.intel('demo-0')),
-          );
-        },
-      ),
+      actions: [
+        if (_unread > 0)
+          TextButton(
+            onPressed: () async {
+              await AuthState.instance.call('POST', '/v1/notifications/read-all');
+              _load();
+            },
+            child: Text('Mark all ($_unread)', style: AppTypography.caption),
+          ),
+      ],
+      empty: !_loading && _items.isEmpty
+          ? const EmptyView(
+              icon: Icons.notifications_none,
+              title: 'All caught up',
+              body: 'Report updates, confirmations and follows appear here.',
+            )
+          : null,
+      child: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView.separated(
+                padding: const EdgeInsets.all(AppSpacing.s5),
+                itemCount: _items.length,
+                separatorBuilder: (_, __) => const Divider(height: AppSpacing.s5),
+                itemBuilder: (context, i) {
+                  final n = _items[i] as Map<String, dynamic>;
+                  final unread = n['readAt'] == null;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      _icons[n['kind']] ?? Icons.notifications_none,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    title: Text(
+                      n['title'] as String? ?? '',
+                      style: unread
+                          ? AppTypography.bodySmall
+                              .copyWith(fontWeight: FontWeight.w600)
+                          : AppTypography.bodySmall,
+                    ),
+                    subtitle: n['body'] != null
+                        ? Text(n['body'] as String, style: AppTypography.caption)
+                        : null,
+                    trailing: Text(_relTime(n['createdAt'] as String?),
+                        style: AppTypography.caption),
+                    onTap: () => _open(n),
+                  );
+                },
+              ),
+            ),
     );
   }
 }

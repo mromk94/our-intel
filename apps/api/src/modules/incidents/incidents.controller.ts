@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IncidentStatus } from '@prisma/client';
+import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
@@ -14,6 +15,10 @@ class CreateIncidentDto {
   @IsUUID() countryId!: string;
   @IsOptional() @IsUUID() adminAreaId?: string;
   @IsOptional() @IsUUID() categoryId?: string;
+}
+
+class UpdateIncidentStatusDto {
+  @IsEnum(IncidentStatus) status!: IncidentStatus;
 }
 
 @ApiTags('incidents')
@@ -49,5 +54,17 @@ export class IncidentsController {
   @ApiOperation({ summary: 'Link a report to an incident (moderator)' })
   linkReport(@Param('id') id: string, @Param('reportId') reportId: string, @CurrentUser() _u: User) {
     return this.incidents.linkReport(id, reportId);
+  }
+
+  @Patch(':id/status')
+  @ApiBearerAuth()
+  @Roles('MODERATOR', 'ADMIN')
+  @ApiOperation({ summary: 'Update incident status — RESOLVED/CLOSED fans out resolution alerts' })
+  updateStatus(
+    @Param('id') id: string,
+    @Body() dto: UpdateIncidentStatusDto,
+    @CurrentUser() staff: User,
+  ) {
+    return this.incidents.updateStatus(id, dto.status, staff);
   }
 }

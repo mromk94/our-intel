@@ -7,6 +7,7 @@ import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../components/screen-stub';
 import { api, getToken } from '../../lib/api';
+import { onEvent } from '../../lib/realtime';
 
 interface FeedCard {
   id: string;
@@ -64,9 +65,15 @@ export default function HomePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState(false);
+  const [newReports, setNewReports] = useState(0);
   const loadingRef = useRef(false);
 
   useEffect(() => setSignedIn(!!getToken()), []);
+
+  // Realtime — feed namespace announces newly-published reports.
+  useEffect(() => onEvent('feed', 'intel.report.published', () => {
+    setNewReports((n) => n + 1);
+  }), []);
 
   const load = useCallback(async (seg: string, reset: boolean, cur?: string | null) => {
     if (loadingRef.current) return;
@@ -168,6 +175,20 @@ export default function HomePage() {
           {sort === 'ranked' ? '⇅ Ranked' : '⇅ Latest'}
         </button>
       </div>
+
+      {newReports > 0 && (
+        <button
+          className="oi-caption"
+          style={{
+            border: 'none', background: 'var(--oi-accent-primary)', color: '#fff',
+            cursor: 'pointer', borderRadius: 999, padding: '6px 14px',
+            marginBottom: 'var(--oi-space-3)', alignSelf: 'center',
+          }}
+          onClick={() => { setNewReports(0); void load(segment, true); }}
+        >
+          {newReports} new report{newReports === 1 ? '' : 's'} — refresh
+        </button>
+      )}
 
       {error && (
         <EmptyState icon="⚠" title="Feed unavailable" body={error}

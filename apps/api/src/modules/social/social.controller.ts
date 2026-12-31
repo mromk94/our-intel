@@ -1,9 +1,21 @@
-import { Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { GeoTargetType, type User } from '@prisma/client';
+import { GeoTargetType, NotificationFrequency, type User } from '@prisma/client';
+import { ArrayMaxSize, IsArray, IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
 import { SocialService } from './social.service';
+
+class GeoFollowSettingsDto {
+  /** intel_categories.key values — empty array means "all categories". */
+  @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(50) categoryKeys?: string[];
+  @IsOptional() @IsEnum(NotificationFrequency) frequency?: NotificationFrequency;
+}
+
+class TopicFollowDto {
+  @IsOptional() @IsUUID() subcategoryId?: string;
+  @IsOptional() @IsEnum(NotificationFrequency) frequency?: NotificationFrequency;
+}
 
 @ApiTags('social')
 @ApiBearerAuth()
@@ -74,6 +86,45 @@ export class SocialController {
   @ApiOperation({ summary: 'My geographic subscriptions' })
   geoFollowing(@CurrentUser() user: User) {
     return this.social.myGeoFollows(user.id);
+  }
+
+  @Patch('geo/:type/:id/follow')
+  @ApiOperation({ summary: 'Alert preferences on a geo subscription — categories + frequency' })
+  updateGeoFollow(
+    @CurrentUser() user: User,
+    @Param('type') type: GeoTargetType,
+    @Param('id') id: string,
+    @Body() dto: GeoFollowSettingsDto,
+  ) {
+    return this.social.updateGeoFollow(user.id, type, id, dto);
+  }
+
+  // ---- topic subscriptions (Prompt 12) --------------------------------
+
+  @Post('topics/:categoryId/follow')
+  @ApiOperation({ summary: 'Follow a topic (category, optionally a subcategory)' })
+  followTopic(
+    @CurrentUser() user: User,
+    @Param('categoryId') categoryId: string,
+    @Body() dto: TopicFollowDto,
+  ) {
+    return this.social.followTopic(user.id, categoryId, dto);
+  }
+
+  @Delete('topics/:categoryId/follow')
+  @ApiOperation({ summary: 'Unfollow a topic' })
+  unfollowTopic(
+    @CurrentUser() user: User,
+    @Param('categoryId') categoryId: string,
+    @Query('subcategoryId') subcategoryId?: string,
+  ) {
+    return this.social.unfollowTopic(user.id, categoryId, subcategoryId);
+  }
+
+  @Get('topics/following')
+  @ApiOperation({ summary: 'My topic subscriptions' })
+  topicFollowing(@CurrentUser() user: User) {
+    return this.social.myTopicFollows(user.id);
   }
 
   // ------------------------------------------------------------------

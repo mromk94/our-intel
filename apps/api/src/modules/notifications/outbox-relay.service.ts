@@ -1,0 +1,420 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { OutboxEvent, Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../prisma/prisma.service';
+import { DiplomaticService } from '../diplomatic/diplomatic.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { NotificationDispatchService } from './dispatch.service';
+
+const BATCH = 50;
+const MAX_ATTEMPTS = 10;
+const TICK_MS = 3000;
+
+type Payload = Record<string, unknown>;
+type Handler = (evt: OutboxEvent) => Promise<void>;
+
+/**
+ * Transactional-outbox relay — polls outbox_events for unprocessed rows,
+ * dispatches each to a typed handler (notification fan-out + realtime
+ * emits), then marks processedAt atomically. Failures retry next tick with
+ * attempts bookkeeping; >MAX_ATTEMPTS are marked processed with
+ * lastError='dead_letter' and surface in queue stats.
+ */
+@Injectable()
+export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger(OutboxRelayService.name);
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly diplomatic: DiplomaticService,
+    private readonly dispatch: NotificationDispatchService,
+    private readonly realtime: RealtimeService,
+  ) {
+    this.handlers = {
+      'intel.report.published': (e) => this.onReportPublished(e),
+      'intel.report.removed': (e) => this.onReportRemoved(e),
+      'intel.report.verification_changed': (e) => this.onVerificationChanged(e),
+      'intel.comment.added': (e) => this.onCommentAdded(e),
+      'intel.reaction.added': (e) => this.onReaction(e),
+      'intel.repost.added': (e) => this.onRepost(e),
+      'social.follow.created': (e) => this.onFollow(e),
+      'incident.resolved': (e) => this.onIncidentResolved(e),
+      'moderation.content_reported': (e) => this.onContentReported(e),
+    };
+  }
+
+  private readonly handlers: Record<string, Handler>;
+
+  onModuleInit() {
+    // Deliver pending deliveries + process outbox on every tick.
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    void this.tick();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async tick() {
+    if (this.running) return; // prevent overlapping ticks
+    this.running = true;
+    try {
+      await this.dispatch.deliverDue();
+      const events = await this.prisma.outboxEvent.findMany({
+        where: { processedAt: null, attempts: { lt: MAX_ATTEMPTS } },
+        orderBy: { occurredAt: 'asc' },
+        take: BATCH,
+      });
+      for (const evt of events) {
+        await this.process(evt);
+      }
+      await this.dispatch.deliverDue(); // flush notifications created this tick
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async process(evt: OutboxEvent) {
+    try {
+      await this.handlers[evt.eventType]?.(evt);
+      await this.prisma.outboxEvent.update({
+        where: { id: evt.id },
+        data: { processedAt: new Date(), lastError: null },
+      });
+    } catch (e) {
+      const dead = evt.attempts + 1 >= MAX_ATTEMPTS;
+      await this.prisma.outboxEvent.update({
+        where: { id: evt.id },
+        data: {
+          attempts: { increment: 1 },
+          lastError: (e as Error).message.slice(0, 500),
+          ...(dead ? { processedAt: new Date() } : {}),
+        },
+      });
+      this.log.warn(`outbox ${evt.eventType} ${evt.id} attempt ${evt.attempts + 1}${dead ? ' — dead-lettered' : ''}: ${(e as Error).message}`);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Handlers
+  // ------------------------------------------------------------------
+
+  private async onReportPublished(evt: OutboxEvent) {
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: evt.aggregateId },
+      select: {
+        id: true, publicRef: true, title: true, description: true,
+        authorId: true, categoryId: true, subcategoryId: true, countryId: true,
+        adminAreaId: true, localityId: true, landmarkId: true,
+        country: { select: { iso2: true, name: true } },
+        adminArea: { select: { name: true } },
+        locality: { select: { name: true } },
+        category: { select: { key: true, label: true } },
+        author: { select: { handle: true, profile: { select: { displayName: true } } } },
+      },
+    });
+    if (!report) return;
+    const place = [report.locality?.name ?? report.adminArea?.name, report.country?.name]
+      .filter(Boolean).join(', ') || 'your area';
+    const headline = report.title ?? report.description.slice(0, 120);
+
+    // --- realtime emits ---------------------------------------------------
+    // intel room is permission-gated on join; feed:global only carries
+    // reports from policy-free countries (restricted-country reports reach
+    // their audience via geo-follow notifications instead).
+    const evtBase = { type: 'intel.report.published', at: new Date().toISOString() };
+    const rtPayload = {
+      reportId: report.id, publicRef: report.publicRef, title: report.title,
+      categoryKey: report.category?.key ?? null,
+      countryIso2: report.country?.iso2 ?? null,
+      verificationStatus: 'UNVERIFIED',
+    };
+    this.realtime.emitToRoom('intel', `intel:${report.id}`, { id: randomUUID(), ...evtBase, payload: rtPayload });
+    const policy = report.countryId
+      ? await this.prisma.countryAccessPolicy.findUnique({ where: { countryId: report.countryId }, select: { countryId: true } })
+      : null;
+    if (!policy) {
+      this.realtime.emitToRoom('feed', 'feed:global', { id: randomUUID(), ...evtBase, payload: rtPayload });
+    }
+
+    // --- notification fan-out ---------------------------------------------
+    // 1) geo followers — any level matching this report's chain, filtered by
+    //    their categoryKeys + diplomatic access (not every local report
+    //    becomes a push: recipients opt in per category + frequency).
+    const geoFollows = await this.prisma.geoFollow.findMany({
+      where: {
+        OR: [
+          ...(report.countryId ? [{ targetType: 'COUNTRY' as const, countryId: report.countryId }] : []),
+          ...(report.adminAreaId ? [{ targetType: 'ADMIN_AREA' as const, adminAreaId: report.adminAreaId }] : []),
+          ...(report.localityId ? [{ targetType: 'LOCALITY' as const, localityId: report.localityId }] : []),
+          ...(report.landmarkId ? [{ targetType: 'LANDMARK' as const, landmarkId: report.landmarkId }] : []),
+        ],
+      },
+      select: { userId: true, categoryKeys: true, frequency: true },
+    });
+    const catKey = report.category?.key ?? null;
+    const seen = new Set<string>();
+    for (const f of geoFollows) {
+      if (f.userId === report.authorId || seen.has(f.userId)) continue;
+      seen.add(f.userId);
+      if (f.categoryKeys.length && catKey && !f.categoryKeys.includes(catKey)) continue;
+      if (!(await this.canAccess(f.userId, report.countryId))) continue;
+      await this.dispatch.notify({
+        userId: f.userId, kind: 'LOCATION_ALERT',
+        title: `New report in ${place}`,
+        body: headline,
+        targetType: 'REPORT', targetId: report.id,
+        dedupeKey: `loc:${report.id}:${f.userId}`,
+        frequency: f.frequency,
+      });
+    }
+
+    // 2) topic followers — category (+ optional subcategory) subscriptions.
+    if (report.categoryId) {
+      const topicFollows = await this.prisma.categoryFollow.findMany({
+        where: {
+          categoryId: report.categoryId,
+          OR: [{ subcategoryId: null }, { subcategoryId: report.subcategoryId }],
+        },
+        select: { userId: true, frequency: true },
+      });
+      for (const f of topicFollows) {
+        if (f.userId === report.authorId || seen.has(f.userId)) continue;
+        seen.add(f.userId);
+        if (!(await this.canAccess(f.userId, report.countryId))) continue;
+        await this.dispatch.notify({
+          userId: f.userId, kind: 'TOPIC_ALERT',
+          title: `New ${report.category?.label ?? 'topic'} report`,
+          body: headline,
+          targetType: 'REPORT', targetId: report.id,
+          dedupeKey: `topic:${report.id}:${f.userId}`,
+          frequency: f.frequency,
+        });
+      }
+    }
+
+    // 3) author's followers — "intel update" from a correspondent they follow.
+    if (report.authorId) {
+      const followers = await this.prisma.userFollow.findMany({
+        where: { followedId: report.authorId },
+        select: { followerId: true },
+      });
+      const name = report.author?.profile?.displayName ?? `@${report.author?.handle ?? 'unknown'}`;
+      for (const f of followers) {
+        if (!(await this.canAccess(f.followerId, report.countryId))) continue;
+        await this.dispatch.notify({
+          userId: f.followerId, kind: 'REPORT_UPDATE',
+          title: `${name} reported: ${headline.slice(0, 80)}`,
+          targetType: 'REPORT', targetId: report.id,
+          dedupeKey: `update:${report.id}:${f.followerId}`,
+        });
+      }
+    }
+  }
+
+  private async onReportRemoved(evt: OutboxEvent) {
+    this.realtime.emitToRoom('intel', `intel:${evt.aggregateId}`, {
+      id: randomUUID(), type: 'intel.report.removed', at: new Date().toISOString(),
+      payload: { reportId: evt.aggregateId },
+    });
+  }
+
+  private async onVerificationChanged(evt: OutboxEvent) {
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: evt.aggregateId },
+      select: { id: true, publicRef: true, title: true, description: true, authorId: true },
+    });
+    if (!report?.authorId) return;
+    const p = evt.payload as Payload;
+    await this.dispatch.notify({
+      userId: report.authorId, kind: 'VERIFICATION',
+      title: `Verification status: ${p.to}`,
+      body: `${report.publicRef} moved ${p.from} → ${p.to}${p.decidedBy ? '' : ''}`.trim(),
+      targetType: 'REPORT', targetId: report.id,
+      dedupeKey: `ver:${report.id}:${p.from}→${p.to}`,
+    });
+    this.realtime.emitToRoom('intel', `intel:${report.id}`, {
+      id: randomUUID(), type: 'intel.report.verification_changed',
+      at: new Date().toISOString(),
+      payload: { reportId: report.id, from: p.from, to: p.to },
+    });
+  }
+
+  private async onCommentAdded(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: evt.aggregateId },
+      select: { id: true, publicRef: true, authorId: true },
+    });
+    if (!report) return;
+    const actor = await this.userName(p.authorId as string);
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: p.commentId as string },
+      select: { body: true, parent: { select: { authorId: true } } },
+    });
+    if (!comment) return;
+
+    // Reply → parent comment author; top-level → report author. Never self.
+    const parentAuthor = comment.parent?.authorId;
+    if (parentAuthor && parentAuthor !== p.authorId) {
+      await this.dispatch.notify({
+        userId: parentAuthor, kind: 'REPLY',
+        title: `${actor} replied to your comment`,
+        body: comment.body.slice(0, 140),
+        targetType: 'REPORT', targetId: report.id,
+        dedupeKey: `reply:${p.commentId}`,
+      });
+    }
+    if (!p.parentId && report.authorId && report.authorId !== p.authorId) {
+      await this.dispatch.notify({
+        userId: report.authorId, kind: 'COMMENT',
+        title: `${actor} commented on your report`,
+        body: comment.body.slice(0, 140),
+        targetType: 'REPORT', targetId: report.id,
+        dedupeKey: `comment:${p.commentId}`,
+      });
+    }
+    this.realtime.emitToRoom('intel', `intel:${report.id}`, {
+      id: randomUUID(), type: 'intel.comment.added', at: new Date().toISOString(),
+      payload: { reportId: report.id, commentId: p.commentId, parentId: p.parentId ?? null },
+    });
+  }
+
+  private async onReaction(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    if (p.targetType !== 'REPORT') return;
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: p.targetId as string },
+      select: { id: true, publicRef: true, authorId: true },
+    });
+    if (!report?.authorId || report.authorId === p.actorId) return;
+    const day = new Date(evt.occurredAt).toISOString().slice(0, 10);
+    await this.dispatch.notify({
+      userId: report.authorId, kind: 'REACTION',
+      title: `${await this.userName(p.actorId as string)} reacted ${p.kind} to your report`,
+      targetType: 'REPORT', targetId: report.id,
+      // day-bucketed — unreact/react cycles can't spam the same day
+      dedupeKey: `reaction:${report.id}:${p.actorId}:${p.kind}:${day}`,
+    });
+    this.realtime.emitToRoom('intel', `intel:${report.id}`, {
+      id: randomUUID(), type: 'intel.reaction.added', at: new Date().toISOString(),
+      payload: { reportId: report.id, kind: p.kind },
+    });
+  }
+
+  private async onRepost(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const report = await this.prisma.intelReport.findUnique({
+      where: { id: p.reportId as string },
+      select: { id: true, publicRef: true, authorId: true, title: true },
+    });
+    if (!report?.authorId || report.authorId === p.actorId) return;
+    await this.dispatch.notify({
+      userId: report.authorId, kind: 'REPOST',
+      title: `${await this.userName(p.actorId as string)} reposted your report`,
+      body: report.title ?? undefined,
+      targetType: 'REPORT', targetId: report.id,
+      dedupeKey: `repost:${report.id}:${p.actorId}`,
+    });
+  }
+
+  private async onFollow(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    await this.dispatch.notify({
+      userId: p.followedId as string, kind: 'FOLLOW',
+      title: `${await this.userName(p.followerId as string)} started following you`,
+      targetType: 'USER', targetId: p.followerId as string,
+      dedupeKey: `follow:${p.followedId}:${p.followerId}`,
+    });
+  }
+
+  private async onIncidentResolved(evt: OutboxEvent) {
+    const incident = await this.prisma.incident.findUnique({
+      where: { id: evt.aggregateId },
+      select: {
+        id: true, title: true, status: true, countryId: true, adminAreaId: true,
+        category: { select: { key: true } },
+        adminArea: { select: { countryId: true } },
+      },
+    });
+    if (!incident) return;
+    // Cascade: a country-wide incident reaches followers of any area inside
+    // it; an admin-area incident reaches locality/landmark followers within
+    // it — plus country-level followers of the containing country.
+    const or: Prisma.GeoFollowWhereInput[] = [];
+    if (incident.countryId) {
+      or.push(
+        { targetType: 'COUNTRY', countryId: incident.countryId },
+        { targetType: 'ADMIN_AREA', adminArea: { countryId: incident.countryId } },
+        { targetType: 'LOCALITY', locality: { countryId: incident.countryId } },
+        { targetType: 'LANDMARK', landmark: { adminArea: { countryId: incident.countryId } } },
+        { targetType: 'LANDMARK', landmark: { locality: { countryId: incident.countryId } } },
+      );
+    }
+    if (incident.adminAreaId) {
+      or.push(
+        { targetType: 'ADMIN_AREA', adminAreaId: incident.adminAreaId },
+        { targetType: 'LOCALITY', locality: { adminAreaId: incident.adminAreaId } },
+        { targetType: 'LANDMARK', landmark: { adminAreaId: incident.adminAreaId } },
+        { targetType: 'LANDMARK', landmark: { locality: { adminAreaId: incident.adminAreaId } } },
+      );
+      if (incident.adminArea?.countryId) {
+        or.push({ targetType: 'COUNTRY', countryId: incident.adminArea.countryId });
+      }
+    }
+    const geoFollows = await this.prisma.geoFollow.findMany({
+      where: { OR: or },
+      select: { userId: true, categoryKeys: true, frequency: true },
+    });
+    const catKey = incident.category?.key ?? null;
+    for (const f of new Map(geoFollows.map((g) => [g.userId, g])).values()) {
+      if (f.categoryKeys.length && catKey && !f.categoryKeys.includes(catKey)) continue;
+      if (!(await this.canAccess(f.userId, incident.countryId ?? incident.adminArea?.countryId ?? null))) continue;
+      await this.dispatch.notify({
+        userId: f.userId, kind: 'INCIDENT_RESOLVED',
+        title: `Incident ${incident.status.toLowerCase()}: ${incident.title}`,
+        targetType: 'INCIDENT', targetId: incident.id,
+        dedupeKey: `incident:${incident.id}:${incident.status}:${f.userId}`,
+        frequency: f.frequency,
+      });
+    }
+    this.realtime.emitToRoom('live', 'live:global', {
+      id: randomUUID(), type: 'incident.resolved', at: new Date().toISOString(),
+      payload: { incidentId: incident.id, title: incident.title, status: incident.status },
+    });
+  }
+
+  private async onContentReported(evt: OutboxEvent) {
+    const staff = await this.prisma.user.findMany({
+      where: { role: { in: ['MODERATOR', 'ADMIN'] }, status: 'ACTIVE', deletedAt: null },
+      select: { id: true },
+    });
+    const p = evt.payload as Payload;
+    for (const s of staff) {
+      await this.dispatch.notify({
+        userId: s.id, kind: 'SYSTEM',
+        title: `Content reported — ${p.reason}`,
+        targetType: (p.targetType as 'REPORT') ?? 'REPORT',
+        targetId: p.targetId as string,
+        dedupeKey: `mod:${evt.id}:${s.id}`,
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------
+
+  private async canAccess(userId: string, countryId: string | null) {
+    const r = await this.diplomatic.checkAccess({ id: userId } as never, countryId);
+    return r.allowed;
+  }
+
+  private async userName(userId: string): Promise<string> {
+    const u = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { handle: true, profile: { select: { displayName: true } } },
+    });
+    return u?.profile?.displayName ?? `@${u?.handle ?? 'someone'}`;
+  }
+}

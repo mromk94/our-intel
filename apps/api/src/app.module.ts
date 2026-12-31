@@ -25,6 +25,7 @@ import { FeedModule } from './modules/feed/feed.module';
 import { SearchModule } from './modules/search/search.module';
 import { MapModule } from './modules/map/map.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { RealtimeModule } from './modules/realtime/realtime.module';
 import { CollectionsModule } from './modules/collections/collections.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
@@ -96,6 +97,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     SearchModule,
     MapModule,
     NotificationsModule,
+    RealtimeModule,
     CollectionsModule,
     MessagingModule,
     ModerationModule,

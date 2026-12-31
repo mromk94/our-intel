@@ -183,6 +183,36 @@ civilian (not military-surveillance aesthetic).
   (NL field + filter chips + reports/people/places) and `/trends`
   (pulse stats, drill-down breadcrumb, ranked trends, lazy summary);
   mobile `secondary.dart` SearchResults + Trends rewired to live API.
+- **Notifications & realtime (Prompt 12):** `realtime/` — socket.io server
+  on custom path `/rt`, five authenticated namespaces (feed / intel /
+  notifications / messaging / live); auth = `auth.token` → sha256 →
+  user_sessions (mirrors AuthGuard). Permission-aware rooms: `feed:global`,
+  `intel:{reportId}` (diplomatic-checked on subscribe), `conv:{id}`
+  (membership-checked), `live:global`, `user:{id}` everywhere. Every event
+  carries `id`/`type`/`at`/`payload`; feed skips reports from
+  policy-restricted countries (they reach followers via geo notifications).
+  `notifications/` — `dispatch.service.ts`: notify() creates notification +
+  delivery rows (SOCKET always, PUSH when devices exist), dedupeKey via
+  unique index P2002 → null, frequency (MUTED records nothing, DIGEST defers
+  to hour boundary), quiet-hours deferral via `deliver_after`, `ack()`.
+  `outbox-relay.service.ts` (cron @ 5s + deliverDue flush): poll
+  outbox_events (attempts/lastError/dead-letter at MAX_ATTEMPTS), fan-out —
+  report.published → geo followers (all 4 levels, categoryKeys + diplomatic
+  filter, INSTANT/DIGEST frequency) + categoryFollow topic followers +
+  author followers (deduped by `seen` set); comment → COMMENT (top-level) vs
+  REPLY (parent author only); reaction/repost/follow/verification→kind
+  notifications; incident resolved → cascades to followers at every level
+  inside scope (country → areas/localities/landmarks within; adminArea →
+  sub-followers + parent-country followers) honoring categoryKeys +
+  frequency; content_reported → SYSTEM to all staff. `prefs.ts` — quiet
+  hours windows, validatePrefs. `push.provider.ts` — dev log provider.
+  Endpoints: list(cursor)/:id/read/read-all (404 non-owner), devices
+  register, prefs get/patch, deliveries/ack (REST ack), queue/stats
+  (staff: outbox pending + delivery status counts + per-ns socket counts).
+  Web `lib/realtime.ts` (socket.io-client, /rt path, reconnect, event-id
+  dedupe) — home feed "new reports" pill on `intel.report.published`,
+  `/notifications` real list + live push + mark-read. Mobile
+  NotificationsScreen API-backed + dev device registration.
 
 ## Outstanding / known issues
 
@@ -419,6 +449,40 @@ civilian (not military-surveillance aesthetic).
   override/diplomatic; pulse spec: totals+drill, restricted scope,
   DISTINCT/parameterization assertions, extractive limitations). API tsc,
   eslint, next build, flutter analyze + test all clean.
+
+## Prompt 12 verification evidence
+
+- Fan-out live: larryt comment/react/repost/follow on devuser's report →
+  COMMENT/REACTION/REPOST (+FOLLOW from fresh admin→larryt edge) created via
+  outbox relay; repeat follow on existing edge → no event (dedupe).
+- Geo alert live: devuser geo-follow LOCALITY:Lagos (all cats, INSTANT) →
+  LOCATION_ALERT "New report in Lagos, Nigeria" on larryt's Lagos publish;
+  larryt (author + security-only DIGEST follow) correctly excluded.
+  devuser's simultaneous topic-follow on same category → single
+  notification (LOCATION_ALERT won; seen-set dedupe).
+- Frequency/quiet hours live: larryt quiet 00:00–23:59 → FOLLOW deliveries
+  QUEUED with deliver_after set (SOCKET+PUSH rows); pre-quiet REPORT_UPDATEs
+  show SENT — deferral applies prospectively.
+- Sockets live (node socket.io-client, /rt path): all 5 namespaces connect;
+  `hello` carries {namespace,userId}; bad token → "Invalid session";
+  `intel subscribe` permission-check → {ok:true}; US publish →
+  feed `intel.report.published` (Lagos publishes correctly skip feed:global
+  — diplomatic); comment → `/notifications` push + `intel.comment.added`
+  room event + socket `ack` → delivery DELIVERED + acked_at; moderator
+  incident RESOLVED → `incident.resolved` on `/live` + INCIDENT_RESOLVED
+  notification to devuser (cascade: Lagos-locality follower of NG-country
+  incident; larryt security-only filtered out).
+- REST: device register 201; prefs PATCH persists quiet hours; geo-follow
+  PATCH stores categoryKeys+frequency; topic follow/unfollow; mark-read →
+  read:true; non-owner mark-read → 404; deliveries/ack REST path → true;
+  queue/stats (staff): {outboxPending:0, deliveries SENT/QUEUED/DELIVERED,
+  sockets per-ns} — non-staff 403.
+- Bug found live: incident resolution only matched same-level geo follows —
+  now cascades into the scope (country→areas/localities/landmarks,
+  adminArea→sub-followers+parent country) w/ categoryKeys filter.
+- Tests 96/96 (notifications spec: quiet hours incl. Dec-31 rollover,
+  MUTED/DIGEST, dedupe, ack ownership, reply-vs-comment routing). API tsc +
+  eslint, web eslint, flutter analyze clean.
 
 ## Prompt 03 verification evidence
 
