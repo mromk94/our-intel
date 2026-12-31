@@ -5,16 +5,19 @@ function makePrisma() {
   const calls: { model: string; op: string; args: unknown }[] = [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock flexibility
   const modelProxy = (model: string) => new Proxy({} as Record<string, any>, {
-    get: (t, op: string) =>
-      t[op] ?? ((args: { data?: Record<string, unknown> }) => {
+    get: (t, op) => {
+      if (typeof op === 'symbol') return undefined;
+      return t[op] ?? ((args: { data?: Record<string, unknown> }) => {
         calls.push({ model, op, args });
         return Promise.resolve({ id: 'x1', ...(args?.data ?? {}) });
-      }),
-    set: (t, op, v) => { t[op] = v; return true; },
+      });
+    },
+    set: (t, op, v) => { if (typeof op === 'string') t[op] = v; return true; },
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mock flexibility
   const prisma = new Proxy({} as Record<string, any>, {
-    get: (t, prop: string) => {
+    get: (t, prop) => {
+      if (typeof prop === 'symbol') return undefined;
       if (prop in t) return t[prop];
       if (prop === '$transaction') {
         return (arg: unknown) =>
@@ -23,7 +26,7 @@ function makePrisma() {
       if (prop === '$queryRaw') return () => Promise.resolve([{ lng: 3.4, lat: 6.45 }]);
       return (t[prop] = modelProxy(prop));
     },
-    set: (t, p, v) => { t[p] = v; return true; },
+    set: (t, p, v) => { if (typeof p === 'string') t[p] = v; return true; },
   });
   prisma.intelReport.findFirst = jest.fn().mockResolvedValue({
     id: 'r1', anonymousDisplay: true, authorId: 'u-author',

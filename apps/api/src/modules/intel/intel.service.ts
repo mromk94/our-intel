@@ -57,10 +57,20 @@ export class IntelService {
     private readonly verification: VerificationService,
   ) {}
 
-  /** Public feed rows — anonymous reports hide their author in output. */
-  private present<T extends { anonymousDisplay: boolean }>(row: T): T {
+  /**
+   * Public rows — anonymous reports hide BOTH author fields. `authorId`
+   * must be nulled too or the relation strip does nothing; staff
+   * deanonymization goes through the audited reveal endpoint instead.
+   */
+  private present<T extends { anonymousDisplay: boolean; authorId?: string | null }>(
+    row: T,
+    viewer?: User,
+  ): T {
     const r = row as Record<string, unknown>;
-    if (row.anonymousDisplay) r.author = null;
+    if (row.anonymousDisplay && row.authorId !== viewer?.id) {
+      r.author = null;
+      r.authorId = null;
+    }
     delete r.anonymousDisplay;
     return row;
   }
@@ -375,7 +385,7 @@ export class IntelService {
     return `OI-${year}-${String(Number(n) + 1).padStart(4, '0')}`;
   }
 
-  async list(q: CursorQueryDto): Promise<Paginated<unknown>> {
+  async list(q: CursorQueryDto, viewer?: User): Promise<Paginated<unknown>> {
     const page = await paginateById<IntelReport>(this.prisma.intelReport, q, {
       where: {
         lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
@@ -385,7 +395,7 @@ export class IntelService {
       select: REPORT_SELECT,
     });
     return {
-      items: page.items.map((r) => this.present(r)),
+      items: page.items.map((r) => this.present(r, viewer)),
       nextCursor: page.nextCursor,
     };
   }
@@ -418,7 +428,7 @@ export class IntelService {
     }
     // Diplomatic layer — restricted countries gate by residency tier.
     await this.diplomatic.assertAccess(viewer, report.country?.id ?? null);
-    const out = this.present(report) as Record<string, unknown>;
+    const out = this.present(report, viewer) as Record<string, unknown>;
     if (viewer) {
       out.viewer = await this.interactions.viewerState(report.id, viewer);
     }

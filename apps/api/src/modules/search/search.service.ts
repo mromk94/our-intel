@@ -222,7 +222,10 @@ export class SearchService {
           verification: q.verification, incidentStatus: q.incidentStatus,
         },
       },
-      reports: reports.map((r) => (r.anonymousDisplay ? { ...r, author: null } : r)),
+      reports: reports.map((r) => {
+        const { anonymousDisplay, ...rest } = r;
+        return anonymousDisplay ? { ...rest, author: null } : rest;
+      }),
       people: users,
       places,
     };

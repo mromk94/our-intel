@@ -134,6 +134,86 @@ export class UsersService {
     return profile;
   }
 
+  /**
+   * Data-portability export — every personal datum we hold on the user,
+   * in one JSON document. Covers NDPA/GDPR access+portability rights;
+   * password hashes and token hashes are never exported.
+   */
+  async exportData(userId: string) {
+    const [user, sessions, devices, reports, comments, reactions, follows,
+      followers, geoFollows, categoryFollows, confirmations, evidence,
+      notifications, appeals] = await Promise.all([
+      this.prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: {
+          id: true, email: true, handle: true, phone: true, role: true,
+          status: true, locale: true,
+          emailVerifiedAt: true, phoneVerifiedAt: true,
+          createdAt: true, updatedAt: true,
+          profile: true, preferences: true,
+        },
+      }),
+      this.prisma.userSession.findMany({
+        where: { userId, revokedAt: null },
+        select: { id: true, ip: true, userAgent: true, deviceLabel: true, createdAt: true, lastUsedAt: true, expiresAt: true },
+      }),
+      this.prisma.userDevice.findMany({ where: { userId } }),
+      this.prisma.intelReport.findMany({
+        where: { authorId: userId },
+        select: {
+          publicRef: true, reportType: true, title: true, description: true,
+          verificationStatus: true, incidentStatus: true, lifecycle: true,
+          anonymousDisplay: true, addressText: true, publishedAt: true, createdAt: true,
+        },
+      }),
+      this.prisma.comment.findMany({ where: { authorId: userId }, select: { reportId: true, body: true, createdAt: true } }),
+      this.prisma.reaction.findMany({ where: { userId }, select: { targetType: true, targetId: true, kind: true, createdAt: true } }),
+      this.prisma.userFollow.findMany({ where: { followerId: userId }, select: { followedId: true, createdAt: true } }),
+      this.prisma.userFollow.findMany({ where: { followedId: userId }, select: { followerId: true, createdAt: true } }),
+      this.prisma.geoFollow.findMany({ where: { userId } }),
+      this.prisma.categoryFollow.findMany({ where: { userId } }),
+      this.prisma.intelConfirmation.findMany({ where: { userId }, select: { reportId: true, type: true, weight: true, note: true, createdAt: true } }),
+      this.prisma.intelEvidence.findMany({ where: { submitterId: userId }, select: { reportId: true, kind: true, url: true, sha256: true, status: true, note: true, createdAt: true } }),
+      this.prisma.notification.findMany({ where: { userId }, select: { kind: true, title: true, body: true, readAt: true, createdAt: true }, take: 500, orderBy: { createdAt: 'desc' } }),
+      this.prisma.appeal.findMany({ where: { userId }, select: { id: true, status: true, body: true, createdAt: true, decidedAt: true } }),
+    ]);
+    return {
+      generatedAt: new Date().toISOString(),
+      format: 'our-intel-export/v1',
+      user, sessions, devices, reports, comments, reactions,
+      following: follows, followers, geoFollows, categoryFollows,
+      confirmations, evidence, notifications, appeals,
+    };
+  }
+
+  /**
+   * Self-service account deletion — soft delete + identity tombstoning.
+   * The user row is anonymized (unique email/handle freed, PII nulled),
+   * all sessions are revoked and devices dropped. Published intel stays
+   * for the community record — authors retract reports before deleting
+   * if they want them gone (documented in the privacy policy).
+   */
+  async deleteAccount(userId: string) {
+    const tombstone = `deleted_${userId.slice(0, 8)}`;
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          status: 'DELETED', deletedAt: new Date(),
+          email: `${tombstone}@deleted.local`, handle: tombstone,
+          phone: null, passwordHash: 'deleted',
+        },
+      }),
+      this.prisma.userProfile.updateMany({
+        where: { userId },
+        data: { displayName: 'Deleted user', bio: null, avatarUrl: null, homeLocalityId: null },
+      }),
+      this.prisma.userSession.updateMany({ where: { userId }, data: { revokedAt: new Date() } }),
+      this.prisma.userDevice.deleteMany({ where: { userId } }),
+    ]);
+    return { deleted: true };
+  }
+
   /** Privacy/preference patch — merges into user_preferences.privacy JSON. */
   async updatePrivacy(userId: string, patch: Record<string, unknown>) {
     const prefs = await this.prisma.userPreferences.upsert({

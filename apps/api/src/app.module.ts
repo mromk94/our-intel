@@ -11,6 +11,7 @@ import { HealthModule } from './health/health.module';
 import { AppController } from './app.controller';
 import { AuthGuard } from './common/auth/auth.guard';
 import { RolesGuard } from './common/auth/roles.guard';
+import { GlobalRateLimitGuard } from './common/rate-limit.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { SocialModule } from './modules/social/social.module';
@@ -115,6 +116,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     // @Public() opts a route out; everything else requires a session token.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: GlobalRateLimitGuard },
   ],
 })
 export class AppModule {}

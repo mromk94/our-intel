@@ -156,3 +156,35 @@ describe('IntelService — draft & lifecycle guards', () => {
     }));
   });
 });
+
+describe('IntelService — anonymous author protection', () => {
+  const anonReport = {
+    ...baseDraft,
+    lifecycle: 'PUBLISHED', visibility: 'PUBLIC',
+    anonymousDisplay: true, authorId: 'u-1',
+    author: { id: 'u-1', handle: 'ghost', profile: { displayName: 'Ghost' } },
+    country: { id: 'c-1' },
+  };
+
+  it('hides BOTH author and authorId from other viewers', async () => {
+    const prisma = prismaWith({ ...anonReport });
+    const res = (await svc(prisma).findOne('r-1', other)) as Record<string, unknown>;
+    expect(res.author).toBeNull();
+    expect(res.authorId).toBeNull();
+    expect(res.anonymousDisplay).toBeUndefined();
+  });
+
+  it('hides author identity from anonymous viewers too', async () => {
+    const prisma = prismaWith({ ...anonReport });
+    const res = (await svc(prisma).findOne('r-1')) as Record<string, unknown>;
+    expect(res.author).toBeNull();
+    expect(res.authorId).toBeNull();
+  });
+
+  it('keeps the linkage for the author themselves', async () => {
+    const prisma = prismaWith({ ...anonReport });
+    const res = (await svc(prisma).findOne('r-1', user)) as Record<string, unknown>;
+    expect(res.authorId).toBe('u-1');
+    expect((res.author as { handle: string }).handle).toBe('ghost');
+  });
+});

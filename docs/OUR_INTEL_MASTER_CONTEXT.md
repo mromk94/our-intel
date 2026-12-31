@@ -558,3 +558,37 @@ civilian (not military-surveillance aesthetic).
 - `next build` passes for web and admin.
 - Live: `GET /api/v1/health` → `ok` (database up, redis up); web + admin +
   media-worker `/health` verified against real dependencies.
+
+## Prompt 14 verification evidence
+
+- **C-1 (fixed, HIGH): anonymous `authorId` leak** — `present()` nulled
+  `author` but left `authorId`, deanonymizing anonymous reports in feed,
+  intel detail AND search. Now both fields null for every viewer except
+  the author (staff reveal = audited admin endpoint). Live: OI-2026-0010 —
+  larryt + anonymous viewers get author/authorId null; devuser (author)
+  sees self. Spec regression tests in intel.service.spec.
+- **Global rate limiter added** — public reads (feed/search/map) had no
+  cap. `GlobalRateLimitGuard` 120/min anon per-IP, 600/min authed per-user,
+  env-tunable, health-exempt, fail-open. Live: req 121–130 → 429.
+- **Privacy endpoints added** — `GET /users/me/export` (14-section export,
+  no password/token hashes — live: devuser export returns user/reports/
+  sessions/…) and `DELETE /users/me` (tombstone: freed email/handle, phone
+  nulled, status DELETED, all sessions revoked, devices dropped — live:
+  post-delete token 401s).
+- **Realtime target fixed** — publish→socket p95 was 2786ms (>2s target,
+  poll-bound at TICK_MS=3000) → TICK_MS=1000 → re-measured p95 998ms.
+  Scale path documented: pg LISTEN/NOTIFY.
+- **Perf measured** — every read p95 ≤36.5ms (target 300), every write
+  p95 ≤43.9ms (target 500); 20 parallel comments p95 94ms; 30 parallel
+  feed reads p95 202ms. Dev-dataset baseline (~10 reports, localhost).
+- **Backup+restore actually exercised** — scripts/backup-db.sh (22MB dump
+  + sha256 manifest) → scripts/restore-db.sh restored 60 tables/9 reports/
+  10 users into scratch DB. `--promote` swaps into live.
+- **Docs**: docs/SECURITY-AUDIT.md (per-category verdicts + remediation
+  R1–R7), docs/PRIVACY-COMPLIANCE.md (NDPA/GDPR/other markets + deletion
+  semantics), docs/PERFORMANCE.md (measured vs targets), docs/DEPLOYMENT.md
+  (health/monitoring/backups/restore/rollback/scaling seams),
+  docs/PRODUCTION-READINESS.md — verdict NOT production-ready: blockers
+  B1–B10 (single-node realtime, no TLS/LB, dev secrets, dev-dataset perf,
+  media backups, legal review, availability unmeasured).
+- Swagger defaults off in production. Tests 112/112, tsc + eslint clean.

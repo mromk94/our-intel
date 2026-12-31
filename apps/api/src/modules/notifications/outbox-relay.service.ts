@@ -8,7 +8,12 @@ import { NotificationDispatchService } from './dispatch.service';
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 10;
-const TICK_MS = 3000;
+/**
+ * 1s poll keeps publish→socket p95 under the 2s realtime target. Each
+ * tick is one indexed query + a small batch — negligible DB load. The
+ * scale-up path is Postgres LISTEN/NOTIFY waking the relay on insert.
+ */
+const TICK_MS = 1000;
 
 type Payload = Record<string, unknown>;
 type Handler = (evt: OutboxEvent) => Promise<void>;

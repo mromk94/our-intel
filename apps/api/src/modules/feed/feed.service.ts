@@ -51,10 +51,20 @@ export class FeedService {
     private readonly redis: RedisService,
   ) {}
 
-  /** anonymousDisplay hides the author in output — never in queries. */
-  private present<T extends { anonymousDisplay: boolean; authorId?: string | null }>(row: T): T {
+  /**
+   * anonymousDisplay hides BOTH author fields in output — never in
+   * queries. `authorId` alone deanonymizes; only the author themselves
+   * keeps the linkage (staff reveal is the audited admin endpoint).
+   */
+  private present<T extends { anonymousDisplay: boolean; authorId?: string | null }>(
+    row: T,
+    viewer?: User,
+  ): T {
     const r = row as Record<string, unknown>;
-    if (row.anonymousDisplay) r.author = null;
+    if (row.anonymousDisplay && row.authorId !== viewer?.id) {
+      r.author = null;
+      r.authorId = null;
+    }
     delete r.anonymousDisplay;
     return row;
   }
@@ -320,7 +330,7 @@ export class FeedService {
       const counts = countMap.get(row.id) ?? {};
       const reactionTotal = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
       return {
-        ...this.present(row),
+        ...this.present(row, viewer),
         stats: {
           confirmations: row._count.confirmations,
           comments: row._count.comments,

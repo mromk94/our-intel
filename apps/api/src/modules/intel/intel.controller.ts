@@ -15,8 +15,8 @@ export class IntelController {
   @Get()
   @Public()
   @ApiOperation({ summary: 'Public report feed — cursor paginated' })
-  list(@Query() q: CursorQueryDto) {
-    return this.intel.list(q);
+  list(@Query() q: CursorQueryDto, @CurrentUser() user?: User) {
+    return this.intel.list(q, user);
   }
 
   @Get('drafts')

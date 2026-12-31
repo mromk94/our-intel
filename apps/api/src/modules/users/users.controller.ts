@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import type { ResidencyLevel, User } from '@prisma/client';
@@ -62,5 +62,19 @@ export class UsersController {
   @ApiOperation({ summary: 'Update own privacy settings (merged patch)' })
   updatePrivacy(@CurrentUser() user: User, @Body() dto: PrivacyDto) {
     return this.users.updatePrivacy(user.id, dto.privacy);
+  }
+
+  @Get('me/export')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Full personal-data export (data portability — never includes password/token hashes)' })
+  exportData(@CurrentUser() user: User) {
+    return this.users.exportData(user.id);
+  }
+
+  @Delete('me')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Permanently delete my account — anonymizes identity, revokes all sessions' })
+  deleteAccount(@CurrentUser() user: User) {
+    return this.users.deleteAccount(user.id);
   }
 }

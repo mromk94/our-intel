@@ -1,10 +1,13 @@
-export const configuration = () => ({
-  env: process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development',
+export const configuration = () => {
+  const env = process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development';
+  return {
+  env,
   api: {
     port: parseInt(process.env.API_PORT ?? '3001', 10),
     host: process.env.API_HOST ?? '0.0.0.0',
     globalPrefix: process.env.API_GLOBAL_PREFIX ?? 'api',
-    docsEnabled: (process.env.API_DOCS_ENABLED ?? 'true') === 'true',
+    // Swagger defaults OFF in production — API surface is not public docs.
+    docsEnabled: (process.env.API_DOCS_ENABLED ?? (env === 'production' ? 'false' : 'true')) === 'true',
   },
   cors: {
     origins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000')
@@ -17,6 +20,11 @@ export const configuration = () => ({
   },
   redis: {
     url: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  },
+  rateLimit: {
+    /** Global per-IP/per-user request caps per minute (outer abuse layer). */
+    anonPerMin: parseInt(process.env.RATE_LIMIT_ANON_PER_MIN ?? '120', 10),
+    authPerMin: parseInt(process.env.RATE_LIMIT_AUTH_PER_MIN ?? '600', 10),
   },
   auth: {
     jwtAccessSecret: process.env.JWT_ACCESS_SECRET ?? '',
@@ -59,6 +67,7 @@ export const configuration = () => ({
   logging: {
     level: process.env.LOG_LEVEL ?? 'info',
   },
-});
+  };
+};
 
 export type AppConfig = ReturnType<typeof configuration>;
