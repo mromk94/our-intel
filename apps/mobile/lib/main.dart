@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
-import 'design_system/showcase.dart';
+import 'app/router.dart';
 import 'design_system/theme.dart';
 
 /// API base URL. Override at build/run time:
@@ -23,13 +24,13 @@ class OurIntelApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return MaterialApp.router(
       title: 'Our Intel',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.dark, // dark-first brand; user override arrives in Prompt 03
-      home: const FoundationStatusScreen(),
+      themeMode: ThemeMode.dark, // dark-first brand; user override arrives with settings
+      routerConfig: appRouter,
     );
   }
 }
@@ -127,9 +128,7 @@ class _FoundationStatusScreenState extends State<FoundationStatusScreen> {
               ),
               const SizedBox(height: 24),
               TextButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const DesignSystemScreen()),
-                ),
+                onPressed: () => context.push('/settings/design-system'),
                 icon: const Icon(Icons.palette_outlined, size: 18),
                 label: const Text('Open design system showcase'),
               ),

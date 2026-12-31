@@ -18,8 +18,8 @@ civilian (not military-surveillance aesthetic).
 | ------ | -------------------------------------- | ------------- |
 | 01     | Foundation & architecture              | ✅ complete    |
 | 02     | Design system & brand                  | ✅ complete    |
-| 03     | UX & screen architecture               | ⬜ next        |
-| 04     | Backend + database schema              | ⬜             |
+| 03     | UX & screen architecture               | ✅ complete    |
+| 04     | Backend + database schema              | ⬜ next        |
 | 05     | Geography engine                       | ⬜             |
 | 06     | Auth & profiles                        | ⬜             |
 | 07     | Intel reporting & composer             | ⬜             |
@@ -76,6 +76,12 @@ civilian (not military-surveillance aesthetic).
   tokens, typography scale, Flutter `design_system/` (theme + widgets +
   showcase), web showcase at `/design-system`, full docs in
   `docs/design-system/DESIGN-SYSTEM.md`.
+- **UX architecture (Prompt 03):** mobile uses `go_router` +
+  `StatefulShellRoute` — 5 primary destinations (Home/Map/Report-FAB/
+  Shorts/Profile) + all secondary + auth flow + 8-step report composer +
+  intel detail/timeline. Web mirrors via `(app)`/`(auth)` route groups.
+  `ScreenScaffold` enforces loading/empty/error/offline states.
+  Docs: `docs/ux/` (inventory, navigation, journeys, interaction specs).
 
 ## Outstanding / known issues
 
@@ -88,6 +94,12 @@ civilian (not military-surveillance aesthetic).
 - `next lint` deprecation warnings (cosmetic; ESLint still runs clean).
 - Jest "did not exit" warning after suites pass (open handle — non-blocking;
   investigate when suite grows).
+
+## Prompt 03 verification evidence
+
+- `flutter analyze` clean; `flutter test` 1/1 (nav shell: five destinations).
+- `next build`: 22 routes — all app + auth + intel/[id] + report wizard ship.
+- `npm run lint` + `npm run typecheck`: all workspaces clean.
 
 ## Prompt 02 verification evidence
 
