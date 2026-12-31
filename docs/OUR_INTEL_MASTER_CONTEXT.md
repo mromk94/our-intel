@@ -143,6 +143,23 @@ civilian (not military-surveillance aesthetic).
   Web `/map` — MapLibre GL + OSM raster tiles, cluster circles, 4 filter
   axes, popup preview w/ delegated follow; mobile `map.dart` — flutter_map
   + OSM. Provider/licensing rationale in `docs/MAP-PROVIDERS.md`.
+- **Verification & evidence engine (Prompt 10):** `ConfirmationType` on
+  `intel_confirmations` (5 kinds, signed weights +3…−1 — upsert re-types
+  the single row, never inflates count; self-confirm 403; 30/hr Redis
+  limit). `intel_evidence` provenance columns (sha256/storageKey/byteSize/
+  mimeType) + `duplicateOf` hash detection; `evidence_reviews` append-only
+  disposition history. `verification_reviews.kind|priority` escalation
+  (PRIVACY_VIOLATION 20 / VIOLENCE 18 / DISPUTED_SIGNAL 15 / APPEAL 12 /
+  SENSITIVE_CATEGORY 10 / AI_FLAG 8 / MANUAL 5) — auto-created on
+  sensitive-category publish, conflicting accounts, privacy/violence
+  content reports, DISPUTED decisions. `GET /verification/reports/:id/explain`
+  — plain-language why-status (public); `POST .../appeal` (3/day, deduped);
+  `GET/PATCH /verification/reviews` staff queue. `AI_ADVISOR` interface +
+  `HeuristicAiAdvisor` — duplicates (hash + pg_trgm), classification,
+  evidence comparison, suspicious flags, location consistency — exposed
+  read-only at `GET /ai/analysis/:reportId` (staff); `sensitive` flag on
+  elections/security/emergency — AI never mutates either status dimension.
+  `common/rate-limit.ts` Redis fixed-window limiter (fail-open).
 
 ## Outstanding / known issues
 
@@ -327,6 +344,31 @@ civilian (not military-surveillance aesthetic).
 - Tests 60/60 (map spec 4), API tsc clean, `next build` 24 routes clean
   (`/map` 278 kB w/ MapLibre), eslint clean, `flutter analyze` clean,
   `flutter test` 1/1.
+
+## Prompt 10 verification evidence
+
+- Live E2E: larryt FIRSTHAND confirm on OI-2026-0003 → weight 3, tally
+  {total 2, weighted 4}; devuser self-confirm → 403; larryt switches to
+  CONFLICTING_ACCOUNT → weight −1 + DISPUTED_SIGNAL review (p15).
+- Explain live: plain reasons list incl. "Conflicting accounts exist —
+  treat with caution" + evidence/decision provenance. Appeal → PENDING
+  review p12; duplicate appeal → 400; appeal resolve → ESCALATED.
+- Reviewer permissions live: devuser (USER) → 403 on `/verification/reviews`
+  AND `/evidence/:id/review`; moderator queue priority-ordered, resolve
+  records reviewerId. Evidence submit w/ sha256 → second identical hash
+  flagged `duplicateOf`; ACCEPTED disposition + append-only history row.
+- `GET /ai/analysis/OI-2026-0003`: sensitive:true (security), classification
+  suggested `traffic` w/ matched terms, evidence hash-dup surfaced,
+  FRESH_ACCOUNT_BURST flag, location-consistency consistent.
+- `decide → DISPUTED` → escalation review in same tx (deduped vs existing
+  pending DISPUTED_SIGNAL — one row, not two).
+- Bug found live: `@IsUrl()` rejects localhost (require_tld default) —
+  dev MinIO evidence URLs 400'd; fixed with `require_tld:false`.
+- Tests 69/69 (verification spec ×12: dup-by-type, conflicting escalation,
+  self-confirm 403, rate-limit 429, no-op transition, DISPUTED tx
+  escalation, explain copy, appeal dedupe, sensitive-only escalation,
+  double-resolve rejection). API tsc, eslint, `next build`, flutter
+  analyze + test all clean.
 
 ## Prompt 03 verification evidence
 

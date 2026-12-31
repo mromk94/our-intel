@@ -3,18 +3,31 @@ import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, T
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
+import { VerificationService } from '../verification/verification.service';
+
+/** Reasons that jump the moderation queue and open a verification review. */
+const ESCALATED_REASONS: Partial<Record<ContentReportReason, number>> = {
+  PRIVACY: 20,
+  VIOLENCE: 15,
+};
 
 @Injectable()
 export class ModerationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly verification: VerificationService,
+  ) {}
 
   /**
    * User-filed report → ContentReport row + a ModerationCase so reviewers
    * have a single queue. Duplicate open cases for the same target are reused.
+   * Privacy/violence reports on intel also open a verification review —
+   * a privacy leak is a verification problem too.
    */
   async fileReport(reporterId: string, dto: { targetType: TargetType; targetId: string; reason: ContentReportReason; detail?: string }) {
-    return this.prisma.$transaction(async (tx) => {
-      const report = await tx.contentReport.create({
+    const priority = ESCALATED_REASONS[dto.reason] ?? 0;
+    const report = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.contentReport.create({
         data: { reporterId, targetType: dto.targetType, targetId: dto.targetId, reason: dto.reason, detail: dto.detail },
       });
       const openCase = await tx.moderationCase.findFirst({
@@ -22,11 +35,21 @@ export class ModerationService {
       });
       if (!openCase) {
         await tx.moderationCase.create({
-          data: { targetType: dto.targetType, targetId: dto.targetId, reporterId, reason: dto.reason },
+          data: { targetType: dto.targetType, targetId: dto.targetId, reporterId, reason: dto.reason, priority },
         });
+      } else if (priority > openCase.priority) {
+        await tx.moderationCase.update({ where: { id: openCase.id }, data: { priority } });
       }
-      return report;
+      return row;
     });
+    if (priority > 0 && dto.targetType === 'REPORT') {
+      await this.verification.escalate(
+        dto.targetId,
+        dto.reason === 'PRIVACY' ? 'PRIVACY_VIOLATION' : 'VIOLENCE',
+        `${dto.reason.toLowerCase()} report filed — review queued`,
+      );
+    }
+    return report;
   }
 
   async cases(q: CursorQueryDto & { status?: string }) {

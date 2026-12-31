@@ -200,6 +200,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
                 StatusIndicator(status: (r['incidentStatus'] as String).toLowerCase()),
             ],
           ),
+          _WhyStatus(intelId: widget.intelId, signedIn: signedIn),
           const SizedBox(height: AppSpacing.s5),
           Text((r['description'] ?? '') as String, style: AppTypography.body),
           if (r['addressText'] != null)
@@ -315,6 +316,115 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// "Why this status?" — lazy-loads the transparency explanation from the
+/// API on first expand, plus an appeal affordance for signed-in users.
+class _WhyStatus extends StatefulWidget {
+  const _WhyStatus({required this.intelId, required this.signedIn});
+  final String intelId;
+  final bool signedIn;
+
+  @override
+  State<_WhyStatus> createState() => _WhyStatusState();
+}
+
+class _WhyStatusState extends State<_WhyStatus> {
+  bool _open = false;
+  bool _loading = false;
+  Map<String, dynamic>? _data;
+
+  Future<void> _toggle() async {
+    setState(() => _open = !_open);
+    if (_open && _data == null && !_loading) {
+      setState(() => _loading = true);
+      final res = await AuthState.instance
+          .call('GET', '/v1/verification/reports/${widget.intelId}/explain');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        if (res.ok) _data = res.data as Map<String, dynamic>;
+      });
+    }
+  }
+
+  Future<void> _appeal() async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        final ctrl = TextEditingController();
+        return AlertDialog(
+          title: const Text('Appeal this status'),
+          content: TextField(
+            controller: ctrl,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              hintText: 'Why should a reviewer take another look?',
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+              child: const Text('File appeal'),
+            ),
+          ],
+        );
+      },
+    );
+    if (reason == null || reason.isEmpty) return;
+    final res = await AuthState.instance.call(
+      'POST', '/v1/verification/reports/${widget.intelId}/appeal',
+      body: {'reason': reason},
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(res.ok ? 'Appeal filed — a reviewer will take a second look' : (res.error ?? 'Appeal failed')),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton.icon(
+          onPressed: _toggle,
+          icon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 16),
+          label: const Text('Why this status?'),
+        ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(AppSpacing.s4),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+            ),
+            child: _loading
+                ? const Text('Loading…')
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final reason in (_data?['reasons'] as List? ?? []))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text('$reason', style: AppTypography.bodySmall),
+                        ),
+                      if (_data?['note'] != null)
+                        Text(
+                          _data!['note'] as String,
+                          style: AppTypography.meta.copyWith(fontStyle: FontStyle.italic),
+                        ),
+                      if (widget.signedIn)
+                        TextButton(onPressed: _appeal, child: const Text('Appeal this status')),
+                    ],
+                  ),
+          ),
+      ],
     );
   }
 }

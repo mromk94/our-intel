@@ -41,6 +41,67 @@ interface ApiComment {
   replies?: ApiComment[];
 }
 
+interface ExplainPayload {
+  verificationStatus: string;
+  incidentStatus?: string;
+  reasons: string[];
+  confirmations: { total: number; weighted: number; byType: Record<string, number> };
+  evidence: Record<string, number>;
+  decisions: Array<{ toStatus: string; rationale: string; createdAt: string }>;
+  note?: string;
+}
+
+/** "Why this status" — lazy-loads the transparency payload on first expand. */
+function WhyStatus({ id, signedIn, onAppealed }: { id: string; signedIn: boolean; onAppealed: (m: string) => void }) {
+  const [data, setData] = useState<ExplainPayload | null>(null);
+  const [open, setOpen] = useState(false);
+
+  const load = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !data) {
+      void api.get<ExplainPayload>(`/v1/verification/reports/${id}/explain`)
+        .then((r) => { if (r.ok && r.data) setData(r.data); });
+    }
+  };
+
+  const appeal = async () => {
+    const reason = window.prompt('Why should a reviewer take another look at this report?');
+    if (!reason?.trim()) return;
+    const r = await api.post(`/v1/verification/reports/${id}/appeal`, { reason: reason.trim() });
+    onAppealed(r.ok ? 'Appeal filed — a reviewer will take a second look' : (r.error ?? 'Appeal failed'));
+  };
+
+  return (
+    <div style={{ marginBottom: 'var(--oi-space-4)' }}>
+      <button className="oi-comment__action" onClick={load} style={{ fontSize: '0.9em' }}>
+        {open ? '▾' : '▸'} Why this status?
+      </button>
+      {open && (
+        <div style={{
+          marginTop: 'var(--oi-space-2)', padding: 'var(--oi-space-3)',
+          background: 'var(--oi-bg-secondary)', borderRadius: 'var(--oi-radius-md)',
+          border: '1px solid var(--oi-border-subtle)',
+        }}>
+          {!data ? <p className="oi-caption">Loading…</p> : (
+            <>
+              {data.reasons.map((reason, i) => (
+                <p key={i} className="oi-caption" style={{ marginBottom: 4 }}>{reason}</p>
+              ))}
+              {data.note && <p className="oi-caption" style={{ opacity: 0.7, fontStyle: 'italic' }}>{data.note}</p>}
+              {signedIn && (
+                <button className="oi-comment__action" onClick={appeal} style={{ marginTop: 6 }}>
+                  Appeal this status
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function relTime(iso?: string) {
   if (!iso) return '';
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -208,13 +269,14 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         {report.incidentStatus && <StatusIndicator status={report.incidentStatus} />}
       </div>
 
+      <WhyStatus id={id} signedIn={signedIn} onAppealed={(m) => { setNotice(m); setTimeout(() => setNotice(null), 3500); }} />
+
       <p className="oi-body">{report.description}</p>
       {report.addressText && <p className="oi-meta">📍 {report.addressText}</p>}
 
       {report.media && report.media.length > 0 && (
         <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-3)', margin: 'var(--oi-space-4) 0' }}>
           {report.media.map((m) => m.kind === 'IMAGE' ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img key={m.id} src={m.url} alt="" loading="lazy"
               style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300, objectFit: 'cover' }} />
           ) : m.kind === 'VIDEO' ? (

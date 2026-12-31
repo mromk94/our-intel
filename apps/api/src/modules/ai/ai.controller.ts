@@ -25,4 +25,15 @@ export class AiController {
   triage(@CurrentUser() user: User, @Param('reportId') reportId: string) {
     return this.ai.requestTriage(user.id, reportId);
   }
+
+  @Get('analysis/:reportId')
+  @ApiBearerAuth()
+  @Roles('MODERATOR', 'ADMIN')
+  @ApiOperation({
+    summary:
+      'Advisory analysis: duplicates, classification, evidence comparison, suspicious flags, location consistency — suggestions only, never verdicts',
+  })
+  analyze(@Param('reportId') reportId: string) {
+    return this.ai.analyze(reportId);
+  }
 }

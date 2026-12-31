@@ -96,6 +96,26 @@ enum EvidenceStatus {
   REJECTED
 }
 
+/// Evidence-weighted confirmation kinds — each carries different proof value.
+enum ConfirmationType {
+  FIRSTHAND_EYEWITNESS
+  INDEPENDENT_OBSERVER
+  SUPPORTING_EVIDENCE
+  SECONDHAND_INFORMATION
+  CONFLICTING_ACCOUNT
+}
+
+/// Why a verification review exists — escalation source.
+enum VerificationReviewKind {
+  SENSITIVE_CATEGORY
+  DISPUTED_SIGNAL
+  PRIVACY_VIOLATION
+  VIOLENCE
+  APPEAL
+  AI_FLAG
+  MANUAL
+}
+
 enum ReviewStatus {
   PENDING
   APPROVED
@@ -250,6 +270,7 @@ model User {
   messagesSent   Message[]      @relation("sender")
   memberships    ConversationMember[]
   reviews        VerificationReview[]  @relation("reviewer")
+  evidenceReviews EvidenceReview[]
   decisions      VerificationDecision[]
   moderationCases ModerationCase[]     @relation("reporter")
   moderationActions ModerationAction[] @relation("moderator")
@@ -731,22 +752,49 @@ model IntelMedia {
 }
 
 /// Community-submitted corroborating media — part of the evidence trail.
+/// Provenance is preserved: originals, hashes and review history are never
+/// deleted — dispositions change `status`, the audit trail stays.
 model IntelEvidence {
   id          String         @id @default(uuid()) @db.Uuid
   reportId    String         @map("report_id") @db.Uuid
   submitterId String?        @map("submitter_id") @db.Uuid
   kind        MediaKind
   url         String
+  /// Object-storage key when the file went through the media pipeline.
+  storageKey  String?        @map("storage_key")
+  mimeType    String?        @map("mime_type")
+  byteSize    Int?           @map("byte_size")
+  /// SHA-256 of the submitted file — enables duplicate/integrity checks.
+  sha256      String?        @db.Char(64)
   note        String?
   status      EvidenceStatus @default(SUBMITTED)
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
-  report    IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  submitter User?       @relation(fields: [submitterId], references: [id], onDelete: SetNull)
+  report    IntelReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  submitter User?           @relation(fields: [submitterId], references: [id], onDelete: SetNull)
+  reviews   EvidenceReview[]
 
   @@index([reportId])
   @@index([submitterId])
+  @@index([sha256])
   @@map("intel_evidence")
+}
+
+/// Append-only review history for evidence — every disposition is preserved.
+model EvidenceReview {
+  id          String         @id @default(uuid()) @db.Uuid
+  evidenceId  String         @map("evidence_id") @db.Uuid
+  reviewerId  String?        @map("reviewer_id") @db.Uuid
+  fromStatus  EvidenceStatus @map("from_status")
+  toStatus    EvidenceStatus @map("to_status")
+  notes       String?
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  evidence IntelEvidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  reviewer User?         @relation(fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([evidenceId, createdAt])
+  @@map("evidence_reviews")
 }
 
 /// Post-publication updates appended to a report.
@@ -764,13 +812,17 @@ model IntelUpdate {
   @@map("intel_updates")
 }
 
-/// Evidence-weighted confirmation — NOT a like. One per user per report.
+/// Evidence-weighted confirmation — NOT a like. One per user per report;
+/// the TYPE carries the proof value, not the count alone.
 model IntelConfirmation {
-  id        String   @id @default(uuid()) @db.Uuid
-  reportId  String   @map("report_id") @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  weight    Int      @default(1)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  id        String           @id @default(uuid()) @db.Uuid
+  reportId  String           @map("report_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      ConfirmationType @default(SECONDHAND_INFORMATION)
+  /// Signed by type: firsthand/supporting positive, conflicting negative.
+  weight    Int              @default(1)
+  note      String?
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
 
   report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
   user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -995,18 +1047,22 @@ model CollectionItem {
 
 /// Reviewer queue entries — humans corroborate flagged reports.
 model VerificationReview {
-  id         String       @id @default(uuid()) @db.Uuid
-  reportId   String       @map("report_id") @db.Uuid
-  reviewerId String?      @map("reviewer_id") @db.Uuid
-  status     ReviewStatus @default(PENDING)
+  id         String                 @id @default(uuid()) @db.Uuid
+  reportId   String                 @map("report_id") @db.Uuid
+  reviewerId String?                @map("reviewer_id") @db.Uuid
+  /// Escalation source — why this review exists.
+  kind       VerificationReviewKind @default(MANUAL)
+  /// Higher first in the review queue.
+  priority   Int                    @default(0)
+  status     ReviewStatus           @default(PENDING)
   notes      String?
-  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  resolvedAt DateTime?    @map("resolved_at") @db.Timestamptz
+  createdAt  DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  resolvedAt DateTime?              @map("resolved_at") @db.Timestamptz
 
   report   IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
   reviewer User?       @relation("reviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
 
-  @@index([status, createdAt])
+  @@index([status, priority(sort: Desc), createdAt])
   @@index([reportId])
   @@map("verification_reviews")
 }

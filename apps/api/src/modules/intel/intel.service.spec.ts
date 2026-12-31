@@ -33,8 +33,10 @@ const diplomatic = { assertAccess: jest.fn() };
 
 const interactions = { viewerState: jest.fn() };
 
+const verification = { escalateIfSensitive: jest.fn().mockResolvedValue(null) };
+
 function svc(prisma: unknown) {
-  return new IntelService(prisma as never, diplomatic as never, interactions as never);
+  return new IntelService(prisma as never, diplomatic as never, interactions as never, verification as never);
 }
 
 const baseDraft = {

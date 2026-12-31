@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
 import { InteractionsService } from '../interactions/interactions.service';
+import { VerificationService } from '../verification/verification.service';
 import type { CreateIntelDto, DraftIntelDto } from './intel.dto';
 
 const REPORT_SELECT = {
@@ -52,6 +53,7 @@ export class IntelService {
     private readonly prisma: PrismaService,
     private readonly diplomatic: DiplomaticService,
     private readonly interactions: InteractionsService,
+    private readonly verification: VerificationService,
   ) {}
 
   /** Public feed rows — anonymous reports hide their author in output. */
@@ -121,6 +123,8 @@ export class IntelService {
         subjectType: 'intel_report', subjectId: id,
       });
     });
+    // Sensitive categories enter the human review queue automatically.
+    await this.verification.escalateIfSensitive(id);
     return this.findOne(id, user);
   }
 
@@ -304,6 +308,8 @@ export class IntelService {
         subjectType: 'intel_report', subjectId: report.id,
       });
     });
+    // Sensitive categories enter the human review queue automatically.
+    await this.verification.escalateIfSensitive(report.id);
     return this.findOne(report.id, user);
   }
 
