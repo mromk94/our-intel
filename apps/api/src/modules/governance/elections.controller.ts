@@ -1,0 +1,78 @@
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min,
+} from 'class-validator';
+import { ElectionStatus, type User } from '@prisma/client';
+import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { Public } from '../../common/auth/public.decorator';
+import { ElectionsService } from './elections.service';
+
+class NominateDto {
+  @IsOptional() @IsString() @MaxLength(2000) statement?: string;
+}
+
+class VoteDto {
+  @IsString() candidacyId!: string;
+}
+
+class ChallengeDto {
+  @IsString() @MaxLength(2000) body!: string;
+}
+
+class ListQuery {
+  @IsOptional() @IsString() countryId?: string;
+  @IsOptional() @IsString() adminAreaId?: string;
+  @IsOptional() @IsString() localityId?: string;
+  @IsOptional() @IsEnum(ElectionStatus) status?: ElectionStatus;
+  @IsOptional() @IsInt() @Min(1) @Max(50) take?: number;
+  @IsOptional() @IsString() cursor?: string;
+}
+
+@ApiTags('governance')
+@Controller({ path: 'governance/elections', version: '1' })
+export class ElectionsController {
+  constructor(private readonly elections: ElectionsService) {}
+
+  @Get()
+  @Public()
+  @ApiOperation({ summary: 'Community elections — filterable by geo node and status' })
+  list(@Query() q: ListQuery) {
+    return this.elections.list(q);
+  }
+
+  @Get(':id')
+  @Public()
+  @ApiOperation({ summary: 'Election detail — candidacies + post-close tallies; never voter data' })
+  get(@Param('id') id: string, @CurrentUser() user?: User) {
+    return this.elections.get(id, user?.id);
+  }
+
+  @Post(':id/nominate')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Stand as a candidate (self-nomination, eligibility-checked)' })
+  nominate(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: NominateDto) {
+    return this.elections.nominate(user.id, id, dto.statement);
+  }
+
+  @Post(':id/withdraw')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Withdraw your candidacy' })
+  withdraw(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.elections.withdraw(user.id, id);
+  }
+
+  @Post(':id/vote')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cast a ballot — one per voter, enforced by DB unique index' })
+  vote(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: VoteDto) {
+    return this.elections.vote(user.id, id, dto.candidacyId);
+  }
+
+  @Post(':id/challenge')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Challenge a frozen tally (voters only — pauses certification)' })
+  challenge(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ChallengeDto) {
+    return this.elections.challenge(user.id, id, dto.body);
+  }
+}

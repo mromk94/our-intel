@@ -206,6 +206,8 @@ enum TargetType {
   MEDIA
   BROADCAST
   BRIEFING
+  /// Community elections — governance notifications deep-link here.
+  ELECTION
 }
 
 enum BroadcastStatus {

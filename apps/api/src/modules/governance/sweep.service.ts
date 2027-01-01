@@ -1,0 +1,176 @@
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { CommunityElection, Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationDispatchService } from '../notifications/dispatch.service';
+import { ElectionsService } from './elections.service';
+
+/**
+ * Governance sweep — the same setInterval tick pattern as the outbox
+ * relay. Advances due elections through their lifecycle inside
+ * transactions (guarded by expected-status updateMany so concurrent
+ * ticks can't double-transition), freezes tallies at voting close, and
+ * expires commissions at term end. Every transition writes an audit row
+ * and fans out GOVERNANCE notifications.
+ */
+const TICK_MS = 30_000;
+
+@Injectable()
+export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger(GovernanceSweepService.name);
+  private timer: NodeJS.Timeout | null = null;
+  private running = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly elections: ElectionsService,
+    private readonly dispatch: NotificationDispatchService,
+  ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+    this.timer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async tick(now = new Date()) {
+    if (this.running) return; // single-flight — a slow tick never overlaps
+    this.running = true;
+    try {
+      await this.advanceElections(now);
+      await this.expireCommissions(now);
+    } catch (e) {
+      this.log.error(`sweep tick failed: ${(e as Error).message}`);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async advanceElections(now: Date) {
+    // SCHEDULED → NOMINATIONS at nominationsOpenAt.
+    const toOpen = await this.dueElections('SCHEDULED', { nominationsOpenAt: { lte: now } });
+    for (const e of toOpen) {
+      await this.transition(e, 'SCHEDULED', 'NOMINATIONS', 'governance.nominations_opened',
+        'Nominations open', 'Nominations are open for your community\'s sheriff election.');
+    }
+
+    // NOMINATIONS → VOTING at votingOpenAt — requires ≥1 ACCEPTED
+    // candidacy, otherwise the election auto-cancels.
+    const toVote = await this.dueElections('NOMINATIONS', { votingOpenAt: { lte: now } });
+    for (const e of toVote) {
+      const accepted = await this.prisma.electionCandidacy.count({
+        where: { electionId: e.id, status: 'ACCEPTED' },
+      });
+      if (accepted === 0) {
+        await this.transition(e, 'NOMINATIONS', 'CANCELLED', 'governance.election_auto_cancelled',
+          'Election cancelled', 'The sheriff election was cancelled — no accepted candidacies.',
+          { reason: 'no_accepted_candidacies' });
+      } else {
+        await this.transition(e, 'NOMINATIONS', 'VOTING', 'governance.voting_opened',
+          'Voting open', 'Voting is open in your community\'s sheriff election.');
+      }
+    }
+
+    // VOTING → TALLYING at votingCloseAt — freeze the tally snapshot.
+    const toTally = await this.dueElections('VOTING', { votingCloseAt: { lte: now } });
+    for (const e of toTally) {
+      const counts = await this.elections.tallyCounts(e);
+      const moved = await this.prisma.communityElection.updateMany({
+        where: { id: e.id, status: 'VOTING' },
+        data: { status: 'TALLYING', tallySnapshot: counts },
+      });
+      if (moved.count === 0) continue; // another tick won the race
+      await this.audit(null, 'governance.tally_frozen', e.id, { tally: counts as unknown as Prisma.InputJsonValue });
+      await this.notifyElectoralAdmins(
+        'Election ready for certification',
+        'Voting closed in a sheriff election — the tally is frozen and awaiting certification.',
+        `gov:tally:${e.id}`,
+      );
+    }
+  }
+
+  private async expireCommissions(now: Date) {
+    const due = await this.prisma.sheriffCommission.findMany({
+      where: { status: 'ACTIVE', termEndsAt: { lte: now } },
+      select: { id: true, userId: true },
+      take: 200,
+    });
+    for (const c of due) {
+      const moved = await this.prisma.sheriffCommission.updateMany({
+        where: { id: c.id, status: 'ACTIVE' },
+        data: { status: 'EXPIRED' },
+      });
+      if (moved.count === 0) continue;
+      await this.audit(null, 'governance.commission_expired', c.id, { userId: c.userId });
+      await this.dispatch.notify({
+        userId: c.userId, kind: 'GOVERNANCE',
+        title: 'Sheriff term ended',
+        body: 'Your sheriff commission reached its term end and is now expired.',
+        dedupeKey: `gov:expired:${c.id}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async dueElections(status: string, timeFilter: Prisma.CommunityElectionWhereInput) {
+    return this.prisma.communityElection.findMany({
+      where: { status: status as CommunityElection['status'], ...timeFilter },
+      take: 100,
+    });
+  }
+
+  /**
+   * Status-guarded transition + audit + follower fan-out. updateMany
+   * returns 0 when a concurrent tick already moved the row — the whole
+   * sweep is idempotent.
+   */
+  private async transition(
+    e: CommunityElection, from: string, to: string,
+    auditAction: string, title: string, body: string,
+    extraMeta: Prisma.InputJsonValue = {},
+  ) {
+    const moved = await this.prisma.communityElection.updateMany({
+      where: { id: e.id, status: from as CommunityElection['status'] },
+      data: { status: to as CommunityElection['status'] },
+    });
+    if (moved.count === 0) return;
+    await this.audit(null, auditAction, e.id, { from, to, ...(extraMeta as object) });
+    const followers = await this.prisma.geoFollow.findMany({
+      where: {
+        OR: [
+          { countryId: e.countryId },
+          ...(e.adminAreaId ? [{ adminAreaId: e.adminAreaId }] : []),
+          ...(e.localityId ? [{ localityId: e.localityId }] : []),
+        ],
+      },
+      select: { userId: true }, distinct: ['userId'], take: 500,
+    });
+    for (const f of followers) {
+      await this.dispatch.notify({
+        userId: f.userId, kind: 'GOVERNANCE', title, body,
+        targetType: 'ELECTION', targetId: e.id,
+        dedupeKey: `gov:${auditAction}:${e.id}:${f.userId}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
+      select: { id: true }, take: 50,
+    });
+    for (const a of admins) {
+      await this.dispatch.notify({
+        userId: a.id, kind: 'GOVERNANCE', title, body,
+        dedupeKey: `${dedupeKey}:${a.id}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async audit(actorId: string | null, action: string, targetId: string, metadata: Prisma.InputJsonValue) {
+    await this.prisma.auditLog.create({
+      data: { actorId, action, targetType: 'ELECTION', targetId, metadata },
+    });
+  }
+}

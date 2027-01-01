@@ -29,6 +29,7 @@ describe('GovernanceService — sheriff foundation', () => {
     userProfile: { findUnique: jest.fn().mockResolvedValue(null) },
     moderationCase: { findUnique: jest.fn().mockResolvedValue(null) },
     intelReport: { findUnique: jest.fn().mockResolvedValue(null) },
+    administrativeArea: { findMany: jest.fn().mockResolvedValue([]) },
   });
   const svc = (prisma: unknown) => new GovernanceService(prisma as never);
 
@@ -96,6 +97,44 @@ describe('GovernanceService — sheriff foundation', () => {
         s.assertSheriffTarget(c, target({ jurisdiction: { countryId: 'ng', adminAreaId: 'abuja-fct', localityId: null } })),
       ).toThrow(ForbiddenException);
       expect(() => s.assertSheriffTarget(c, target({ jurisdiction: null }))).toThrow(ForbiddenException);
+    });
+  });
+
+  describe('nodeCovers — descendant-aware containment', () => {
+    it('ADMIN_AREA covers descendant areas via the parentId walk', async () => {
+      const prisma = makePrisma();
+      // lagos-state → [ikeja-div], ikeja-div → [ikeja-east]
+      prisma.administrativeArea.findMany
+        .mockResolvedValueOnce([{ id: 'ikeja-div' }])
+        .mockResolvedValueOnce([{ id: 'ikeja-east' }])
+        .mockResolvedValue([]);
+      const s = svc(prisma);
+      const c = commission({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: 'ikeja-east', localityId: 'x' })).toBe(true);
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: 'abuja-fct', localityId: null })).toBe(false);
+    });
+
+    it('skips the walk entirely when the target area is the node itself', async () => {
+      const prisma = makePrisma();
+      const s = svc(prisma);
+      const c = commission({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: null })).toBe(true);
+      expect(prisma.administrativeArea.findMany).not.toHaveBeenCalled();
+    });
+
+    it('LOCALITY still requires an exact locality match', async () => {
+      const prisma = makePrisma();
+      const s = svc(prisma);
+      const c = commission({ level: 'LOCALITY', localityId: 'lagos' });
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' })).toBe(true);
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'ikeja' })).toBe(false);
+    });
+
+    it('unresolved targets (no adminAreaId) fail closed', async () => {
+      const prisma = makePrisma();
+      const s = svc(prisma);
+      const c = commission({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
+      expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: null, localityId: null })).toBe(false);
     });
   });
 

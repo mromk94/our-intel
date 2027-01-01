@@ -66,6 +66,63 @@ export class GovernanceService {
   }
 
   /**
+   * All admin areas inside `rootAreaId`'s subtree (inclusive) — bounded
+   * BFS over the parentId chain, no postgis needed.
+   */
+  async descendantAreaIds(rootAreaId: string): Promise<Set<string>> {
+    const seen = new Set<string>([rootAreaId]);
+    let frontier = [rootAreaId];
+    while (frontier.length && seen.size < 500) {
+      const children = await this.prisma.administrativeArea.findMany({
+        where: { parentId: { in: frontier } },
+        select: { id: true },
+      });
+      frontier = children.map((c) => c.id).filter((id) => !seen.has(id));
+      frontier.forEach((id) => seen.add(id));
+    }
+    return seen;
+  }
+
+  /**
+   * Deep containment — like commissionCovers but ADMIN_AREA nodes also
+   * cover descendant areas (and their localities) per the jurisdiction
+   * model. Elections and the sheriff path use this variant.
+   */
+  async nodeCovers(
+    node: { level: JurisdictionLevel; countryId: string; adminAreaId?: string | null; localityId?: string | null },
+    geo: Jurisdiction,
+  ): Promise<boolean> {
+    if (geo.countryId !== node.countryId) return false;
+    if (node.level === 'COUNTRY') return true;
+    if (node.level === 'LOCALITY') {
+      return geo.localityId !== null && geo.localityId === node.localityId;
+    }
+    if (!node.adminAreaId) return false;
+    // Target resolves to an area id: its own area, or its locality's area.
+    if (geo.adminAreaId === null) return false;
+    const areas = geo.adminAreaId === node.adminAreaId
+      ? new Set([node.adminAreaId])
+      : await this.descendantAreaIds(node.adminAreaId);
+    return areas.has(geo.adminAreaId);
+  }
+
+  /** Async target guard — nodeCovers containment on top of the invariants. */
+  async assertSheriffTargetDeep(commission: SheriffCommission, target: SheriffTarget): Promise<void> {
+    if (target.userId === commission.userId) {
+      throw new ForbiddenException('A sheriff cannot act on their own account');
+    }
+    if (target.role !== 'USER') {
+      throw new ForbiddenException('Administrative accounts are outside sheriff jurisdiction');
+    }
+    if (target.residencyLevel === 'DIPLOMAT') {
+      throw new ForbiddenException('Accredited diplomats are outside sheriff jurisdiction');
+    }
+    if (!target.jurisdiction || !(await this.nodeCovers(commission, target.jurisdiction))) {
+      throw new ForbiddenException('Target is outside this commission’s jurisdiction');
+    }
+  }
+
+  /**
    * The authority boundary, evaluated at action time — every sheriff write
    * must pass this. Invariants:
    *   1. target is not the commissioner (no self-moderation)

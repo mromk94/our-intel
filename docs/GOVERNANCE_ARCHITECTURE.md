@@ -564,14 +564,28 @@ active commission (read-only). Mobile follows.
 > schema.prisma`, applied with `db execute`, and recorded with
 > `migrate resolve --applied`.
 
-**Phase 1 — jurisdiction + elections core**
-4. `GovernanceModule`: `JurisdictionService` (containment resolver +
-   tests against the seeded geo tree), `GovernanceSweepService`
-   (phase transitions, term expiry).
-5. `ElectionsService` + public/auth controller: schedule (ELECTORAL),
-   list/get, nominate, vote, challenge — eligibility + one-ballot
-   invariant + tally snapshot.
-6. `certify` → `SheriffCommission` mint + notifications + audit.
+**Phase 1 — jurisdiction + elections core** ✅ landed
+4. `GovernanceService` gained descendant-aware containment
+   (`descendantAreaIds` BFS over `parentId`, `nodeCovers`,
+   `assertSheriffTargetDeep`); `GovernanceSweepService` ticks every 30s —
+   SCHEDULED→NOMINATIONS→VOTING→TALLYING (+auto-CANCELLED on zero
+   candidacies), freezes `tallySnapshot` at close, expires commissions at
+   term end — all status-guarded `updateMany` (idempotent races) + audit
+   + GOVERNANCE notification fan-out.
+5. `ElectionsService` + controllers: public list/get/jurisdictions
+   (tallies only post-close, no voter→choice ever); auth
+   nominate/withdraw/vote/challenge — eligibility (ACTIVE, account age ≥
+   `governance.minAccountAgeDays`, no ALL_WRITE, residency inside node via
+   `nodeCovers`; candidates additionally USER-role + no live commission);
+   one-ballot via DB unique (P2002→409); challenge (voters only,
+   TALLYING only, one open at a time) → CHALLENGED.
+6. `certify` — snapshot↔live-recount drift check (drift ⇒
+   `certify_blocked` audit + 409), top-`seats` winners (votes desc,
+   earliest candidacy tie-break), `SheriffCommission` mint
+   (`governance.sheriffTermDays`, default 90) + winner/follower
+   notifications + audit. `appoint` = bootstrap path (electionId null).
+   Commission suspend/revoke, challenge decide, oversight lists — all
+   `@Roles(...ELECTORAL)`. `TargetType.ELECTION` added for deep links.
 
 **Phase 2 — sheriff operations**
 7. `SheriffService`: scoped queue, `assertSheriffTargetable`,

@@ -1,0 +1,757 @@
+import {
+  BadRequestException, ConflictException, ForbiddenException,
+  Injectable, NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type {
+  CommunityElection, ElectionStatus, JurisdictionLevel, User,
+} from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationDispatchService } from '../notifications/dispatch.service';
+import { GovernanceService, type Jurisdiction } from './governance.service';
+
+export interface GeoNode {
+  level: JurisdictionLevel;
+  countryId: string;
+  adminAreaId?: string | null;
+  localityId?: string | null;
+}
+
+export interface ScheduleInput extends GeoNode {
+  seats?: number;
+  nominationsOpenAt: Date;
+  nominationsCloseAt: Date;
+  votingOpenAt: Date;
+  votingCloseAt: Date;
+}
+
+const DEFAULT_MIN_ACCOUNT_AGE_DAYS = 30;
+const DEFAULT_SHERIFF_TERM_DAYS = 90;
+const DAY_MS = 864e5;
+const NOTIFY_FANOUT_CAP = 500;
+
+const CANDIDATE_PUBLIC = {
+  id: true, status: true, statement: true, createdAt: true,
+  user: {
+    select: {
+      handle: true,
+      profile: { select: { displayName: true, avatarUrl: true } },
+    },
+  },
+} satisfies Prisma.ElectionCandidacySelect;
+
+@Injectable()
+export class ElectionsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly governance: GovernanceService,
+    private readonly dispatch: NotificationDispatchService,
+  ) {}
+
+  // ------------------------------------------------------------- reads
+
+  async list(query: {
+    countryId?: string; adminAreaId?: string; localityId?: string;
+    status?: ElectionStatus; take?: number; cursor?: string;
+  }) {
+    const take = Math.min(query.take ?? 20, 50);
+    const items = await this.prisma.communityElection.findMany({
+      where: {
+        ...(query.countryId ? { countryId: query.countryId } : {}),
+        ...(query.adminAreaId ? { adminAreaId: query.adminAreaId } : {}),
+        ...(query.localityId ? { localityId: query.localityId } : {}),
+        ...(query.status ? { status: query.status } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      include: {
+        country: { select: { name: true, iso2: true } },
+        adminArea: { select: { name: true } },
+        locality: { select: { name: true } },
+      },
+    });
+    const nextCursor = items.length > take ? items[take - 1].id : null;
+    return { items: items.slice(0, take).map((e) => this.publicElection(e)), nextCursor };
+  }
+
+  /** Public election detail — candidacies + aggregate counts; voter data never leaves. */
+  async get(id: string, viewerId?: string) {
+    const election = await this.prisma.communityElection.findUnique({
+      where: { id },
+      include: {
+        country: { select: { name: true, iso2: true } },
+        adminArea: { select: { name: true } },
+        locality: { select: { name: true } },
+        candidacies: { orderBy: { createdAt: 'asc' }, select: CANDIDATE_PUBLIC },
+      },
+    });
+    if (!election) throw new NotFoundException('Election not found');
+
+    // Counts are only meaningful (and only exposed) once voting has closed —
+    // the frozen snapshot is the source of truth; a live recount covers
+    // certified elections whose snapshot predates the column.
+    const counts = await this.tallyCounts(election);
+    const tallied = election.status !== 'SCHEDULED' && election.status !== 'NOMINATIONS' && election.status !== 'VOTING';
+
+    let viewer: { hasVoted: boolean; candidacyId: string | null } | null = null;
+    if (viewerId) {
+      const [ballot, candidacy] = await Promise.all([
+        this.prisma.electionBallot.findFirst({
+          where: { electionId: id, voterId: viewerId }, select: { id: true },
+        }),
+        this.prisma.electionCandidacy.findUnique({
+          where: { electionId_userId: { electionId: id, userId: viewerId } },
+          select: { id: true },
+        }),
+      ]);
+      viewer = { hasVoted: !!ballot, candidacyId: candidacy?.id ?? null };
+    }
+
+    return {
+      ...this.publicElection(election),
+      candidacies: election.candidacies.map((c) => ({
+        ...c,
+        // Ballot counts surface only after the tally is frozen.
+        ballots: tallied ? (counts[c.id] ?? 0) : null,
+      })),
+      totalBallots: tallied ? Object.values(counts).reduce((a, b) => a + b, 0) : null,
+      viewer,
+    };
+  }
+
+  /** Commissions + open elections on a geo node — the public jurisdiction view. */
+  async jurisdictions(node: { countryId?: string; adminAreaId?: string; localityId?: string }) {
+    const where = {
+      ...(node.countryId ? { countryId: node.countryId } : {}),
+      ...(node.adminAreaId ? { adminAreaId: node.adminAreaId } : {}),
+      ...(node.localityId ? { localityId: node.localityId } : {}),
+    };
+    const now = new Date();
+    const [commissions, elections] = await Promise.all([
+      this.prisma.sheriffCommission.findMany({
+        where: { ...where, status: 'ACTIVE', termEndsAt: { gt: now } },
+        include: {
+          user: {
+            select: {
+              handle: true,
+              profile: { select: { displayName: true, avatarUrl: true } },
+            },
+          },
+        },
+        orderBy: { termStartAt: 'desc' },
+        take: 50,
+      }),
+      this.prisma.communityElection.findMany({
+        where: { ...where, status: { in: ['SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED'] } },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+    ]);
+    return {
+      commissions: commissions.map((c) => ({
+        id: c.id, level: c.level, termEndsAt: c.termEndsAt,
+        holder: c.user,
+      })),
+      elections: elections.map((e) => this.publicElection(e)),
+    };
+  }
+
+  // ---------------------------------------------------- participation
+
+  /** Self-nomination during NOMINATIONS — candidacy is ACCEPTED by default. */
+  async nominate(userId: string, electionId: string, statement?: string) {
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'NOMINATIONS') {
+      throw new ConflictException('Nominations are not open for this election');
+    }
+    await this.assertCandidateEligible(userId, election);
+    const existing = await this.prisma.electionCandidacy.findUnique({
+      where: { electionId_userId: { electionId, userId } },
+    });
+    if (existing && existing.status !== 'WITHDRAWN') {
+      throw new ConflictException('You are already a candidate in this election');
+    }
+    const candidacy = existing
+      ? await this.prisma.electionCandidacy.update({
+          where: { id: existing.id },
+          data: { status: 'ACCEPTED', statement: statement ?? existing.statement },
+        })
+      : await this.prisma.electionCandidacy.create({
+          data: { electionId, userId, statement, status: 'ACCEPTED' },
+        });
+    await this.audit(userId, 'governance.candidacy_accepted', electionId, { candidacyId: candidacy.id });
+    return { candidacy };
+  }
+
+  async withdraw(userId: string, electionId: string) {
+    const candidacy = await this.prisma.electionCandidacy.findUnique({
+      where: { electionId_userId: { electionId, userId } },
+    });
+    if (!candidacy || candidacy.status === 'WITHDRAWN') {
+      throw new NotFoundException('No active candidacy to withdraw');
+    }
+    const election = await this.mustElection(electionId);
+    if (!['NOMINATIONS', 'VOTING'].includes(election.status)) {
+      throw new ConflictException('Candidacy can no longer be withdrawn');
+    }
+    await this.prisma.electionCandidacy.update({
+      where: { id: candidacy.id }, data: { status: 'WITHDRAWN' },
+    });
+    await this.audit(userId, 'governance.candidacy_withdrawn', electionId, { candidacyId: candidacy.id });
+    return { withdrawn: true };
+  }
+
+  /**
+   * One ballot per (election, voter) — the DB unique index is the
+   * invariant; P2002 → 409. Voter→choice never leaves the service:
+   * only aggregate counts are read back.
+   */
+  async vote(userId: string, electionId: string, candidacyId: string) {
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'VOTING') {
+      throw new ConflictException('Voting is not open for this election');
+    }
+    const candidacy = await this.prisma.electionCandidacy.findFirst({
+      where: { id: candidacyId, electionId, status: 'ACCEPTED' },
+      select: { id: true },
+    });
+    if (!candidacy) throw new BadRequestException('Not an accepted candidacy in this election');
+    await this.assertVoterEligible(userId, election);
+    try {
+      await this.prisma.electionBallot.create({ data: { electionId, candidacyId, voterId: userId } });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('Ballot already cast in this election');
+      }
+      throw e;
+    }
+    // Secret-ballot audit — the action is logged, never the choice.
+    await this.audit(userId, 'governance.ballot_cast', electionId, {});
+    return { cast: true };
+  }
+
+  /** Eligible voters may challenge a tally — pauses certification. */
+  async challenge(userId: string, electionId: string, body: string) {
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'TALLYING') {
+      throw new ConflictException('Challenges are only open during tallying');
+    }
+    const ballot = await this.prisma.electionBallot.findFirst({
+      where: { electionId, voterId: userId }, select: { id: true },
+    });
+    if (!ballot) throw new ForbiddenException('Only voters in this election may challenge its result');
+    const open = await this.prisma.electionChallenge.findFirst({
+      where: { electionId, status: 'OPEN' }, select: { id: true },
+    });
+    if (open) throw new ConflictException('An open challenge already exists for this election');
+    const challenge = await this.prisma.$transaction(async (tx) => {
+      const c = await tx.electionChallenge.create({
+        data: { electionId, challengerId: userId, body },
+      });
+      await tx.communityElection.update({
+        where: { id: electionId }, data: { status: 'CHALLENGED' },
+      });
+      return c;
+    });
+    await this.audit(userId, 'governance.challenge_filed', electionId, { challengeId: challenge.id });
+    await this.notifyElectoralAdmins(
+      'Election challenged',
+      `A challenge was filed against an election in ${await this.nodeLabel(election)}. Certification is paused.`,
+      `gov:challenge:${challenge.id}`,
+    );
+    return { challenge };
+  }
+
+  // -------------------------------------------------------- admin ops
+
+  async schedule(adminId: string, input: ScheduleInput) {
+    const node = await this.validateNode(input);
+    this.validateWindows(input);
+    const election = await this.prisma.communityElection.create({
+      data: {
+        ...node,
+        seats: Math.max(1, input.seats ?? 1),
+        nominationsOpenAt: input.nominationsOpenAt,
+        nominationsCloseAt: input.nominationsCloseAt,
+        votingOpenAt: input.votingOpenAt,
+        votingCloseAt: input.votingCloseAt,
+        createdById: adminId,
+      },
+    });
+    await this.audit(adminId, 'governance.election_scheduled', election.id, {
+      level: election.level, seats: election.seats,
+    });
+    return { election: this.publicElection(election) };
+  }
+
+  async cancel(adminId: string, electionId: string, reason: string) {
+    const election = await this.mustElection(electionId);
+    if (['CERTIFIED', 'CANCELLED'].includes(election.status)) {
+      throw new ConflictException(`Election is already ${election.status.toLowerCase()}`);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.communityElection.update({
+        where: { id: electionId },
+        data: { status: 'CANCELLED', cancelledReason: reason },
+      });
+      await tx.electionChallenge.updateMany({
+        where: { electionId, status: 'OPEN' },
+        data: { status: 'REJECTED', decisionById: adminId, decisionNote: 'Election cancelled', decidedAt: new Date() },
+      });
+    });
+    await this.audit(adminId, 'governance.election_cancelled', electionId, { reason });
+    await this.notifyFollowers(election, 'Election cancelled',
+      `The ${await this.nodeLabel(election)} sheriff election was cancelled.`, `gov:cancel:${electionId}`);
+    return { cancelled: true };
+  }
+
+  async disqualify(adminId: string, candidacyId: string, reason: string) {
+    const candidacy = await this.prisma.electionCandidacy.findUnique({
+      where: { id: candidacyId },
+      include: { election: { select: { id: true, status: true, level: true, countryId: true, adminAreaId: true, localityId: true } } },
+    });
+    if (!candidacy) throw new NotFoundException('Candidacy not found');
+    if (!['NOMINATED', 'ACCEPTED'].includes(candidacy.status)) {
+      throw new ConflictException(`Candidacy is already ${candidacy.status.toLowerCase()}`);
+    }
+    await this.prisma.electionCandidacy.update({
+      where: { id: candidacyId },
+      data: { status: 'DISQUALIFIED', decidedById: adminId },
+    });
+    await this.audit(adminId, 'governance.candidacy_disqualified', candidacy.election.id, {
+      candidacyId, userId: candidacy.userId, reason,
+    });
+    await this.dispatch.notify({
+      userId: candidacy.userId, kind: 'GOVERNANCE',
+      title: 'Candidacy disqualified',
+      body: 'Your sheriff candidacy was disqualified by the electoral administration.',
+      targetType: 'ELECTION', targetId: candidacy.election.id,
+      dedupeKey: `gov:dq:${candidacyId}`,
+    });
+    return { disqualified: true };
+  }
+
+  /** TALLYING → CERTIFIED + commission mint — the only election path to a commission. */
+  async certify(adminId: string, electionId: string) {
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'TALLYING') {
+      throw new ConflictException('Only a tallied election can be certified');
+    }
+    const openChallenge = await this.prisma.electionChallenge.findFirst({
+      where: { electionId, status: 'OPEN' }, select: { id: true },
+    });
+    if (openChallenge) throw new ConflictException('An open challenge must be decided first');
+
+    // Snapshot vs live recount — drift means tampering; refuse to certify.
+    // The recount must bypass tallyCounts, which prefers the snapshot.
+    const snapshot = (election.tallySnapshot ?? {}) as Record<string, number>;
+    const grouped = await this.prisma.electionBallot.groupBy({
+      by: ['candidacyId'], where: { electionId }, _count: { _all: true },
+    });
+    const live = Object.fromEntries(grouped.map((g) => [g.candidacyId, g._count._all]));
+    const drift = Object.keys({ ...snapshot, ...live })
+      .some((k) => (snapshot[k] ?? 0) !== (live[k] ?? 0));
+    if (drift) {
+      await this.audit(adminId, 'governance.certify_blocked', electionId, { snapshot, live });
+      throw new ConflictException('Tally snapshot does not match the live recount — investigate before certifying');
+    }
+
+    // Winners: top `seats` ACCEPTED candidacies — votes desc, earliest
+    // candidacy first as the deterministic tie-break.
+    const candidacies = await this.prisma.electionCandidacy.findMany({
+      where: { electionId, status: 'ACCEPTED' },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, userId: true },
+    });
+    const winners = candidacies
+      .map((c) => ({ ...c, votes: snapshot[c.id] ?? 0 }))
+      .sort((a, b) => b.votes - a.votes)
+      .slice(0, election.seats);
+    if (!winners.length) throw new ConflictException('No eligible candidacies to certify');
+
+    const termDays = await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
+    const now = new Date();
+    const termEnds = new Date(now.getTime() + termDays * DAY_MS);
+
+    const commissions = await this.prisma.$transaction(async (tx) => {
+      const rows = [];
+      for (const w of winners) {
+        rows.push(await tx.sheriffCommission.create({
+          data: {
+            userId: w.userId, electionId,
+            level: election.level, countryId: election.countryId,
+            adminAreaId: election.adminAreaId, localityId: election.localityId,
+            status: 'ACTIVE', termStartAt: now, termEndsAt: termEnds,
+            appointedById: adminId,
+          },
+        }));
+      }
+      await tx.communityElection.update({
+        where: { id: electionId },
+        data: { status: 'CERTIFIED', certifiedById: adminId, certifiedAt: now },
+      });
+      return rows;
+    });
+
+    await this.audit(adminId, 'governance.election_certified', electionId, {
+      seats: election.seats, winners: winners.map((w) => ({ candidacyId: w.id, userId: w.userId, votes: w.votes })),
+    });
+    const label = await this.nodeLabel(election);
+    for (const w of winners) {
+      await this.dispatch.notify({
+        userId: w.userId, kind: 'GOVERNANCE',
+        title: 'You have been commissioned as Sheriff',
+        body: `The ${label} election is certified — your commission runs until ${termEnds.toDateString()}.`,
+        targetType: 'ELECTION', targetId: electionId,
+        dedupeKey: `gov:commissioned:${electionId}:${w.userId}`,
+      });
+    }
+    await this.notifyFollowers(election, 'Sheriff commissioned',
+      `The ${label} election is certified and sheriff commission${winners.length > 1 ? 's are' : ' is'} active.`,
+      `gov:certified:${electionId}`);
+    return { certified: true, commissions };
+  }
+
+  /**
+   * Direct appointment — the bootstrap path (electionId: null). Same
+   * eligibility rules, same audit trail; used until the first elections
+   * exist or to fill vacancies mid-term.
+   */
+  async appoint(adminId: string, input: GeoNode & { userId: string; termDays?: number }) {
+    const node = await this.validateNode(input);
+    const target = await this.prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { id: true, status: true, role: true },
+    });
+    if (!target || target.status !== 'ACTIVE') throw new NotFoundException('User not found or not active');
+    if (target.role !== 'USER') {
+      throw new BadRequestException('Commissions can only be granted to ordinary users — sheriffs keep USER role');
+    }
+    const overlap = await this.prisma.sheriffCommission.findFirst({
+      where: {
+        userId: input.userId, status: 'ACTIVE', termEndsAt: { gt: new Date() },
+        level: node.level, countryId: node.countryId,
+        adminAreaId: node.adminAreaId ?? null, localityId: node.localityId ?? null,
+      },
+      select: { id: true },
+    });
+    if (overlap) throw new ConflictException('User already holds an active commission on this node');
+    const termDays = input.termDays ?? await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
+    const now = new Date();
+    const commission = await this.prisma.sheriffCommission.create({
+      data: {
+        userId: input.userId, electionId: null,
+        ...node,
+        status: 'ACTIVE', termStartAt: now,
+        termEndsAt: new Date(now.getTime() + termDays * DAY_MS),
+        appointedById: adminId,
+      },
+    });
+    await this.audit(adminId, 'governance.commission_appointed', commission.id, {
+      userId: input.userId, level: node.level, termDays,
+    });
+    await this.dispatch.notify({
+      userId: input.userId, kind: 'GOVERNANCE',
+      title: 'You have been appointed Sheriff',
+      body: `Your commission for ${await this.nodeLabel(node)} is now active.`,
+      dedupeKey: `gov:appointed:${commission.id}`,
+    });
+    return { commission };
+  }
+
+  async setCommissionStatus(
+    adminId: string, commissionId: string,
+    to: 'SUSPENDED' | 'REVOKED', reason: string,
+  ) {
+    const commission = await this.prisma.sheriffCommission.findUnique({ where: { id: commissionId } });
+    if (!commission) throw new NotFoundException('Commission not found');
+    if (!['ACTIVE', 'SUSPENDED'].includes(commission.status) || commission.status === to) {
+      throw new ConflictException(`Commission cannot move from ${commission.status} to ${to}`);
+    }
+    if (to === 'SUSPENDED' && commission.status !== 'ACTIVE') {
+      throw new ConflictException('Only an active commission can be suspended');
+    }
+    const updated = await this.prisma.sheriffCommission.update({
+      where: { id: commissionId },
+      data: {
+        status: to,
+        ...(to === 'REVOKED'
+          ? { revokedById: adminId, revokedAt: new Date(), revokeReason: reason }
+          : {}),
+      },
+    });
+    await this.audit(adminId, `governance.commission_${to.toLowerCase()}`, commissionId, {
+      userId: commission.userId, reason,
+    });
+    await this.dispatch.notify({
+      userId: commission.userId, kind: 'GOVERNANCE',
+      title: `Sheriff commission ${to.toLowerCase()}`,
+      body: `Your sheriff commission was ${to.toLowerCase()}. ${reason}`,
+      dedupeKey: `gov:commission-${to.toLowerCase()}:${commissionId}`,
+    });
+    return { commission: updated };
+  }
+
+  async decideChallenge(
+    adminId: string, challengeId: string,
+    input: { upheld: boolean; note?: string },
+  ) {
+    const challenge = await this.prisma.electionChallenge.findUnique({
+      where: { id: challengeId },
+      include: { election: true },
+    });
+    if (!challenge) throw new NotFoundException('Challenge not found');
+    if (challenge.status !== 'OPEN') throw new ConflictException('Challenge is already decided');
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.electionChallenge.update({
+        where: { id: challengeId },
+        data: {
+          status: input.upheld ? 'UPHELD' : 'REJECTED',
+          decisionById: adminId, decisionNote: input.note, decidedAt: now,
+        },
+      });
+      await tx.communityElection.update({
+        where: { id: challenge.electionId },
+        data: input.upheld
+          ? { status: 'CANCELLED', cancelledReason: `Challenge upheld${input.note ? `: ${input.note}` : ''}` }
+          : { status: 'TALLYING' },
+      });
+    });
+    await this.audit(adminId, `governance.challenge_${input.upheld ? 'upheld' : 'rejected'}`,
+      challenge.electionId, { challengeId, note: input.note });
+    await this.dispatch.notify({
+      userId: challenge.challengerId, kind: 'GOVERNANCE',
+      title: `Challenge ${input.upheld ? 'upheld' : 'rejected'}`,
+      body: `Your election challenge was ${input.upheld ? 'upheld — the election was cancelled' : 'rejected — tallying resumes'}.`,
+      targetType: 'ELECTION', targetId: challenge.electionId,
+      dedupeKey: `gov:challenge-decided:${challengeId}`,
+    });
+    return { upheld: input.upheld };
+  }
+
+  async listCommissions(query: {
+    status?: string; countryId?: string; adminAreaId?: string;
+    localityId?: string; take?: number; cursor?: string;
+  }) {
+    const take = Math.min(query.take ?? 20, 50);
+    const items = await this.prisma.sheriffCommission.findMany({
+      where: {
+        ...(query.status ? { status: query.status as never } : {}),
+        ...(query.countryId ? { countryId: query.countryId } : {}),
+        ...(query.adminAreaId ? { adminAreaId: query.adminAreaId } : {}),
+        ...(query.localityId ? { localityId: query.localityId } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      include: {
+        user: { select: { handle: true, profile: { select: { displayName: true } } } },
+        election: { select: { id: true, certifiedAt: true } },
+      },
+    });
+    const nextCursor = items.length > take ? items[take - 1].id : null;
+    return { items: items.slice(0, take), nextCursor };
+  }
+
+  async listChallenges(status?: 'OPEN' | 'UPHELD' | 'REJECTED') {
+    return this.prisma.electionChallenge.findMany({
+      where: status ? { status } : {},
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        challenger: { select: { handle: true } },
+        election: { select: { id: true, level: true, status: true } },
+      },
+    });
+  }
+
+  // ------------------------------------------------------- internals
+
+  /** Shared public serialization — geo names resolved, internals stripped. */
+  private publicElection(e: CommunityElection & {
+    country?: { name: string; iso2: string } | null;
+    adminArea?: { name: string } | null;
+    locality?: { name: string } | null;
+  }) {
+    return {
+      id: e.id, level: e.level, status: e.status, seats: e.seats,
+      countryId: e.countryId, adminAreaId: e.adminAreaId, localityId: e.localityId,
+      country: e.country?.name ?? null, countryIso: e.country?.iso2 ?? null,
+      adminArea: e.adminArea?.name ?? null, locality: e.locality?.name ?? null,
+      nominationsOpenAt: e.nominationsOpenAt, nominationsCloseAt: e.nominationsCloseAt,
+      votingOpenAt: e.votingOpenAt, votingCloseAt: e.votingCloseAt,
+      certifiedAt: e.certifiedAt, cancelledReason: e.cancelledReason,
+      createdAt: e.createdAt,
+    };
+  }
+
+  /** Ballot counts per candidacy — frozen snapshot preferred, live recount otherwise. */
+  async tallyCounts(election: CommunityElection): Promise<Record<string, number>> {
+    if (election.tallySnapshot) return election.tallySnapshot as Record<string, number>;
+    const grouped = await this.prisma.electionBallot.groupBy({
+      by: ['candidacyId'], where: { electionId: election.id }, _count: { _all: true },
+    });
+    return Object.fromEntries(grouped.map((g) => [g.candidacyId, g._count._all]));
+  }
+
+  private async mustElection(id: string) {
+    const e = await this.prisma.communityElection.findUnique({ where: { id } });
+    if (!e) throw new NotFoundException('Election not found');
+    return e;
+  }
+
+  /**
+   * Normalize + verify the geo node server-side — client hints are
+   * re-derived: LOCALITY elections inherit the locality's real chain,
+   * ADMIN_AREA elections verify the area belongs to the country.
+   */
+  private async validateNode(node: GeoNode): Promise<GeoNode> {
+    const country = await this.prisma.country.findUnique({
+      where: { id: node.countryId }, select: { id: true },
+    });
+    if (!country) throw new BadRequestException('Unknown country');
+    if (node.level === 'COUNTRY') {
+      return { level: 'COUNTRY', countryId: country.id, adminAreaId: null, localityId: null };
+    }
+    if (node.level === 'ADMIN_AREA') {
+      if (!node.adminAreaId) throw new BadRequestException('adminAreaId is required for ADMIN_AREA elections');
+      const area = await this.prisma.administrativeArea.findUnique({
+        where: { id: node.adminAreaId }, select: { countryId: true },
+      });
+      if (!area || area.countryId !== country.id) {
+        throw new BadRequestException('Admin area does not belong to the country');
+      }
+      return { level: 'ADMIN_AREA', countryId: country.id, adminAreaId: node.adminAreaId, localityId: null };
+    }
+    if (!node.localityId) throw new BadRequestException('localityId is required for LOCALITY elections');
+    const locality = await this.prisma.locality.findUnique({
+      where: { id: node.localityId }, select: { countryId: true, adminAreaId: true },
+    });
+    if (!locality || locality.countryId !== country.id) {
+      throw new BadRequestException('Locality does not belong to the country');
+    }
+    return { level: 'LOCALITY', countryId: country.id, adminAreaId: locality.adminAreaId, localityId: node.localityId };
+  }
+
+  private validateWindows(w: ScheduleInput) {
+    const { nominationsOpenAt: no, nominationsCloseAt: nc, votingOpenAt: vo, votingCloseAt: vc } = w;
+    if (!(no < nc)) throw new BadRequestException('Nominations must open before they close');
+    if (!(nc <= vo)) throw new BadRequestException('Voting cannot open before nominations close');
+    if (!(vo < vc)) throw new BadRequestException('Voting must open before it closes');
+    if (vc <= new Date()) throw new BadRequestException('Voting close must be in the future');
+  }
+
+  /**
+   * Franchise: ACTIVE account, minimum age, no ALL_WRITE restriction, and
+   * residency inside the election's jurisdiction. Staff may vote; they
+   * may not run (assertCandidateEligible).
+   */
+  private async assertVoterEligible(userId: string, node: GeoNode): Promise<Jurisdiction> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { status: true, createdAt: true },
+    });
+    if (!user || user.status !== 'ACTIVE') throw new ForbiddenException('Account is not eligible to vote');
+    const minAgeDays = await this.configInt('governance.minAccountAgeDays', DEFAULT_MIN_ACCOUNT_AGE_DAYS);
+    if (Date.now() - user.createdAt.getTime() < minAgeDays * DAY_MS) {
+      throw new ForbiddenException(`Accounts must be at least ${minAgeDays} days old to vote`);
+    }
+    const restriction = await this.prisma.userRestriction.findFirst({
+      where: {
+        userId, kind: 'ALL_WRITE', liftedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      select: { id: true },
+    });
+    if (restriction) throw new ForbiddenException('Account restrictions prevent participation');
+    const jurisdiction = await this.governance.resolveUserJurisdiction(userId);
+    if (!jurisdiction || !(await this.governance.nodeCovers(node, jurisdiction))) {
+      throw new ForbiddenException('Your residency is outside this election’s jurisdiction');
+    }
+    return jurisdiction;
+  }
+
+  /** Candidates: voters + plain USER role + no live commission. */
+  private async assertCandidateEligible(userId: string, node: GeoNode) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId }, select: { role: true },
+    });
+    if (!user) throw new ForbiddenException('Account not found');
+    if (user.role !== 'USER') {
+      throw new ForbiddenException('Staff accounts cannot stand for sheriff elections');
+    }
+    const active = await this.governance.activeCommissions(userId);
+    if (active.length) {
+      throw new ForbiddenException('Serving sheriffs cannot stand in another election');
+    }
+    await this.assertVoterEligible(userId, node);
+  }
+
+  private async configInt(key: string, fallback: number): Promise<number> {
+    const row = await this.prisma.platformConfig.findUnique({ where: { key }, select: { value: true } });
+    const v = row?.value;
+    return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  }
+
+  private async nodeLabel(node: GeoNode): Promise<string> {
+    if (node.level === 'LOCALITY' && node.localityId) {
+      const l = await this.prisma.locality.findUnique({ where: { id: node.localityId }, select: { name: true } });
+      if (l) return l.name;
+    }
+    if (node.level === 'ADMIN_AREA' && node.adminAreaId) {
+      const a = await this.prisma.administrativeArea.findUnique({ where: { id: node.adminAreaId }, select: { name: true } });
+      if (a) return a.name;
+    }
+    const c = await this.prisma.country.findUnique({ where: { id: node.countryId }, select: { name: true } });
+    return c?.name ?? 'this community';
+  }
+
+  /** Users following this node (any follow depth) — capped fan-out. */
+  private async followersOf(node: GeoNode): Promise<{ userId: string }[]> {
+    const rows = await this.prisma.geoFollow.findMany({
+      where: {
+        OR: [
+          { countryId: node.countryId },
+          ...(node.adminAreaId ? [{ adminAreaId: node.adminAreaId }] : []),
+          ...(node.localityId ? [{ localityId: node.localityId }] : []),
+        ],
+      },
+      select: { userId: true }, distinct: ['userId'], take: NOTIFY_FANOUT_CAP,
+    });
+    return rows;
+  }
+
+  private async notifyFollowers(
+    node: GeoNode & { id?: string }, title: string, body: string, dedupeKey: string,
+  ) {
+    const followers = await this.followersOf(node);
+    for (const f of followers) {
+      await this.dispatch.notify({
+        userId: f.userId, kind: 'GOVERNANCE', title, body,
+        ...(node.id ? { targetType: 'ELECTION' as const, targetId: node.id } : {}),
+        dedupeKey: `${dedupeKey}:${f.userId}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
+      select: { id: true }, take: 50,
+    });
+    for (const a of admins) {
+      await this.dispatch.notify({
+        userId: a.id, kind: 'GOVERNANCE', title, body,
+        dedupeKey: `${dedupeKey}:${a.id}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  private async audit(actorId: string | null, action: string, targetId: string, metadata: Prisma.InputJsonValue) {
+    await this.prisma.auditLog.create({
+      data: { actorId, action, targetType: 'ELECTION', targetId, metadata },
+    });
+  }
+}

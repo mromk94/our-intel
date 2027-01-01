@@ -1721,3 +1721,36 @@ clear, confident copy — never praise/gamification on sensitive events.
   `GET /api/v1/governance/sheriff/mine`. No write surfaces yet.
 - **Verified** — 192/192 api tests (170 baseline + 22 governance specs),
   api+admin tsc clean, live route mapped + auth-gated.
+
+## Governance — Phase 1: elections core + jurisdiction engine
+
+- **`ElectionsService`** — schedule (geo node validated server-side:
+  area/locality must belong to country; LOCALITY inherits its real
+  chain), public list/get (tallies hidden until freeze; `viewer`
+  hasVoted/myCandidacy flags), nominate (self-nomination → ACCEPTED),
+  withdraw, vote (P2002→409; ballot secrecy — audits never log choice),
+  challenge (voters-only, TALLYING-only, single-open → CHALLENGED).
+- **Eligibility** — ACTIVE + account age ≥ `governance.minAccountAgeDays`
+  (PlatformConfig, default 30) + no ALL_WRITE + residency inside node via
+  `nodeCovers` (descendant-aware ADMIN_AREA containment — `parentId`
+  BFS); candidates additionally must be USER-role + hold no commission.
+- **`certify`** — snapshot↔live-recount drift check (`certify_blocked`
+  audit on tamper), top-seats winners (votes desc, earliest-candidacy
+  tie-break), `SheriffCommission` mint (`governance.sheriffTermDays`,
+  default 90). `appoint` = audited bootstrap (electionId null, USER-only,
+  no same-node overlap). suspend/revoke/decide-challenge + oversight
+  lists — all `@Roles(...ELECTORAL)`.
+- **`GovernanceSweepService`** — 30s tick, status-guarded updateMany
+  (idempotent): SCHEDULED→NOMINATIONS→VOTING→TALLYING (+auto-CANCELLED
+  when no accepted candidacies), tally freeze, commission term expiry;
+  audit + GOVERNANCE notifications to geo followers (capped 500) and
+  electoral admins.
+- **Schema** — `TargetType.ELECTION` added (migration
+  `20270104130000_target_type_election`) for notification deep links.
+- **Live verified end-to-end** — schedule→sweep→nominate→vote
+  (dup→409)→sweep froze tally→certify minted 90-day COUNTRY commission;
+  `sheriff/mine` = isSheriff:true. Boundary checks: ELECTORAL_ADMIN gets
+  403 on /admin/users + /moderation/cases; sheriff (USER) gets 403 on
+  electoral routes. Dev: larryt holds the NG commission;
+  `governance.minAccountAgeDays` set to 0 for dev.
+- **232/232 tests** (192 + 40 governance specs), api tsc clean.
