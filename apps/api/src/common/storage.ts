@@ -1,10 +1,15 @@
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
   CreateBucketCommand,
+  CreateMultipartUploadCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListPartsCommand,
   PutBucketPolicyCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, Logger } from '@nestjs/common';
@@ -81,6 +86,88 @@ export class StorageService {
       { expiresIn: this.cfg.uploadUrlTtl },
     );
     return { url, key, headers: { 'Content-Type': contentType }, expiresIn: this.cfg.uploadUrlTtl };
+  }
+
+  // ── Multipart (resumable) uploads ─────────────────────────────────────────
+  // S3 multipart: initiate once, presign each part, then complete with the
+  // returned etags. A client that loses connectivity can re-sign the same
+  // uploadId and resume from the next missing part instead of restarting.
+
+  async createMultipart(key: string, contentType: string) {
+    await this.ensureBucket();
+    const res = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        ContentType: contentType,
+      }),
+    );
+    return res.UploadId as string;
+  }
+
+  async signPart(key: string, uploadId: string, partNumber: number) {
+    return getSignedUrl(
+      this.client,
+      new UploadPartCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+      }),
+      { expiresIn: this.cfg.uploadUrlTtl },
+    );
+  }
+
+  /**
+   * Uploaded parts + their etags — used when the client cannot read the
+   * ETag response header (CORS-restricted deployments), so the server
+   * resolves them at completion time.
+   */
+  async listParts(key: string, uploadId: string) {
+    const out: { partNumber: number; etag: string }[] = [];
+    let truncated = true;
+    let marker: string | undefined;
+    // Loop on IsTruncated — some S3 backends emit NextPartNumberMarker even
+    // on a complete listing; keying on the marker alone can spin forever.
+    while (truncated) {
+      const res = await this.client.send(
+        new ListPartsCommand({
+          Bucket: this.cfg.bucket,
+          Key: key,
+          UploadId: uploadId,
+          PartNumberMarker: marker,
+        }),
+      );
+      for (const p of res.Parts ?? []) {
+        out.push({ partNumber: p.PartNumber!, etag: p.ETag! });
+      }
+      truncated = res.IsTruncated === true;
+      marker = res.NextPartNumberMarker;
+    }
+    return out.sort((a, b) => a.partNumber - b.partNumber);
+  }
+
+  async completeMultipart(key: string, uploadId: string, parts: { partNumber: number; etag: string }[]) {
+    await this.client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: {
+          Parts: parts.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+        },
+      }),
+    );
+  }
+
+  async abortMultipart(key: string, uploadId: string) {
+    await this.client.send(
+      new AbortMultipartUploadCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        UploadId: uploadId,
+      }),
+    ).catch(() => undefined);
   }
 
   /** Post-upload verification — object must exist with the claimed size. */

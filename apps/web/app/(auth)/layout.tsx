@@ -1,3 +1,5 @@
+import { Brand } from '../../components/logo';
+
 /** Auth layout — centered floating-glass card over the ambient atmosphere. */
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -18,16 +20,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="oi-orb oi-orb--c" />
         <div className="oi-ambient__fade" />
       </div>
-      <span
-        style={{
-          color: 'var(--oi-accent-primary)',
-          fontWeight: 800,
-          fontSize: 20,
-          letterSpacing: '0.08em',
-        }}
-      >
-        OUR INTEL
-      </span>
+      <Brand size={30} />
       <div className="oi-glass oi-glass--floating" style={{ width: '100%', maxWidth: 400, padding: 'var(--oi-space-7)' }}>
         {children}
       </div>

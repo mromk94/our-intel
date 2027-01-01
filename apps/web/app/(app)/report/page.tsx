@@ -7,6 +7,7 @@ import type { CategoryKey } from '@our-intel/design-tokens';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
 import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
+import { optimizeImage, uploadMedia, type MediaKind, type UploadHandle } from '../../../lib/upload';
 
 const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
@@ -25,10 +26,14 @@ interface GeoHit { type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK'; id:
 interface Category { id: string; key: string; label: string; subcategories: { id: string; key: string; label: string }[] }
 interface MediaItem {
   mediaId?: string; name: string; previewUrl?: string;
-  status: 'signing' | 'uploading' | 'processing' | 'ready' | 'failed';
+  status: 'optimizing' | 'signing' | 'uploading' | 'processing' | 'ready' | 'failed';
   progress: number; error?: string;
   /** Kept so an offline publish can queue the file itself. */
   file?: File;
+  /** True when the payload was client-side compressed before upload. */
+  optimized?: boolean;
+  /** Live upload handle — present while an upload can still be cancelled. */
+  handle?: UploadHandle;
 }
 interface Suggestions {
   classification: {
@@ -272,6 +277,18 @@ export default function ReportPage() {
 
     if (!kind) return mark({ status: 'failed', error: 'Unsupported file type' });
 
+    // Client-side compression first — every byte saved here saves upload
+    // time and downstream storage. The re-encode also strips EXIF at source.
+    mark({ status: 'optimizing' });
+    let payload: Blob = file;
+    let contentType = file.type;
+    if (kind === 'IMAGE') {
+      const opt = await optimizeImage(file);
+      payload = opt.blob;
+      contentType = opt.contentType;
+      if (opt.optimized) mark({ optimized: true });
+    }
+
     // Media attaches to a draft — create one synchronously if autosave
     // hasn't produced an id yet.
     let reportId = draftId;
@@ -286,28 +303,19 @@ export default function ReportPage() {
       setDraftId(reportId);
     }
 
-    const sign = await api.post<{ mediaId: string; url: string; headers: Record<string, string> }>(
-      `/v1/intel/${reportId}/media/sign`,
-      { kind, contentType: file.type, byteSize: file.size },
+    mark({ status: 'uploading' });
+    const handle = uploadMedia(
+      reportId, kind, payload, contentType,
+      (pct) => mark({ progress: pct }),
     );
-    if (!sign.ok || !sign.data) return mark({ status: 'failed', error: sign.error });
-    mark({ status: 'uploading', mediaId: sign.data.mediaId });
-
-    const put = await new Promise<boolean>((resolve) => {
-      const xhr = new XMLHttpRequest();
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) mark({ progress: Math.round((e.loaded / e.total) * 100) });
-      };
-      xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-      xhr.onerror = () => resolve(false);
-      xhr.open('PUT', sign.data!.url);
-      for (const [k, v] of Object.entries(sign.data!.headers ?? {})) xhr.setRequestHeader(k, v);
-      xhr.send(file);
-    });
-    if (!put) return mark({ status: 'failed', error: 'Upload failed' });
-    mark({ status: 'processing', progress: 100 });
-    const done = await api.post(`/v1/intel/${reportId}/media/${sign.data.mediaId}/complete`);
-    mark(done.ok ? { status: 'ready' } : { status: 'failed', error: done.error });
+    mark({ handle });
+    const res = await handle.promise;
+    if (res.cancelled) {
+      return setMedia((m) => m.filter((x) => x !== item));
+    }
+    if (!res.ok) return mark({ status: 'failed', error: res.error ?? 'Upload failed', handle: undefined });
+    mark({ status: 'processing', progress: 100, mediaId: res.mediaId, handle: undefined });
+    mark({ status: 'ready' });
   };
 
   // --- publish -----------------------------------------------------------------
@@ -611,7 +619,10 @@ export default function ReportPage() {
               ? <img className="composer-media__thumb" src={m.previewUrl} alt="" />
               : <span className="composer-media__thumb composer-media__thumb--icon">{m.name.match(/\.(mp4|mov|webm)$/i) ? '🎬' : '🎙'}</span>}
             <div className="composer-media__info">
-              <span className="oi-body-sm composer-media__name">{m.name}</span>
+              <span className="oi-body-sm composer-media__name">
+                {m.name}
+                {m.optimized && <span className="oi-caption" style={{ color: 'var(--oi-accent-primary)' }}> · optimised</span>}
+              </span>
               {m.status === 'uploading' && (
                 <span className="composer-media__bar">
                   <span style={{ width: `${m.progress}%` }} />
@@ -622,11 +633,15 @@ export default function ReportPage() {
               {m.status === 'failed' ? (m.error ?? 'failed')
                 : m.status === 'ready' ? '✓'
                 : m.status === 'uploading' ? `${m.progress}%`
+                : m.status === 'optimizing' ? 'optimizing…'
                 : `${m.status}…`}
             </span>
             <button
-              className="composer-media__remove" aria-label="Remove"
-              onClick={() => setMedia((ms) => ms.filter((x) => x !== m))}
+              className="composer-media__remove" aria-label={m.status === 'uploading' || m.status === 'optimizing' ? 'Cancel upload' : 'Remove'}
+              onClick={() => {
+                m.handle?.cancel();
+                setMedia((ms) => ms.filter((x) => x !== m));
+              }}
             >✕</button>
           </div>
         ))}

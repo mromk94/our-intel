@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Avatar, Button, EmptyState, LocationPill, StatCard, useToast } from '@our-intel/ui';
 import { api, getToken, setToken } from '../../../lib/api';
+import { IFeed, IProfile } from '../../../components/icons';
 
 interface MeProfile {
   displayName?: string;
@@ -101,7 +102,7 @@ export default function ProfilePage() {
   if (!loading && !me) {
     return (
       <EmptyState
-        icon="👤"
+        icon={<IProfile size={30} />}
         title="Not signed in"
         body="Sign in to view your profile and reports."
         action={{ label: 'Sign in', onPress: () => router.push('/auth') }}
@@ -221,7 +222,7 @@ export default function ProfilePage() {
       )}
 
       <EmptyState
-        icon="📄"
+        icon={<IFeed size={30} />}
         title="No reports yet"
         body="Your published reports will appear here."
       />

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { EmptyState, ProfileCard, SkeletonCard } from '@our-intel/ui';
 import { api } from '../../../../lib/api';
+import { IPeople } from '../../../../components/icons';
 
 interface Entry {
   since: string;
@@ -40,7 +41,7 @@ export default function FollowingPage() {
   if (!items.length) {
     return (
       <EmptyState
-        icon="👥"
+        icon={<IPeople size={30} />}
         title="Not following anyone"
         body="Find people to follow — their reports show up in your Following feed."
       />

@@ -30,17 +30,26 @@ String _fmtCount(num? n) {
   return '$v';
 }
 
-/// Pick the best rendition for a phone screen — prefer ≤720p mp4.
+/// Pick the best rendition for a phone screen — prefer ≤720p mp4; on a
+/// constrained link or a lite device profile, take the smallest rendition.
 String? _streamUrl(Map<String, dynamic> clip) {
   final stream = clip['stream'] as Map<String, dynamic>?;
   if (stream == null) return null;
   final rends = (stream['renditions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-  for (final r in rends) {
-    if ((r['height'] as num? ?? 0) <= 720 && r['url'] is String) {
-      return r['url'] as String;
-    }
+  final eligible = rends
+      .where((r) => r['url'] is String && (r['height'] as num? ?? 0) > 0)
+      .toList()
+    ..sort((a, b) =>
+        (a['height'] as num? ?? 0).compareTo(b['height'] as num? ?? 0));
+  if (eligible.isEmpty) return stream['url'] as String?;
+  if (NetMonitor.instance.constrained || PerfMonitor.instance.isLite) {
+    return eligible.first['url'] as String;
   }
-  return stream['url'] as String?;
+  final hd = eligible.lastWhere(
+    (r) => (r['height'] as num? ?? 0) <= 720,
+    orElse: () => eligible.first,
+  );
+  return hd['url'] as String;
 }
 
 /// Intel Clips — vertical clip-video feed (Prompt 16).

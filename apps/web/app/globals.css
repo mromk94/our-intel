@@ -1083,3 +1083,30 @@ body {
   border-color: var(--oi-accent-primary); color: var(--oi-accent-primary);
   background: rgba(57, 167, 255, 0.12);
 }
+
+/* ── Header & chrome fixes (brand refresh) ────────────────────────────
+   Clearances between fixed chrome: sticky head (z-sticky), bottom nav
+   (z-nav, <1023px), quick-actions FAB and jump pills all stack without
+   overlap, and the head content shrinks gracefully on narrow screens. */
+
+:root { --oi-fab-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+
+/* Head — one row, children may shrink but never wrap over each other */
+.oi-page-head { min-height: 56px; }
+.oi-feed-actions {
+  display: flex; align-items: center; gap: 10px; flex: none;
+}
+.oi-feed-scope { min-width: 0; }
+
+/* Narrow viewports — drop the scope chip first, keep brand + actions */
+@media (max-width: 600px) {
+  .oi-feed-scope { display: none; }
+  .oi-feed-actions { gap: 6px; }
+}
+
+/* Below 1023px the bottom nav is fixed — clear it for floating chrome */
+@media (max-width: 1023px) {
+  :root { --oi-fab-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+  .oi-qa { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .oi-qa__menu { bottom: calc(100% + 10px); }
+}

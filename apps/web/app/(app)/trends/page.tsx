@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { EmptyState, FilterChip, StatCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
+import { ILive } from '../../../components/icons';
 
 interface Scope {
   level: 'global' | 'country' | 'adminArea' | 'locality';
@@ -182,7 +183,7 @@ function TrendsPageInner() {
 
       {loading && <p className="oi-caption">Crunching…</p>}
       {!loading && trends.length === 0 && (
-        <EmptyState icon="📡" title="No trends in this scope" body="Widen the window or drill up a level." />
+        <EmptyState icon={<ILive size={30} />} title="No trends in this scope" body="Widen the window or drill up a level." />
       )}
 
       <div className="oi-stack" style={{ gap: 0 }}>

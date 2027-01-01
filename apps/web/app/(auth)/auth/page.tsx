@@ -7,7 +7,7 @@ import { Button } from '@our-intel/ui';
 export default function WelcomePage() {
   return (
     <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
-      <p className="oi-overline" style={{ color: 'var(--oi-accent-primary)' }}>OUR INTEL</p>
+      <p className="oi-overline" style={{ color: 'var(--oi-accent-primary)' }}>Welcome</p>
       <h1 className="oi-display">The world, reported by the people living in it.</h1>
       <p className="oi-body-sm oi-text-secondary">
         Community-sourced intelligence — verified by the crowd, grounded in place.

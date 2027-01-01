@@ -34,7 +34,7 @@ const CARD_SELECT = {
     where: { processingStatus: 'READY' },
     orderBy: { position: 'asc' },
     take: 1,
-    select: { kind: true, url: true, thumbnailUrl: true },
+    select: { kind: true, url: true, thumbnailUrl: true, renditions: true, width: true, height: true },
   },
   _count: {
     select: { confirmations: true, comments: true, updates: true, reposts: true },

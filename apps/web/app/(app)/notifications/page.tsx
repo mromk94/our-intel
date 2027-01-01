@@ -6,6 +6,7 @@ import { EmptyState, FilterChip } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { onEvent } from '../../../lib/realtime';
+import { IBell } from '../../../components/icons';
 
 interface NotificationItem {
   id: string;
@@ -111,7 +112,7 @@ export default function NotificationsPage() {
   if (!signedIn) {
     return (
       <ScreenStub title="Notifications" purpose="Updates on your reports, areas and network.">
-        <EmptyState icon="🔔" title="Sign in to see notifications"
+        <EmptyState icon={<IBell size={30} />} title="Sign in to see notifications"
           body="Report updates, confirmations, follows and area alerts land here."
           action={{ label: 'Sign in', onPress: () => router.push('/auth') }} />
       </ScreenStub>
@@ -141,7 +142,7 @@ export default function NotificationsPage() {
       </div>
 
       {visible.length === 0 ? (
-        <EmptyState icon="🔔" title="All caught up"
+        <EmptyState icon={<IBell size={30} />} title="All caught up"
           body="Report updates, confirmations, follows and area alerts appear here." />
       ) : (
         <div className="oi-stack">

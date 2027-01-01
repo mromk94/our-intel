@@ -76,6 +76,11 @@ const KNOWN: Array<{ mime: string; bytes: number[]; offset?: number }> = [
   { mime: 'audio/ogg', bytes: [0x4f, 0x67, 0x67, 0x53] },
 ];
 
+// Derivatives are immutable — content-addressed by media id — so they cache
+// forever. Originals are never republished (PUT on the same key) so a long
+// max-age is safe; invalidation happens by row deletion, not overwrite.
+const CACHE_DERIVATIVE = 'public, max-age=31536000, immutable';
+
 const hit = (buf: Buffer, s: { bytes: number[]; offset?: number }) => {
   const off = s.offset ?? 0;
   return buf.length >= off + s.bytes.length && s.bytes.every((b, i) => buf[off + i] === b);
@@ -156,31 +161,19 @@ async function processMedia(job: Job) {
     thumbKey = video.thumbKey;
     renditions = video.renditions;
   } else if (kind === 'IMAGE') {
-    const img = sharp(bytes, { failOn: 'truncated' });
+    // `.rotate()` bakes EXIF orientation into pixels; every derivative is a
+    // re-encode, which sharp performs WITHOUT metadata — EXIF (GPS, camera,
+    // timestamps) never reaches a public derivative. The original object is
+    // untouched and remains the restricted evidence file.
+    const img = sharp(bytes, { failOn: 'truncated' }).rotate();
     const meta = await img.metadata();
     width = meta.width ?? null;
     height = meta.height ?? null;
+    const hasAlpha = meta.hasAlpha === true;
 
-    const thumb = await sharp(bytes)
-      .resize(320, 320, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: 80 })
-      .toBuffer();
-    thumbKey = key.replace(/(\.[^.]+)?$/, '.thumb.jpg');
-    await s3.send(new PutObjectCommand({
-      Bucket: BUCKET, Key: thumbKey, Body: thumb, ContentType: 'image/jpeg',
-    }));
-
-    // Compressed web variant when the original is heavy (>2MP or >1MB).
-    if ((width ?? 0) * (height ?? 0) > 2_000_000 || bytes.length > 1_000_000) {
-      const web = await sharp(bytes)
-        .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 78 })
-        .toBuffer();
-      const webKey = key.replace(/(\.[^.]+)?$/, '.webp');
-      await s3.send(new PutObjectCommand({
-        Bucket: BUCKET, Key: webKey, Body: web, ContentType: 'image/webp',
-      }));
-    }
+    const image = await processImage(img, key, hasAlpha);
+    renditions = image.renditions;
+    thumbKey = image.thumbKey;
   }
 
   await prisma.intelMedia.update({
@@ -193,6 +186,16 @@ async function processMedia(job: Job) {
       durationSec,
       thumbnailUrl: thumbKey ? `${PUBLIC_BASE}/${thumbKey}` : null,
       renditions: renditions == null ? undefined : (renditions as unknown as import('@prisma/client').Prisma.InputJsonValue),
+      processingMeta: {
+        pipeline: 'media-worker@p11',
+        processedAt: new Date().toISOString(),
+        sharpVersion: sharp.versions.sharp,
+        ffmpeg: kind === 'VIDEO' ? renditions != null : undefined,
+        originalPreserved: true,
+        // Derivative objects are re-encoded without metadata — location and
+        // device EXIF never reach them; provenance stays on the original row.
+        exifPolicy: 'derivatives-stripped',
+      } as import('@prisma/client').Prisma.InputJsonValue,
     },
   });
   logger.info({ mediaId, kind, detected }, 'media processed');
@@ -224,11 +227,84 @@ async function probe(path: string): Promise<{ width: number | null; height: numb
 }
 
 const RENDITIONS = [
+  { label: '240p', height: 240, bitrateKbps: 350 },
   { label: '360p', height: 360, bitrateKbps: 600 },
   { label: '720p', height: 720, bitrateKbps: 1800 },
 ] as const;
 
-interface RenditionOut { label: string; url: string; width: number; height: number; bitrateKbps: number }
+interface RenditionOut {
+  label: string; url: string; width: number; height: number;
+  format?: string; bytes?: number; sha256?: string; bitrateKbps?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Image ladder (Prompt 11) — each public derivative is a separate object.
+// WebP carries the whole ladder (alpha-safe, ~30% smaller than JPEG); AVIF
+// mirrors the two display sizes where the encoder supports it; `tiny` is a
+// JPEG blur-up placeholder (or WebP when alpha matters). Clients pick by
+// label/width — never download `hires` for a feed slot.
+// ---------------------------------------------------------------------------
+const IMAGE_VARIANTS = [
+  { label: 'tiny', width: 32, format: 'jpeg', quality: 62 },
+  { label: 'thumb', width: 320, format: 'webp', quality: 76 },
+  { label: 'standard', width: 1280, format: 'webp', quality: 78 },
+  { label: 'hires', width: 2560, format: 'webp', quality: 80 },
+  { label: 'standard_avif', width: 1280, format: 'avif', quality: 50 },
+  { label: 'hires_avif', width: 2560, format: 'avif', quality: 48 },
+] as const;
+
+async function processImage(
+  img: sharp.Sharp,
+  key: string,
+  hasAlpha: boolean,
+): Promise<{ thumbKey: string | null; renditions: RenditionOut[] }> {
+  const meta = await img.metadata();
+  const srcW = meta.width ?? 0;
+  const renditions: RenditionOut[] = [];
+  let thumbKey: string | null = null;
+
+  for (const v of IMAGE_VARIANTS) {
+    // Never upscale — variants wider than the source add nothing.
+    if (v.width > Math.max(srcW, 64) && v.label !== 'tiny') continue;
+    // JPEG flattens alpha to black — swap tiny to WebP for alpha sources.
+    const format = v.format === 'jpeg' && hasAlpha ? 'webp' : v.format;
+    const ext = format === 'jpeg' ? 'jpg' : format;
+    try {
+      const pipeline = img.clone().resize(v.width, null, {
+        fit: 'inside',
+        withoutEnlargement: true,
+      });
+      const buf = await (
+        format === 'avif'
+          ? pipeline.avif({ quality: v.quality, effort: 4 })
+          : format === 'webp'
+            ? pipeline.webp({ quality: v.quality })
+            : pipeline.jpeg({ quality: v.quality, mozjpeg: true })
+      ).toBuffer({ resolveWithObject: true });
+
+      const outKey = key.replace(/(\.[^.]+)?$/, `.${v.label}.${ext}`);
+      await s3.send(new PutObjectCommand({
+        Bucket: BUCKET, Key: outKey, Body: buf.data,
+        ContentType: `image/${format === 'jpeg' ? 'jpeg' : format}`,
+        CacheControl: CACHE_DERIVATIVE,
+      }));
+      if (v.label === 'thumb') thumbKey = outKey;
+      renditions.push({
+        label: v.label,
+        url: `${PUBLIC_BASE}/${outKey}`,
+        width: buf.info.width,
+        height: buf.info.height,
+        format,
+        bytes: buf.info.size,
+        sha256: createHash('sha256').update(buf.data).digest('hex'),
+      });
+    } catch (e) {
+      // e.g. AVIF unsupported in this sharp build — ladder degrades, not stalls.
+      logger.warn({ label: v.label, err: String(e) }, 'image variant failed — skipping');
+    }
+  }
+  return { thumbKey, renditions };
+}
 
 async function processVideo(
   bytes: Buffer,
@@ -270,7 +346,8 @@ async function processVideo(
       ]);
       thumbKey = key.replace(/(\.[^.]+)?$/, '.poster.jpg');
       await s3.send(new PutObjectCommand({
-        Bucket: BUCKET, Key: thumbKey, Body: readFileSync(posterPath), ContentType: 'image/jpeg',
+        Bucket: BUCKET, Key: thumbKey, Body: readFileSync(posterPath),
+        ContentType: 'image/jpeg', CacheControl: CACHE_DERIVATIVE,
       }));
     } catch (e) {
       logger.warn({ err: String(e) }, 'poster generation failed — continuing without');
@@ -291,13 +368,17 @@ async function processVideo(
           outPath,
         ]);
         const outKey = key.replace(/(\.[^.]+)?$/, `.${r.label}.mp4`);
+        const outBytes = readFileSync(outPath);
         await s3.send(new PutObjectCommand({
-          Bucket: BUCKET, Key: outKey, Body: readFileSync(outPath), ContentType: 'video/mp4',
+          Bucket: BUCKET, Key: outKey, Body: outBytes,
+          ContentType: 'video/mp4', CacheControl: CACHE_DERIVATIVE,
         }));
         renditions.push({
           label: r.label, url: `${PUBLIC_BASE}/${outKey}`,
           width: Math.round(((meta.width ?? 0) * r.height) / Math.max(1, meta.height ?? 1)),
           height: r.height, bitrateKbps: r.bitrateKbps,
+          bytes: outBytes.length,
+          sha256: createHash('sha256').update(outBytes).digest('hex'),
         });
       } catch (e) {
         logger.warn({ label: r.label, err: String(e) }, 'rendition failed — skipping');

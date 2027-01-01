@@ -2,10 +2,20 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+  IBookmark,
+  IBolt,
+  IMap,
+  IPin,
+  IPlus,
+  ISearch,
+  ISettings,
+} from './icons';
 
 interface Action {
   key: string;
-  icon: string;
+  icon: ReactNode;
   label: string;
   href: string;
   /** Routes where this action is irrelevant and hidden. */
@@ -13,11 +23,11 @@ interface Action {
 }
 
 const ACTIONS: Action[] = [
-  { key: 'report', icon: '📝', label: 'Report something', href: '/report', hiddenOn: ['/report'] },
-  { key: 'search', icon: '🔎', label: 'Search an area or topic', href: '/search', hiddenOn: ['/search'] },
-  { key: 'nearby', icon: '🗺️', label: 'View nearby Intel', href: '/map', hiddenOn: ['/map'] },
-  { key: 'saved', icon: '🔖', label: 'Open saved reports', href: '/collections', hiddenOn: ['/collections'] },
-  { key: 'follow', icon: '📍', label: 'Follow a location', href: '/trends' },
+  { key: 'report', icon: <IPlus />, label: 'Report something', href: '/report', hiddenOn: ['/report'] },
+  { key: 'search', icon: <ISearch />, label: 'Search an area or topic', href: '/search', hiddenOn: ['/search'] },
+  { key: 'nearby', icon: <IMap />, label: 'View nearby Intel', href: '/map', hiddenOn: ['/map'] },
+  { key: 'saved', icon: <IBookmark />, label: 'Open saved reports', href: '/collections', hiddenOn: ['/collections'] },
+  { key: 'follow', icon: <IPin />, label: 'Follow a location', href: '/trends' },
 ];
 
 const HIDDEN_KEY = 'oi-qa-hidden';
@@ -65,7 +75,7 @@ export function QuickActions() {
                     hidden.includes(a.key) ? hidden.filter((k) => k !== a.key) : [...hidden, a.key],
                   )}>
                   <span aria-hidden="true">{hidden.includes(a.key) ? '☐' : '☑'}</span>
-                  <span>{a.icon} {a.label}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>{a.icon} {a.label}</span>
                 </button>
               ))}
               <button type="button" className="oi-qa__item" onClick={() => setCustomizing(false)}>
@@ -85,7 +95,7 @@ export function QuickActions() {
               <button type="button" className="oi-qa__item oi-qa__customise"
                 style={{ animationDelay: `${visible.length * 30}ms` }}
                 onClick={() => setCustomizing(true)}>
-                <span className="oi-qa__icon" aria-hidden="true">⚙</span>
+                <span className="oi-qa__icon" aria-hidden="true"><ISettings /></span>
                 <span>Customise…</span>
               </button>
             </>
@@ -99,7 +109,7 @@ export function QuickActions() {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        {open ? '✕' : '⚡'}
+        {open ? '✕' : <IBolt size={22} strokeWidth={1.8} />}
       </button>
     </div>
   );

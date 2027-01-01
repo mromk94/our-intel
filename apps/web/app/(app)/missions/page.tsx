@@ -6,6 +6,7 @@ import { Button, EmptyState, FilterChip } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
+import { IMissions } from '../../../components/icons';
 
 interface Mission {
   id: string;
@@ -54,7 +55,7 @@ export default function MissionsPage() {
       )}
       {!loading && !error && missions.length === 0 && (
         <EmptyState
-          icon="🎯"
+          icon={<IMissions size={30} />}
           title="No missions right now"
           body="New community missions appear here — check back soon."
         />

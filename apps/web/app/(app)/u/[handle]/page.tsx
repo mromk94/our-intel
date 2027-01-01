@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Avatar, Button, EmptyState, LocationPill, StatCard, useToast } from '@our-intel/ui';
 import { api, getToken } from '../../../../lib/api';
+import { IProfile } from '../../../../components/icons';
 
 interface PublicUser {
   id: string;
@@ -56,7 +57,7 @@ export default function PublicProfilePage() {
   }, [handle]);
 
   if (state === 'notfound') {
-    return <EmptyState icon="👤" title="User not found" body="This profile is unavailable or private." />;
+    return <EmptyState icon={<IProfile size={30} />} title="User not found" body="This profile is unavailable or private." />;
   }
 
   const p = user?.profile;

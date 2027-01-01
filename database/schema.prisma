@@ -992,6 +992,12 @@ model IntelMedia {
   renditions       Json?
   /// WebVTT captions object URL (uploaded by the creator or generated).
   captionUrl       String?                @map("caption_url")
+  /// Processing provenance — pipeline version, tool set, EXIF policy,
+  /// timestamps; written by media-worker after derivative generation.
+  processingMeta   Json?                  @map("processing_meta")
+  /// Resumable-upload session state (S3 multipart uploadId + part layout);
+  /// cleared once the object lands or the session aborts.
+  uploadMeta       Json?                  @map("upload_meta")
   processingStatus MediaProcessingStatus  @default(PENDING) @map("processing_status")
   createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz
 

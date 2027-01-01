@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { EmptyState, ProfileCard, SkeletonCard } from '@our-intel/ui';
 import { api } from '../../../../lib/api';
+import { IPeople } from '../../../../components/icons';
 
 interface Entry {
   since: string;
@@ -39,7 +40,7 @@ export default function FollowersPage() {
   }
   if (!items.length) {
     return (
-      <EmptyState icon="👥" title="No followers yet" body="When people follow you they will appear here." />
+      <EmptyState icon={<IPeople size={30} />} title="No followers yet" body="When people follow you they will appear here." />
     );
   }
   return (

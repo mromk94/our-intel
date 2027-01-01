@@ -7,6 +7,10 @@ import type { IntelCardVariant } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../components/screen-stub';
+import { Brand } from '../../components/logo';
+import { VariantImg } from '../../components/media';
+import { IBell, IGlobe, IPeople, ISearch } from '../../components/icons';
+import Link from 'next/link';
 import { Hint, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
 import { friendlyError } from '../../lib/plain';
@@ -32,7 +36,7 @@ interface FeedCard {
   adminArea?: { name: string };
   locality?: { name: string };
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
-  media?: { kind: string; url: string; thumbnailUrl?: string }[];
+  media?: { kind: string; url: string; thumbnailUrl?: string; renditions?: { label: string; url: string; width: number; height: number; format?: string }[] }[];
   stats: {
     confirmations: number; comments: number; updates: number;
     reposts: number; reactions: number;
@@ -293,16 +297,22 @@ export default function HomePage() {
       purpose="Reports from people and places you follow."
       head={
         <div className="oi-feed-top">
-          <span className="oi-feed-brand">OUR INTEL</span>
+          <Link href="/" aria-label="Our Intel home" style={{ textDecoration: 'none', flex: 'none' }}>
+            <Brand size={24} />
+          </Link>
           <span className="oi-feed-scope" title="Current scope">
-            🌍 {scopeLabel}
+            <IGlobe size={13} strokeWidth={1.8} /> {scopeLabel}
           </span>
         </div>
       }
       actions={
-        <>
-          <IconButton label="Search" onClick={() => router.push('/search')}>🔎</IconButton>
-          <IconButton label="Notifications" onClick={() => router.push('/notifications')}>🔔</IconButton>
+        <div className="oi-feed-actions">
+          <IconButton label="Search" onClick={() => router.push('/search')}>
+            <ISearch />
+          </IconButton>
+          <IconButton label="Notifications" onClick={() => router.push('/notifications')}>
+            <IBell />
+          </IconButton>
           <button
             className="oi-feed-avatar"
             aria-label={signedIn ? 'Your profile' : 'Sign in'}
@@ -312,7 +322,7 @@ export default function HomePage() {
               ? <img src={me.profile.avatarUrl} alt="" />
               : (me?.profile?.displayName ?? me?.handle ?? '?').slice(0, 2).toUpperCase()}
           </button>
-        </>
+        </div>
       }
     >
       {/* Animated segment selector */}
@@ -379,8 +389,8 @@ export default function HomePage() {
         <button
           className="oi-caption oi-fab--enter"
           style={{
-            position: 'fixed', top: 68, left: '50%', translate: '-50% 0',
-            zIndex: 'var(--oi-z-nav)',
+            position: 'fixed', top: 'calc(76px + env(safe-area-inset-top, 0px))', left: '50%', translate: '-50% 0',
+            zIndex: 'calc(var(--oi-z-sticky) - 1)',
             border: '1px solid rgba(57,167,255,0.4)',
             background: 'linear-gradient(135deg, var(--oi-accent-primary), var(--oi-accent-primary-active))',
             color: '#fff', cursor: 'pointer', borderRadius: 999, padding: '8px 16px',
@@ -395,7 +405,7 @@ export default function HomePage() {
       {scrolled && newReports === 0 && (
         <button
           className="oi-fab oi-fab--enter"
-          style={{ bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', left: '50%', translate: '-50% 0', width: 'auto', height: 40, borderRadius: 999, padding: '0 16px', fontSize: 12, fontWeight: 600 }}
+          style={{ bottom: 'var(--oi-fab-bottom)', left: '50%', translate: '-50% 0', width: 'auto', height: 40, borderRadius: 999, padding: '0 16px', fontSize: 12, fontWeight: 600 }}
           onClick={jumpToLatest}
           aria-label="Jump to latest"
         >
@@ -417,7 +427,7 @@ export default function HomePage() {
       {!error && !refreshing && items.length === 0 && !loading && (
         <>
           <EmptyState
-            icon={segment === 'following' ? '👥' : '📡'}
+            icon={segment === 'following' ? <IPeople size={30} /> : <IGlobe size={30} />}
             title={segment === 'following' ? 'No reports from people you follow' : 'No reports yet'}
             body={segment === 'following'
               ? 'Follow correspondents and locations to build your feed.'
@@ -440,7 +450,11 @@ export default function HomePage() {
             <div className={`oi-intel-gallery oi-intel-gallery--${Math.min(images.length, cap)}`}>
               {images.slice(0, cap).map((m, i) => (
                 <span key={m.url} className={i === cap - 1 && images.length > cap ? 'oi-intel-gallery__more' : undefined} data-more={i === cap - 1 && images.length > cap ? images.length - cap : undefined}>
-                  <img src={m.thumbnailUrl ?? m.url} alt="" loading="lazy" />
+                  <VariantImg
+                    media={m}
+                    prefer={constrained ? ['tiny', 'thumb', 'standard'] : ['thumb', 'standard']}
+                    sizes="(max-width: 600px) 42vw, 220px"
+                  />
                 </span>
               ))}
             </div>

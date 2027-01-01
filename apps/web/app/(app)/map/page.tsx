@@ -11,6 +11,7 @@ import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
 import { perf } from '../../../lib/perf';
+import { ISearch } from '../../../components/icons';
 
 /**
  * Basemap: CARTO Dark Matter raster tiles for the dark intelligence theme.
@@ -400,7 +401,7 @@ export default function MapPage() {
 
         {/* Floating geo search — explore any place without sharing GPS */}
         <div className="map-search oi-glass oi-glass--floating">
-          <span aria-hidden="true">🔎</span>
+          <span aria-hidden="true"><ISearch size={16} /></span>
           <input
             value={geoQuery}
             onChange={(e) => setGeoQuery(e.target.value)}

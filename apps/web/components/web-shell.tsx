@@ -3,6 +3,26 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BottomNav, Button } from '@our-intel/ui';
+import { Brand } from './logo';
+import {
+  IBell,
+  ICollection,
+  IClips,
+  IDesign,
+  IDigest,
+  IFeed,
+  ILive,
+  IMap,
+  IMessages,
+  IMissions,
+  IPlus,
+  IPro,
+  IProfile,
+  ISearch,
+  ISettings,
+  ISpark,
+  ITrends,
+} from './icons';
 
 /**
  * Web app shell — mirrors the mobile navigation contract:
@@ -14,24 +34,24 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const primary = [
-    { href: '/', label: 'Home', icon: '📰' },
-    { href: '/map', label: 'Map', icon: '🗺' },
-    { href: '/clips', label: 'Clips', icon: '▶' },
-    { href: '/profile', label: 'Profile', icon: '👤' },
+    { href: '/', label: 'Home', icon: <IFeed /> },
+    { href: '/map', label: 'Map', icon: <IMap /> },
+    { href: '/clips', label: 'Clips', icon: <IClips /> },
+    { href: '/profile', label: 'Profile', icon: <IProfile /> },
   ];
   const secondary = [
-    { href: '/search', label: 'Search', icon: '🔎' },
-    { href: '/trends', label: 'Trends', icon: '📈' },
-    { href: '/missions', label: 'Missions', icon: '🎯' },
-    { href: '/digest', label: 'Digest', icon: '🗞' },
-    { href: '/live', label: 'Intel Live', icon: '📡' },
-    { href: '/ai', label: 'Intel AI', icon: '✦' },
-    { href: '/pro', label: 'Intel Pro', icon: '◆' },
-    { href: '/notifications', label: 'Notifications', icon: '🔔' },
-    { href: '/messages', label: 'Messages', icon: '✉' },
-    { href: '/collections', label: 'Collections', icon: '🗂' },
-    { href: '/settings', label: 'Settings', icon: '⚙' },
-    { href: '/design-system', label: 'Design system', icon: '🎨' },
+    { href: '/search', label: 'Search', icon: <ISearch /> },
+    { href: '/trends', label: 'Trends', icon: <ITrends /> },
+    { href: '/missions', label: 'Missions', icon: <IMissions /> },
+    { href: '/digest', label: 'Digest', icon: <IDigest /> },
+    { href: '/live', label: 'Intel Live', icon: <ILive /> },
+    { href: '/ai', label: 'Intel AI', icon: <ISpark /> },
+    { href: '/pro', label: 'Intel Pro', icon: <IPro /> },
+    { href: '/notifications', label: 'Notifications', icon: <IBell /> },
+    { href: '/messages', label: 'Messages', icon: <IMessages /> },
+    { href: '/collections', label: 'Collections', icon: <ICollection /> },
+    { href: '/settings', label: 'Settings', icon: <ISettings /> },
+    { href: '/design-system', label: 'Design system', icon: <IDesign /> },
   ];
 
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
@@ -90,19 +110,8 @@ export function WebShell({ children }: { children: React.ReactNode }) {
 
       <div className="oi-web-shell">
         <nav className="oi-web-rail" aria-label="Primary">
-          <Link href="/" style={{ textDecoration: 'none' }}>
-            <span
-              style={{
-                color: 'var(--oi-accent-primary)',
-                fontWeight: 800,
-                fontSize: 18,
-                letterSpacing: '0.02em',
-                padding: '10px 12px 18px',
-                display: 'block',
-              }}
-            >
-              OUR INTEL
-            </span>
+          <Link href="/" style={{ textDecoration: 'none', display: 'block', padding: '10px 12px 18px' }}>
+            <Brand size={26} />
           </Link>
           {primary.map((item) => (
             <Link
@@ -117,7 +126,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
           ))}
           <div style={{ padding: '12px' }} data-tour="nav-report">
             <Link href="/report" style={{ textDecoration: 'none' }}>
-              <Button block iconLeft="＋">
+              <Button block iconLeft={<IPlus size={16} strokeWidth={2} />}>
                 Report
               </Button>
             </Link>
@@ -148,16 +157,20 @@ export function WebShell({ children }: { children: React.ReactNode }) {
       <div className="oi-web-bottomnav">
         <BottomNav
           items={[
-            { key: '/', label: 'Home', icon: '📰' },
-            { key: '/map', label: 'Map', icon: '🗺' },
-            { key: '/clips', label: 'Clips', icon: '▶' },
-            { key: '/profile', label: 'Profile', icon: '👤' },
+            { key: '/', label: 'Home', icon: <IFeed /> },
+            { key: '/map', label: 'Map', icon: <IMap /> },
+            { key: '/clips', label: 'Clips', icon: <IClips /> },
+            { key: '/profile', label: 'Profile', icon: <IProfile /> },
           ]}
           activeKey={primary.find((i) => isActive(i.href))?.href ?? ''}
           onSelect={(key) => {
             window.location.href = key;
           }}
-          report={{ label: 'Report', icon: '＋', onPress: () => (window.location.href = '/report') }}
+          report={{
+            label: 'Report',
+            icon: <IPlus size={22} strokeWidth={2.2} />,
+            onPress: () => (window.location.href = '/report'),
+          }}
         />
       </div>
     </>

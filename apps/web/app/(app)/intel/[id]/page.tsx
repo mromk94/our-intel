@@ -10,6 +10,8 @@ import { Hint } from '../../../../components/plain-ux';
 import { api, getToken } from '../../../../lib/api';
 import { friendlyError } from '../../../../lib/plain';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline';
+import { VariantImg, pickVideoSrc } from '../../../../components/media';
+import { useNetwork } from '../../../../lib/net';
 
 interface ReportDetail {
   id: string;
@@ -30,7 +32,7 @@ interface ReportDetail {
   locality?: { id: string; name: string };
   landmark?: { id: string; name: string };
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
-  media?: { id: string; kind: string; url: string; thumbnailUrl?: string }[];
+  media?: { id: string; kind: string; url: string; thumbnailUrl?: string; renditions?: { label: string; url: string; width: number; height: number; format?: string }[] }[];
   _count?: { confirmations: number; comments: number; updates: number };
   viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean; confirmed: boolean };
 }
@@ -139,6 +141,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [notice, setNotice] = useState<string | null>(null);
   const [followedArea, setFollowedArea] = useState(false);
   const [staleAt, setStaleAt] = useState<number | null>(null);
+  const netState = useNetwork();
   const signedIn = typeof window !== 'undefined' && !!getToken();
 
   useEffect(() => {
@@ -329,12 +332,15 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       {report.media && report.media.length > 0 && (
         <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-3)', margin: 'var(--oi-space-4) 0' }}>
           {report.media.map((m) => m.kind === 'IMAGE' ? (
-            <img key={m.id} src={m.url} alt="" loading="lazy"
+            <VariantImg key={m.id} media={m}
+              prefer={['standard', 'hires']}
+              sizes="(max-width: 768px) 92vw, 640px"
               style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300, objectFit: 'cover' }} />
           ) : m.kind === 'VIDEO' ? (
-            <video key={m.id} src={m.url} controls style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300 }} />
+            <video key={m.id} src={pickVideoSrc(m, { constrained: netState.constrained })} poster={m.thumbnailUrl ?? undefined}
+              controls preload="metadata" style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 300 }} />
           ) : (
-            <audio key={m.id} src={m.url} controls />
+            <audio key={m.id} src={m.url} controls preload="metadata" />
           ))}
         </div>
       )}

@@ -7,6 +7,7 @@ import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
+import { ISearch } from '../../../components/icons';
 
 interface SearchReport {
   id: string;
@@ -163,7 +164,7 @@ export default function SearchPage() {
     interpretation.push(`📍 "${interpreted.placeTerm}" — no matching place`);
   }
   if (interpreted?.temporal) interpretation.push(`🕒 ${interpreted.temporal}`);
-  if (interpreted?.keywords) interpretation.push(`🔎 "${interpreted.keywords}"`);
+  if (interpreted?.keywords) interpretation.push(`"${interpreted.keywords}"`);
 
   return (
     <ScreenStub title="Search" purpose="Find reports, correspondents and places — try &quot;flooding in Lagos today&quot;.">
@@ -324,7 +325,7 @@ export default function SearchPage() {
             </p>
             {result.reports.length === 0 && (
               <EmptyState
-                icon="🔎"
+                icon={<ISearch size={30} />}
                 title="No reports match"
                 body="Try broader keywords, a different place, or clearing filters."
               />
