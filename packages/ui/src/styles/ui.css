@@ -227,6 +227,8 @@
   gap: 6px;
   height: 32px;
   padding: 0 12px;
+  white-space: nowrap;
+  flex: none;
   border-radius: var(--oi-radius-pill);
   border: 1px solid var(--oi-border-default);
   background: var(--oi-bg-secondary);

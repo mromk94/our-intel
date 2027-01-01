@@ -44,9 +44,23 @@ export class UsersService {
         emailVerifiedAt: true, phoneVerifiedAt: true, phone: true,
         profile: { include: { country: { select: { iso2: true, name: true } }, homeLocality: { select: { name: true } } } },
         preferences: true,
+        _count: {
+          select: {
+            reports: {
+              where: {
+                anonymousDisplay: false,
+                lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
+                visibility: 'PUBLIC',
+                deletedAt: null,
+              },
+            },
+          },
+        },
       },
     });
     if (!user) throw new NotFoundException('User not found');
+    if (user.profile) user.profile.reportCount = user._count.reports;
+    delete (user as { _count?: unknown })._count;
     return user;
   }
 

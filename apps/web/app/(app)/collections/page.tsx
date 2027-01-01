@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, EmptyState, FilterChip } from '@our-intel/ui';
+import { Button, EmptyState, FilterChip, SkeletonCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
+import { flagEmoji } from '../../../lib/intel';
 import { IAlert, IX } from '../../../components/icons';
 
 type GeoType = 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
@@ -41,11 +42,6 @@ const FREQ_LABEL: Record<GeoFollowRow['frequency'], string> = {
   DIGEST: 'Digest',
   MUTED: 'Off',
 };
-
-function flagEmoji(iso2?: string | null) {
-  if (!iso2 || iso2.length !== 2) return '';
-  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0)));
-}
 
 function followName(f: GeoFollowRow) {
   const t = f.country ?? f.adminArea ?? f.locality ?? f.landmark;
@@ -128,7 +124,12 @@ export default function CollectionsPage() {
 
   return (
     <ScreenStub title="Collections" purpose="Saved report sets and places you're keeping an eye on.">
-      {loading && <p className="oi-caption">Loading…</p>}
+      {loading && (
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      )}
       {error && <EmptyState icon={<IAlert size={30} />} title="Collections unavailable" body={error}
         action={{ label: 'Retry', onPress: () => location.reload() }} />}
 
@@ -144,7 +145,7 @@ export default function CollectionsPage() {
         />
         <FilterChip active={newKind === 'WATCH'} onClick={() => setNewKind('WATCH')}>Places</FilterChip>
         <FilterChip active={newKind === 'CUSTOM'} onClick={() => setNewKind('CUSTOM')}>Saved reports</FilterChip>
-        <Button variant="secondary" size="sm" onClick={createCollection} disabled={!newName.trim()}>
+        <Button size="sm" onClick={() => void createCollection()} disabled={!newName.trim()}>
           Create
         </Button>
       </div>

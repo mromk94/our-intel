@@ -1632,3 +1632,28 @@ clear, confident copy — never praise/gamification on sensitive events.
 - **Verified** — web tsc, api tsc, flutter analyze clean; CDP screenshots
   qc4-{trends,trends-filtered,profile}.png show the standard card on all
   three surfaces.
+
+## QC round 5 — platform-standard pass on secondary surfaces
+- **Own profile `/profile` rebuilt** to the public-profile standard: hero
+  card (kicker, ringed avatar, verified name, member-since, LocationPill +
+  Diplomat chip), stat strip, icon-row About card (location / residency /
+  email / phone verification), contributions StatCards, and the user's own
+  reports rendered as real `IntelCard`s via `/v1/users/:handle/reports`
+  (replaces the hard-coded "No reports yet" stub). Achievement tiles now
+  render platform icons by `key` instead of API-shipped emoji; the unlock
+  toast too. Edit profile moved from an inline bottom-sheet into the shared
+  `Modal`; sign-out moved into the hero overflow `Menu`.
+- **Clips** — brand overlay ("Our Intel Clips") + platform `EmptyState`
+  for loading/error/empty; rail, action rail and `+` composer fab kept.
+- **Around You** — action buttons no longer stack vertically
+  (`oi-around-bar__actions` nowrap); `.oi-chip` gained `white-space:nowrap`
+  + `flex:none` globally so strips scroll instead of wrapping mid-label.
+- **Collections** — skeleton loading, primary Create button, shared
+  `flagEmoji`; **Incidents** — country flag in room meta.
+- **`/v1/users/me`** — `reportCount` now live-computed like the public
+  select (denormalized column is never maintained); admin shows 10 not 0.
+- **Mobile parity** — own-profile tab gained a real "Your reports"
+  `IntelCard` list (was a dead EmptyView); clips empty/error states
+  polished (icon + tonal retry).
+- **Verified** — 170/170 api tests, api+web tsc, flutter analyze clean;
+  CDP shots qc5-{profile,clips,around,collections,incidents,help}.png.

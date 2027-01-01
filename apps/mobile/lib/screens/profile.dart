@@ -136,11 +136,7 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(height: AppSpacing.s6),
               const _CommunitySection(),
               const SizedBox(height: AppSpacing.s6),
-              const EmptyView(
-                icon: Icons.article_outlined,
-                title: 'No reports yet',
-                body: 'Your published reports will appear here.',
-              ),
+              _MyReportsSection(handle: me['handle'] as String),
               const SizedBox(height: AppSpacing.s5),
               TextButton(
                 onPressed: () async {
@@ -340,6 +336,97 @@ class _CommunitySectionState extends State<_CommunitySection> {
       children: [
         Text(value, style: AppTypography.statSmall),
         Text(label, style: AppTypography.caption),
+      ],
+    );
+  }
+}
+
+/// Own reports — the signed-in user's published intel, same cards as the
+/// public profile (backed by the public reports endpoint).
+class _MyReportsSection extends StatefulWidget {
+  const _MyReportsSection({required this.handle});
+
+  final String handle;
+
+  @override
+  State<_MyReportsSection> createState() => _MyReportsSectionState();
+}
+
+class _MyReportsSectionState extends State<_MyReportsSection> {
+  List<Map<String, dynamic>> _reports = [];
+  String? _cursor;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final res = await AuthState.instance.call(
+      'GET',
+      '/v1/users/${widget.handle}/reports${_cursor != null ? '?cursor=$_cursor' : ''}',
+    );
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (res.ok) {
+        _reports = [
+          ..._reports,
+          ...((res.data?['items'] as List?) ?? []).cast<Map<String, dynamic>>(),
+        ];
+        _cursor = res.data?['nextCursor'] as String?;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = AuthState.instance.me;
+    final p = me?['profile'] as Map<String, dynamic>?;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Your reports', style: AppTypography.titleCard),
+        const SizedBox(height: AppSpacing.s3),
+        if (_reports.isEmpty && !_loading)
+          const EmptyView(
+            icon: Icons.article_outlined,
+            title: 'No reports yet',
+            body: 'Your published reports will appear here.',
+          ),
+        for (final r in _reports)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+            child: IntelCard(
+              locationHeader: LocationHeader(
+                countryCode: ((r['country'] as Map?)?['iso2'] ?? 'UN') as String,
+                country: ((r['country'] as Map?)?['name'] ?? 'Unknown') as String,
+                region: (r['adminArea'] as Map?)?['name'] as String?,
+                locality: (r['locality'] as Map?)?['name'] as String?,
+                categoryLabel: (r['category'] as Map?)?['label'] as String?,
+                categoryKey: (r['category'] as Map?)?['key'] as String?,
+              ),
+              author: (p?['displayName'] as String?) ?? '@${widget.handle}',
+              relativeTime: _relTimePub((r['publishedAt'] ?? r['createdAt']) as String?),
+              title: r['title'] as String?,
+              description: (r['description'] ?? '') as String,
+              verificationStatus: (r['verificationStatus'] as String?)?.toLowerCase(),
+              incidentStatus: (r['incidentStatus'] as String?)?.toLowerCase(),
+              stats:
+                  '✓ ${(r['_count'] as Map?)?['confirmations'] ?? 0} confirmations · 💬 ${(r['_count'] as Map?)?['comments'] ?? 0}',
+              onTap: () => context.push('/intel/${r['publicRef'] ?? r['id']}'),
+            ),
+          ),
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.all(AppSpacing.s4),
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        if (_cursor != null && !_loading)
+          TextButton(onPressed: _load, child: const Text('Load more')),
       ],
     );
   }

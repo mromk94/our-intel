@@ -3,10 +3,19 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Avatar, Button, EmptyState, LocationPill, StatCard, useToast } from '@our-intel/ui';
+import {
+  Avatar, Button, EmptyState, IntelCard, LocationPill, Modal, SkeletonCard, StatCard, useToast,
+} from '@our-intel/ui';
+import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { api, getToken, setToken } from '../../../lib/api';
-import { IFeed, IProfile } from '../../../components/icons';
-import { ICheck, inlineIcon } from '../../../components/icons';
+import { intelVariant, toCardData, type IntelLike } from '../../../lib/intel';
+import { Menu } from '../../../components/menu';
+import {
+  IBolt, ICamera, ICheck, ICheckCircle, IClock, IFeed, IGlobe, IHeart, IInbox, IMap,
+  IMessages, IMore, IPeople, IPin, IProfile, inlineIcon,
+} from '../../../components/icons';
+import type { IconProps } from '../../../components/icons';
+import type { ComponentType } from 'react';
 
 interface MeProfile {
   displayName?: string;
@@ -53,9 +62,35 @@ interface Achievement {
   unlocked: boolean;
 }
 
+type OwnReport = IntelLike & {
+  publicRef: string;
+  verificationStatus?: VerificationStatus;
+  incidentStatus?: IncidentStatus;
+};
+
+const RESIDENCY_LABEL: Record<string, string> = {
+  TOURIST: 'Tourist', RESIDENT: 'Resident', CITIZEN: 'Citizen', DIPLOMAT: 'Diplomat',
+};
+
+/** Achievement keys → platform glyphs (the API ships emoji; the UI renders icons). */
+const ACH_ICON: Record<string, ComponentType<IconProps>> = {
+  first_report: IFeed,
+  first_evidence: ICamera,
+  community_observer: IPeople,
+  helpful_neighbour: IHeart,
+  location_explorer: IMap,
+  consistent_contributor: IClock,
+  community_researcher: ICheckCircle,
+};
+
+const AchIcon = ({ k }: { k: string }) => {
+  const Glyph = ACH_ICON[k] ?? IBolt;
+  return <Glyph size={20} style={{ color: 'var(--oi-accent-primary)' }} />;
+};
+
 const SEEN_KEY = 'oi-ach-seen';
 
-/** Own profile — real data, edit dialog, followers/following entries. */
+/** Own profile — same editorial standard as public profiles, plus account rows. */
 export default function ProfilePage() {
   const router = useRouter();
   const { toast } = useToast();
@@ -68,6 +103,20 @@ export default function ProfilePage() {
   const [contrib, setContrib] = useState<Contributions | null>(null);
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [celebrating, setCelebrating] = useState<Achievement | null>(null);
+  const [reports, setReports] = useState<OwnReport[]>([]);
+  const [reportsCursor, setReportsCursor] = useState<string | null>(null);
+  const [reportsLoading, setReportsLoading] = useState(false);
+
+  const loadReports = async (handle: string, cursor?: string | null) => {
+    setReportsLoading(true);
+    const r = await api.get<{ items: OwnReport[]; nextCursor: string | null }>(
+      `/v1/users/${handle}/reports${cursor ? `?cursor=${cursor}` : ''}`,
+    );
+    setReportsLoading(false);
+    if (!r.ok || !r.data) return;
+    setReports((prev) => (cursor ? [...prev, ...r.data!.items] : r.data!.items));
+    setReportsCursor(r.data.nextCursor);
+  };
 
   useEffect(() => {
     if (!getToken()) {
@@ -76,7 +125,10 @@ export default function ProfilePage() {
     }
     api.get<Me>('/v1/users/me').then((res) => {
       setLoading(false);
-      if (res.ok && res.data) setMe(res.data);
+      if (res.ok && res.data) {
+        setMe(res.data);
+        void loadReports(res.data.handle);
+      }
     });
     void api.get<Contributions>('/v1/community/contributions').then((res) => {
       if (res.ok && res.data) setContrib(res.data);
@@ -98,6 +150,7 @@ export default function ProfilePage() {
         );
       } catch { /* ignore */ }
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!loading && !me) {
@@ -110,8 +163,19 @@ export default function ProfilePage() {
       />
     );
   }
+  if (loading) {
+    return (
+      <div className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
+        <SkeletonCard />
+        <SkeletonCard />
+      </div>
+    );
+  }
 
   const p = me?.profile;
+  const isDiplomat = p?.residencyLevel === 'DIPLOMAT';
+  const residency = p?.residencyLevel && p.residencyLevel !== 'UNDECLARED' ? RESIDENCY_LABEL[p.residencyLevel] : null;
+  const place = p?.homeLocality?.name ?? p?.country?.name ?? null;
 
   async function save() {
     setSaving(true);
@@ -135,53 +199,104 @@ export default function ProfilePage() {
 
   return (
     <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
-      <div className="oi-row" style={{ alignItems: 'center' }}>
-        <Avatar name={p?.displayName ?? me?.handle ?? '?'} size={56} src={p?.avatarUrl ?? undefined} />
-        <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
-          <span className="oi-card-title">{p?.displayName ?? me?.handle}</span>
-          <span className="oi-meta">@{me?.handle}</span>
-          {p?.country && (
-            <span>
-              <LocationPill
-                countryCode={p.country.iso2}
-                label={p.homeLocality?.name ?? p.country.name}
-              />
+      {/* Hero — same editorial structure as public profiles */}
+      <section className="oi-profile-hero">
+        <span className="oi-profile-hero__kicker">
+          {isDiplomat ? 'Accredited diplomat' : p?.isVerified ? 'Verified correspondent' : 'Correspondent'}
+        </span>
+        <div className="oi-profile-hero__main">
+          <span className="oi-profile-hero__avatar">
+            <Avatar name={p?.displayName ?? me?.handle ?? '?'} size={84} src={p?.avatarUrl ?? undefined} />
+          </span>
+          <div className="oi-stack" style={{ flex: 1, minWidth: 220, gap: 6 }}>
+            <h1 className="oi-profile-hero__name">
+              {p?.displayName ?? me?.handle}
+              {p?.isVerified && <ICheck size={16} strokeWidth={2.4} style={inlineIcon} aria-label="Verified member" />}
+            </h1>
+            <span className="oi-profile-hero__meta">
+              @{me?.handle}
+              {' · '}
+              <IClock size={12} style={inlineIcon} aria-hidden="true" /> Member since{' '}
+              {me ? new Date(me.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : ''}
             </span>
-          )}
+            <span className="oi-row" style={{ gap: 'var(--oi-space-2)', flexWrap: 'wrap' }}>
+              {p?.country && (
+                <LocationPill countryCode={p.country.iso2} label={place ?? p.country.name} />
+              )}
+              {isDiplomat ? (
+                <span className="oi-chip oi-chip--diplomat">
+                  <IGlobe size={12} style={inlineIcon} /> Diplomat
+                </span>
+              ) : (
+                residency && <span className="oi-chip">{residency}</span>
+              )}
+            </span>
+          </div>
+          <div className="oi-row" style={{ gap: 'var(--oi-space-2)' }}>
+            <Button variant="secondary" onClick={() => {
+              setDisplayName(p?.displayName ?? '');
+              setBio(p?.bio ?? '');
+              setEditing(true);
+            }}>
+              Edit profile
+            </Button>
+            <Menu
+              label="Account options"
+              align="end"
+              trigger={<IMore size={14} />}
+              items={[{
+                label: 'Sign out',
+                danger: true,
+                onSelect: () => void logout(),
+              }]}
+            />
+          </div>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => {
-          setDisplayName(p?.displayName ?? '');
-          setBio(p?.bio ?? '');
-          setEditing(true);
-        }}>
-          Edit profile
-        </Button>
-      </div>
+        {p?.bio && <p className="oi-profile-hero__bio">{p.bio}</p>}
+        <div className="oi-profile-stats">
+          <div className="oi-profile-stat"><b>{p?.reportCount ?? 0}</b><span>Reports</span></div>
+          <Link href="/profile/followers" className="oi-profile-stat" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <b>{p?.followerCount ?? 0}</b><span>Followers</span>
+          </Link>
+          <Link href="/profile/following" className="oi-profile-stat" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <b>{p?.followingCount ?? 0}</b><span>Following</span>
+          </Link>
+        </div>
+      </section>
 
-      {p?.bio && <p className="oi-body-sm oi-text-secondary">{p.bio}</p>}
+      {/* About — account rows */}
+      <section className="oi-card oi-stack" style={{ gap: 'var(--oi-space-3)', padding: 'var(--oi-space-4) var(--oi-space-5)' }}>
+        <h2 className="oi-card-title" style={{ margin: 0 }}>About</h2>
+        <div className="oi-about-row">
+          <IPin size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Location</span>
+          <span className="oi-body-sm">{place ?? 'Not set'}</span>
+        </div>
+        <div className="oi-about-row">
+          <IGlobe size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Residency</span>
+          <span className="oi-body-sm">
+            {isDiplomat
+              ? 'Diplomat — accredited coverage across all regions'
+              : (residency ?? 'Undeclared')}
+            {p?.residencyVerified && residency ? ' · verified' : ''}
+          </span>
+        </div>
+        <div className="oi-about-row">
+          <IInbox size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Email</span>
+          <span className="oi-body-sm">
+            {me?.emailVerifiedAt ? 'Verified' : 'Not verified'}
+          </span>
+        </div>
+        <div className="oi-about-row">
+          <IMessages size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Phone</span>
+          <span className="oi-body-sm">{me?.phoneVerifiedAt ? 'Verified' : 'Not verified'}</span>
+        </div>
+      </section>
 
-      <div className="oi-grid oi-grid--4" style={{ margin: 'var(--oi-space-4) 0' }}>
-        <StatCard label="Reports" value={String(p?.reportCount ?? 0)} />
-        <Link href="/profile/followers" style={{ textDecoration: 'none' }}>
-          <StatCard label="Followers" value={String(p?.followerCount ?? 0)} />
-        </Link>
-        <Link href="/profile/following" style={{ textDecoration: 'none' }}>
-          <StatCard label="Following" value={String(p?.followingCount ?? 0)} />
-        </Link>
-        <StatCard
-          label="Residency"
-          value={p?.residencyVerified ? `${p.residencyLevel} (verified)` : (p?.residencyLevel ?? '—')}
-        />
-      </div>
-
-      <p className="oi-meta">
-        {me?.emailVerifiedAt ? <><ICheck size={12} strokeWidth={2.2} style={inlineIcon} /> Email verified</> : 'Email unverified'}
-        {' · '}
-        {me?.phoneVerifiedAt ? <><ICheck size={12} strokeWidth={2.2} style={inlineIcon} /> Phone verified</> : 'Phone unverified'}
-        {' · '}Joined {me ? new Date(me.createdAt).toLocaleDateString() : ''}
-      </p>
-
-      {/* ---- contribution dashboard (Prompt 08) ---- */}
+      {/* Contributions */}
       {contrib && (
         <section>
           <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-3)' }}>Your contributions</p>
@@ -203,14 +318,14 @@ export default function ProfilePage() {
         </section>
       )}
 
-      {/* ---- achievements ---- */}
+      {/* Achievements */}
       {achievements.length > 0 && (
         <section>
           <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-3)' }}>Achievements</p>
           <div className="oi-grid oi-grid--4">
             {achievements.map((a) => (
               <div key={a.key} className={`oi-ach${a.unlocked ? '' : ' oi-ach--locked'}`}>
-                <span className="oi-ach__icon" aria-hidden="true">{a.icon}</span>
+                <span className="oi-ach__icon" aria-hidden="true"><AchIcon k={a.key} /></span>
                 <span className="oi-ach__title">{a.title}</span>
                 <span className="oi-ach__blurb">{a.blurb}</span>
                 <span className="oi-ach__progress">
@@ -222,17 +337,42 @@ export default function ProfilePage() {
         </section>
       )}
 
-      <EmptyState
-        icon={<IFeed size={30} />}
-        title="No reports yet"
-        body="Your published reports will appear here."
-      />
-
-      <Button variant="ghost" onClick={logout}>Sign out</Button>
+      {/* Your reports — same standard cards as every other surface */}
+      <section className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
+        <h2 className="oi-card-title" style={{ margin: 0 }}>
+          Your reports{reports.length ? ` · ${p?.reportCount ?? reports.length}` : ''}
+        </h2>
+        {reports.length === 0 && !reportsLoading && (
+          <EmptyState
+            icon={<IFeed size={30} />}
+            title="No reports yet"
+            body="Your published reports will appear here."
+            action={{ label: 'File a report', onPress: () => router.push('/report') }}
+          />
+        )}
+        {reports.map((r) => (
+          <div key={r.id} onMouseEnter={() => router.prefetch(`/intel/${r.id}`)}>
+            <IntelCard
+              variant={intelVariant(r)}
+              intel={toCardData(r, {
+                username: me!.handle,
+                displayName: p?.displayName,
+                avatarUrl: p?.avatarUrl ?? undefined,
+                verified: p?.isVerified,
+              })}
+              onPress={(id) => { router.prefetch(`/intel/${id}`); router.push(`/intel/${id}`); }}
+            />
+          </div>
+        ))}
+        {reportsLoading && <SkeletonCard />}
+        {reportsCursor && !reportsLoading && (
+          <Button variant="ghost" onClick={() => void loadReports(me!.handle, reportsCursor)}>Load more</Button>
+        )}
+      </section>
 
       {celebrating && (
         <div className="oi-celebrate" role="status">
-          <span className="oi-celebrate__icon" aria-hidden="true">{celebrating.icon}</span>
+          <span className="oi-celebrate__icon" aria-hidden="true"><AchIcon k={celebrating.key} /></span>
           <span className="oi-stack" style={{ gap: 2 }}>
             <span className="oi-card-title">{celebrating.title} unlocked</span>
             <span className="oi-caption">{celebrating.blurb}</span>
@@ -240,9 +380,19 @@ export default function ProfilePage() {
         </div>
       )}
 
-      {editing && (
-        <div className="oi-glass oi-glass--floating oi-stack" style={{ gap: 'var(--oi-space-3)', position: 'fixed', inset: 'auto 0 0 0', padding: 'var(--oi-space-5)', zIndex: 50, borderRadius: 'var(--oi-radius-xl) var(--oi-radius-xl) 0 0' }}>
-          <span className="oi-card-title">Edit profile</span>
+      {/* Edit — platform modal (Esc + overlay dismiss) */}
+      <Modal
+        open={editing}
+        onClose={() => setEditing(false)}
+        title="Edit profile"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button loading={saving} onClick={save}>Save</Button>
+          </>
+        }
+      >
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
           <input
             className="oi-input"
             value={displayName}
@@ -256,12 +406,8 @@ export default function ProfilePage() {
             onChange={(e) => setBio(e.target.value)}
             placeholder="Bio"
           />
-          <div className="oi-row" style={{ gap: 'var(--oi-space-2)', justifyContent: 'flex-end' }}>
-            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
-            <Button size="sm" loading={saving} onClick={save}>Save</Button>
-          </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

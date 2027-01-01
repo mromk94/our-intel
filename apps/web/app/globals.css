@@ -81,6 +81,16 @@ body {
 }
 .clip-comments footer button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
 .clip-dim { color: #9ca3af; padding: 24px; }
+.clips-brand {
+  position: absolute; top: 16px; left: 20px; z-index: 5;
+  font-size: 13px; font-weight: 800; letter-spacing: .04em;
+  color: #fff; text-decoration: none; text-shadow: 0 1px 4px rgba(0,0,0,.7);
+}
+.clips-brand span { font-weight: 500; color: var(--oi-accent-primary); }
+.clips-state {
+  height: 100%; display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
 .clips-new {
   position: absolute; top: 16px; right: 16px; z-index: 5;
   width: 44px; height: 44px; border-radius: 50%; display: flex;
@@ -1295,7 +1305,10 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
   font-size: 12px; font-weight: 600; color: var(--oi-text-secondary);
 }
 .oi-around-radius input[type='range'] { width: 110px; accent-color: var(--oi-accent-primary); }
-.oi-around-bar__actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.oi-around-bar__actions {
+  margin-left: auto; display: flex; gap: 8px; flex-wrap: nowrap;
+  align-items: center; flex: none;
+}
 .oi-around-bar .oi-seg { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
 .oi-around-bar .oi-seg::-webkit-scrollbar { display: none; }
 .oi-around-bar .oi-seg button { white-space: nowrap; }

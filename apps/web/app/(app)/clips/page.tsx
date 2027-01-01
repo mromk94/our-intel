@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { EmptyState } from '@our-intel/ui';
 import { api } from '../../../lib/api';
 import { markExplored } from '../../../lib/learn';
 import { useNetwork } from '../../../lib/net';
 import { usePrefs } from '../../../lib/prefs';
 import { ClipSlide, type Clip } from '../../../components/clip-slide';
+import { IAlert, IClips } from '../../../components/icons';
 
 export default function ClipsPage() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [active, setActive] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const prefs = usePrefs();
   const netState = useNetwork();
@@ -24,6 +27,7 @@ export default function ClipsPage() {
     markExplored('clips');
 
     void api.get<{ items: Clip[] }>('/v1/clips?limit=20').then((res) => {
+      setLoading(false);
       if (res.ok) setClips(res.data?.items ?? []);
       else setError(res.error ?? 'Could not load clips');
     });
@@ -52,17 +56,55 @@ export default function ClipsPage() {
     void api.post(`/v1/clips/${id}/view`, {});
   }, []);
 
-  if (error) return <div className="clips-root"><p className="clip-dim">{error}</p></div>;
+  const brand = (
+    <Link href="/" className="clips-brand" aria-label="Our Intel — home">
+      Our Intel <span>Clips</span>
+    </Link>
+  );
+
+  if (loading) {
+    return (
+      <div className="clips-root">
+        {brand}
+        <p className="clip-dim">Loading clips…</p>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="clips-root">
+        {brand}
+        <div className="clips-state">
+          <EmptyState
+            icon={<IAlert size={30} />}
+            title="Clips unavailable"
+            body={error}
+            action={{ label: 'Retry', onPress: () => location.reload() }}
+          />
+        </div>
+      </div>
+    );
+  }
   if (clips.length === 0) {
     return (
       <div className="clips-root">
-        <p className="clip-dim">No clips yet — <Link href="/clips/new">publish the first one</Link>.</p>
+        {brand}
+        <div className="clips-state">
+          <EmptyState
+            icon={<IClips size={30} />}
+            title="No clips yet"
+            body="Short field clips from correspondents will play here."
+            action={{ label: 'Publish the first clip', onPress: () => { location.href = '/clips/new'; } }}
+          />
+        </div>
+        <Link href="/clips/new" className="clips-new" aria-label="New clip">+</Link>
       </div>
     );
   }
 
   return (
     <div className="clips-root">
+      {brand}
       <div className="clips-rail" ref={containerRef}>
         {clips.map((s, i) => (
           <div key={s.id} data-index={i}>

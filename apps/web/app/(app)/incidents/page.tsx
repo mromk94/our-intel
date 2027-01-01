@@ -9,6 +9,7 @@ import { api } from '../../../lib/api';
 import { say } from '../../../lib/delight';
 import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
+import { flagEmoji } from '../../../lib/intel';
 import { IAlert, IChevronRight } from '../../../components/icons';
 
 type IncidentStatus = 'UNKNOWN' | 'DEVELOPING' | 'ACTIVE' | 'RESOLVED' | 'CLOSED';
@@ -109,7 +110,7 @@ export default function IncidentsPage() {
                 <strong>{i.title}</strong>
                 {i.summary && <p>{i.summary.slice(0, 140)}{i.summary.length > 140 ? '…' : ''}</p>}
                 <span className="oi-room-card__meta">
-                  {i.publicRef} · {[i.adminArea?.name, i.country?.name].filter(Boolean).join(', ') || 'Unlocated'}
+                  {i.publicRef} · {[i.adminArea?.name, i.country ? `${flagEmoji(i.country.iso2)} ${i.country.name}` : null].filter(Boolean).join(', ') || 'Unlocated'}
                   {' · '}{i._count.reports} {i._count.reports === 1 ? 'report' : 'reports'}
                   {' · '}started {relTime(i.startedAt)}
                   {i.resolvedAt ? ` · resolved ${relTime(i.resolvedAt)}` : ''}

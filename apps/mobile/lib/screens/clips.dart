@@ -688,13 +688,13 @@ class _EmptyClips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.play_circle_outline, color: Colors.white24, size: 64),
-        SizedBox(height: 12),
-        Text('No clips yet', style: TextStyle(color: Colors.white70)),
-        SizedBox(height: 4),
-        Text('Field videos from correspondents will appear here.',
+        const Icon(Icons.play_circle_outline, color: Colors.white24, size: 64),
+        const SizedBox(height: 12),
+        const Text('No clips yet', style: TextStyle(color: Colors.white70)),
+        const SizedBox(height: 4),
+        const Text('Field videos from correspondents will appear here.',
             style: TextStyle(color: Colors.white38, fontSize: 12)),
       ]),
     );
@@ -710,9 +710,11 @@ class _ErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.error_outline, color: Colors.white24, size: 56),
+        const SizedBox(height: 12),
         Text(message, style: const TextStyle(color: Colors.white70)),
         const SizedBox(height: 12),
-        TextButton(onPressed: onRetry, child: const Text('Retry')),
+        FilledButton.tonal(onPressed: onRetry, child: const Text('Retry')),
       ]),
     );
   }
