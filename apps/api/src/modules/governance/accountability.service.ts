@@ -397,11 +397,17 @@ export class AccountabilityService {
   }
 
   /** Public petition register — signature count, never signer identities. */
-  async listPetitions(query: { status?: RecallPetitionStatus; commissionId?: string }) {
+  async listPetitions(query: {
+    status?: RecallPetitionStatus; commissionId?: string;
+    countryId?: string; adminAreaId?: string; localityId?: string;
+  }) {
     const items = await this.prisma.recallPetition.findMany({
       where: {
         ...(query.status ? { status: query.status } : {}),
         ...(query.commissionId ? { commissionId: query.commissionId } : {}),
+        ...(query.countryId ? { countryId: query.countryId } : {}),
+        ...(query.adminAreaId ? { adminAreaId: query.adminAreaId } : {}),
+        ...(query.localityId ? { localityId: query.localityId } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 50,

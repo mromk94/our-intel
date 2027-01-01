@@ -781,26 +781,79 @@ export class SheriffService {
    * a member's claim to office is inspectable from their profile.
    */
   async record(userId: string) {
-    const commissions = await this.prisma.sheriffCommission.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      include: {
-        country: { select: { name: true, iso2: true } },
-        adminArea: { select: { name: true } },
-        locality: { select: { name: true } },
-        election: { select: { id: true, name: true } },
-      },
-    });
+    const now = new Date();
+    const [user, commissions] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true, handle: true,
+          profile: { select: { displayName: true, avatarUrl: true } },
+        },
+      }),
+      this.prisma.sheriffCommission.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        include: {
+          country: { select: { name: true, iso2: true } },
+          adminArea: { select: { name: true } },
+          locality: { select: { name: true } },
+          election: { select: { id: true, name: true, certifiedAt: true, votingOpenAt: true } },
+        },
+      }),
+    ]);
+    if (!user) throw new NotFoundException('User not found');
+    // The winning candidacy's public statement + the commission's public
+    // notices — only for elected/live commissions.
+    const electionIds = commissions.map((c) => c.election?.id).filter((x): x is string => !!x);
+    const activeIds = commissions
+      .filter((c) => c.status === 'ACTIVE' && c.termEndsAt > now)
+      .map((c) => c.id);
+    const [candidacies, announcements] = await Promise.all([
+      electionIds.length ? this.prisma.electionCandidacy.findMany({
+        where: { electionId: { in: electionIds }, userId, status: 'ACCEPTED' },
+        select: { electionId: true, statement: true },
+      }) : Promise.resolve([]),
+      activeIds.length ? this.prisma.communityAnnouncement.findMany({
+        where: {
+          commissionId: { in: activeIds },
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        orderBy: { createdAt: 'desc' }, take: 20,
+        select: { id: true, commissionId: true, body: true, createdAt: true, expiresAt: true, level: true },
+      }) : Promise.resolve([]),
+    ]);
+    const statementByElection = new Map(candidacies.map((c) => [c.electionId, c.statement]));
+    const noticesByComm = new Map<string, typeof announcements>();
+    for (const a of announcements) {
+      noticesByComm.set(a.commissionId, [...(noticesByComm.get(a.commissionId) ?? []), a]);
+    }
+    const live = commissions.filter((c) => c.status === 'ACTIVE' && c.termEndsAt > now);
     return {
+      holder: {
+        id: user.id, handle: user.handle,
+        displayName: user.profile?.displayName ?? null,
+        avatarUrl: user.profile?.avatarUrl ?? null,
+      },
+      // The badge is derived from the live record — never stored, so it
+      // disappears the moment the appointment ends. CARETAKER wins over
+      // ELECTED only when every live commission is caretaker.
+      badge: live.length === 0
+        ? null
+        : live.every((c) => c.isCaretaker) ? 'CARETAKER' : 'ELECTED',
       commissions: commissions.map((c) => ({
         id: c.id, level: c.level, status: c.status,
         isCaretaker: c.isCaretaker,
+        badge: c.status === 'ACTIVE' && c.termEndsAt > now
+          ? (c.isCaretaker ? 'CARETAKER' : 'ELECTED') : null,
         commissionRef: c.commissionRef, certificationRef: c.certificationRef,
         termStartAt: c.termStartAt, termEndsAt: c.termEndsAt,
         country: c.country?.name ?? null, countryIso: c.country?.iso2 ?? null,
         adminArea: c.adminArea?.name ?? null, locality: c.locality?.name ?? null,
         electionId: c.election?.id ?? null, electionName: c.election?.name ?? null,
+        electionAt: c.election?.certifiedAt ?? c.election?.votingOpenAt ?? null,
+        statement: c.election ? (statementByElection.get(c.election.id) ?? null) : null,
+        announcements: noticesByComm.get(c.id) ?? [],
       })),
     };
   }
@@ -820,13 +873,56 @@ export class SheriffService {
     if (!commission) throw new NotFoundException('Commission not found');
     const actions = await this.prisma.sheriffAction.findMany({
       where: { commissionId },
-      select: { reversedAt: true, action: { select: { kind: true } } },
+      select: {
+        caseId: true, actionId: true, createdAt: true, reversedAt: true,
+        action: { select: { kind: true } },
+      },
     });
     const byKind: Record<string, number> = {};
     for (const a of actions) byKind[a.action.kind] = (byKind[a.action.kind] ?? 0) + 1;
     const reversed = actions.filter((a) => a.reversedAt).length;
+
+    // Case-work aggregates — resolution-oriented, not enforcement-volume.
+    // First action on a case is the response-time sample for that case.
+    const caseIds = [...new Set(actions.map((a) => a.caseId))];
+    const cases = caseIds.length ? await this.prisma.moderationCase.findMany({
+      where: { id: { in: caseIds } },
+      select: { id: true, createdAt: true, resolvedAt: true },
+    }) : [];
+    const firstActionAt = new Map<string, number>();
+    for (const a of actions) {
+      const t = a.createdAt.getTime();
+      if ((firstActionAt.get(a.caseId) ?? Infinity) > t) firstActionAt.set(a.caseId, t);
+    }
+    const responseHours: number[] = [];
+    for (const c of cases) {
+      const first = firstActionAt.get(c.id);
+      if (first !== undefined) responseHours.push((first - c.createdAt.getTime()) / 3600e3);
+    }
+    const avgResponseHours = responseHours.length
+      ? Math.round((responseHours.reduce((s, h) => s + h, 0) / responseHours.length) * 10) / 10
+      : null;
+
+    // Appeals against this commission's actions — appellant-favorable
+    // outcomes (OVERTURNED / MODIFIED) count as upheld appeals.
+    const actionIds = actions.map((a) => a.actionId);
+    const appeals = actionIds.length ? await this.prisma.appeal.findMany({
+      where: { actionId: { in: actionIds } },
+      select: { status: true },
+    }) : [];
+    const appealsUpheld = appeals.filter((a) => a.status === 'OVERTURNED' || a.status === 'MODIFIED').length;
+
     return {
       commission,
+      // Headline set — what the community page surfaces. Deliberately
+      // resolution + oversight metrics, not raw enforcement volume.
+      casesHandled: caseIds.length,
+      casesResolved: cases.filter((c) => c.resolvedAt).length,
+      avgResponseHours,
+      appealsFiled: appeals.length,
+      appealsUpheld,
+      decisionsOverturned: reversed,
+      // Detail kept for the full ledger view.
       totalActions: actions.length,
       reversedActions: reversed,
       reversalRate: actions.length ? reversed / actions.length : 0,

@@ -980,6 +980,43 @@ active commission (read-only). Mobile follows.
     response / five-field case file / decide) and the suspension
     review modal on SUSPENDED rows.
 
+**Phase 3h — public profiles & transparency (PROMPT 17)** ✅ landed
+14a. Live badge derivation — `badge` is computed per commission at
+    read time (ACTIVE+non-caretaker → ELECTED, ACTIVE+caretaker →
+    CARETAKER, anything else → null), never stored — badges expire
+    the instant the appointment ends. `SheriffBadge` is its own
+    chip family (`.oi-chip--sheriff`, flag icon / clock icon for
+    caretaker), distinct from verified/diplomat/staff treatments.
+14b. `record()` is the public profile payload — holder identity +
+    avatar, live badge, jurisdiction, term dates, the electing
+    `electionRef` + certified date, the holder's public candidacy
+    `statement`, and the commission's published community
+    announcements (counted per commission). Unknown users 404.
+14c. `accountability()` is the performance aggregate surface —
+    cases handled/resolved, avg response time (case open → first
+    action), appeals filed against the commission's actions, appeals
+    upheld, decisions overturned, reversal rate. All derived from
+    the existing ledgers — complaint details, evidence and
+    complainant identity never enter the payload, and no metric
+    rewards raw enforcement volume.
+14d. `jurisdictions()` is the community governance page payload —
+    serving sheriffs (badge, holder, term dates), open elections,
+    `petitions` live on the node, and certified `results` (REGULAR
+    elections carry winner handles; RECALL elections carry the
+    choice tally + the recalled/retained sheriff). `listPetitions`
+    accepts `?nodeId=` so the register can be queried standalone.
+14e. Surfaces — `/sheriff/users/[id]` is the public sheriff profile
+    (commissions, accountability aggregates, election links,
+    statements, announcements); `/community` is the jurisdiction
+    governance page (`?country=&adminArea=&locality=`): serving
+    sheriffs, open elections, the live petition register, certified
+    results, announcements. `/u/[handle]` upgrades the sheriff chip
+    to `SheriffBadge` → profile link; `/elections` rows gain badges
+    + a "Your community" link; Community joins the nav rail.
+14f. Mobile header fix — the feed's custom top bar brand now uses
+    `.oi-page-head__brand`, which yields to the shell mobile topbar
+    below 1024px; previously the brand rendered twice stacked.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

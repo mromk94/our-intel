@@ -255,13 +255,13 @@ export class ElectionsService {
       ...(node.localityId ? { localityId: node.localityId } : {}),
     };
     const now = new Date();
-    const [commissions, elections, announcements] = await Promise.all([
+    const [commissions, elections, results, petitions, announcements] = await Promise.all([
       this.prisma.sheriffCommission.findMany({
         where: { ...where, status: 'ACTIVE', termEndsAt: { gt: now } },
         include: {
           user: {
             select: {
-              handle: true,
+              id: true, handle: true,
               profile: { select: { displayName: true, avatarUrl: true } },
             },
           },
@@ -273,6 +273,50 @@ export class ElectionsService {
         where: { ...where, status: { in: ['SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED'] } },
         orderBy: { createdAt: 'desc' },
         take: 50,
+        include: {
+          // Public candidate information — accepted candidacies only.
+          candidacies: {
+            where: { status: 'ACCEPTED' },
+            select: {
+              statement: true,
+              user: { select: { handle: true, profile: { select: { displayName: true } } } },
+            },
+          },
+        },
+      }),
+      this.prisma.communityElection.findMany({
+        where: { ...where, status: 'CERTIFIED' },
+        orderBy: { certifiedAt: 'desc' },
+        take: 12,
+        include: {
+          commissions: {
+            select: {
+              commissionRef: true,
+              user: { select: { id: true, handle: true, profile: { select: { displayName: true } } } },
+            },
+          },
+          recallPetition: {
+            select: {
+              petitionRef: true, reason: true,
+              commission: { select: { commissionRef: true, user: { select: { handle: true } } } },
+            },
+          },
+        },
+      }),
+      this.prisma.recallPetition.findMany({
+        where: { ...where, status: { in: ['COLLECTING', 'QUALIFIED'] } },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        include: {
+          _count: { select: { signatures: true } },
+          commission: {
+            select: {
+              commissionRef: true, level: true,
+              user: { select: { handle: true } },
+            },
+          },
+          election: { select: { id: true, status: true } },
+        },
       }),
       // Sheriff notices live on the commission's node — announcements from
       // wider nodes cover narrower scopes, so a locality sees its own,
@@ -313,11 +357,49 @@ export class ElectionsService {
     ]);
     return {
       commissions: commissions.map((c) => ({
-        id: c.id, level: c.level, termEndsAt: c.termEndsAt,
-        isCaretaker: c.isCaretaker, commissionRef: c.commissionRef,
+        id: c.id, level: c.level, termStartAt: c.termStartAt, termEndsAt: c.termEndsAt,
+        isCaretaker: c.isCaretaker,
+        // Derived live from the commission row — the badge stands or falls
+        // with the appointment; it is never a stored grant.
+        badge: c.isCaretaker ? 'CARETAKER' : 'ELECTED',
+        commissionRef: c.commissionRef, certificationRef: c.certificationRef,
         holder: c.user,
       })),
-      elections: elections.map((e) => this.publicElection(e)),
+      elections: elections.map((e) => ({
+        ...this.publicElection(e),
+        candidacies: e.candidacies.map((c) => ({
+          handle: c.user.handle,
+          displayName: c.user.profile?.displayName ?? null,
+          statement: c.statement,
+        })),
+      })),
+      results: results.map((e) => {
+        const tally = e.tallySnapshot as TallySnapshot | null;
+        return {
+          ...this.publicElection(e),
+          winners: e.commissions.map((c) => ({
+            userId: c.user.id, handle: c.user.handle,
+            displayName: c.user.profile?.displayName ?? null,
+            commissionRef: c.commissionRef,
+          })),
+          recall: e.kind === 'RECALL' && e.recallPetition
+            ? {
+                petitionRef: e.recallPetition.petitionRef,
+                sheriffHandle: e.recallPetition.commission?.user.handle ?? null,
+                commissionRef: e.recallPetition.commission?.commissionRef ?? null,
+                reason: e.recallPetition.reason,
+                choices: tally?.counts ?? null,
+              }
+            : null,
+        };
+      }),
+      petitions: petitions.map((p) => ({
+        id: p.id, petitionRef: p.petitionRef, level: p.level,
+        status: p.status, reason: p.reason, threshold: p.threshold,
+        signatureCount: p._count.signatures,
+        closesAt: p.closesAt, qualifiedAt: p.qualifiedAt,
+        commission: p.commission, election: p.election,
+      })),
       announcements: announcements.map((a) => ({
         id: a.id, body: a.body, createdAt: a.createdAt, expiresAt: a.expiresAt,
         level: a.level, issuedBy: 'community_sheriff' as const,

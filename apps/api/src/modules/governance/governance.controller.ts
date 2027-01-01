@@ -93,6 +93,9 @@ class PetitionsQuery {
   @IsOptional() @IsIn(['COLLECTING', 'QUALIFIED', 'LAPSED', 'COMPLETED'])
   status?: RecallPetitionStatus;
   @IsOptional() @IsString() commissionId?: string;
+  @IsOptional() @IsString() countryId?: string;
+  @IsOptional() @IsString() adminAreaId?: string;
+  @IsOptional() @IsString() localityId?: string;
 }
 
 @ApiTags('governance')

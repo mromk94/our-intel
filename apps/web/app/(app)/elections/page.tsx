@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Button, EmptyState, FilterChip, Input, Modal, Select, useToast } from '@our-intel/ui';
 import { api, getToken } from '../../../lib/api';
 import { ScreenStub } from '../../../components/screen-stub';
+import { SheriffBadge } from '../../../components/sheriff-badge';
 
 interface Election {
   id: string; level: string; status: string; seats: number;
@@ -27,7 +28,8 @@ interface Petition {
 
 interface JurisdictionComm {
   id: string; level: string; termEndsAt: string; isCaretaker: boolean;
-  holder: { handle: string; profile: { displayName: string | null; avatarUrl: string | null } | null };
+  badge?: 'ELECTED' | 'CARETAKER';
+  holder: { id: string; handle: string; profile: { displayName: string | null; avatarUrl: string | null } | null };
 }
 
 interface SheriffNotice {
@@ -157,8 +159,9 @@ export default function ElectionsPage() {
     >
       {home && (home.commissions.length > 0 || home.elections.length > 0 || (home.announcements?.length ?? 0) > 0) && (
         <section className="oi-card" style={{ marginBottom: 'var(--oi-space-6)' }}>
-          <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
+          <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
             YOUR COMMUNITY
+            <Link href="/community" style={{ color: 'var(--oi-accent)', fontWeight: 500 }}>community page →</Link>
           </div>
           {(home.announcements ?? []).map((a) => (
             <div key={a.id} style={{
@@ -176,8 +179,11 @@ export default function ElectionsPage() {
           {home.commissions.map((c) => (
             <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 14 }}>
-                <strong>@{c.holder.handle}</strong> — community sheriff · {c.level.toLowerCase()}
-                {c.isCaretaker ? <span className="oi-badge" style={{ marginLeft: 8 }}>caretaker</span> : null}
+                <Link href={`/sheriff/users/${c.holder.id}`} style={{ color: 'inherit' }}>
+                  <strong>@{c.holder.handle}</strong>
+                </Link>
+                {' — '}
+                <SheriffBadge kind={c.badge ?? (c.isCaretaker ? 'CARETAKER' : 'ELECTED')} jurisdiction={c.level.toLowerCase()} size="sm" />
               </span>
               <span className="oi-meta" style={{ marginLeft: 'auto' }}>term ends {fmtD(c.termEndsAt)}</span>
               {signedIn ? (

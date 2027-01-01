@@ -49,6 +49,7 @@ const makePrisma = () => {
     comment: { findUnique: jest.fn() },
     user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     userProfile: { findUnique: jest.fn() },
+    electionCandidacy: { findMany: jest.fn().mockResolvedValue([]) },
     appeal: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0) },
     communityAnnouncement: {
       create: jest.fn(), count: jest.fn().mockResolvedValue(0),
@@ -486,15 +487,30 @@ describe('SheriffService — accountability', () => {
       termStartAt: new Date(), termEndsAt: new Date(), user: { handle: 'larryt' },
     });
     prisma.sheriffAction.findMany.mockResolvedValue([
-      { reversedAt: null, action: { kind: 'NOTE' } },
-      { reversedAt: null, action: { kind: 'CONTENT_REMOVAL' } },
-      { reversedAt: new Date(), action: { kind: 'CONTENT_REMOVAL' } },
+      { caseId: 'case-1', actionId: 'a1', createdAt: new Date('2027-01-01T10:00:00Z'), reversedAt: null, action: { kind: 'NOTE' } },
+      { caseId: 'case-1', actionId: 'a2', createdAt: new Date('2027-01-01T12:00:00Z'), reversedAt: null, action: { kind: 'CONTENT_REMOVAL' } },
+      { caseId: 'case-2', actionId: 'a3', createdAt: new Date('2027-01-02T10:00:00Z'), reversedAt: new Date(), action: { kind: 'CONTENT_REMOVAL' } },
+    ]);
+    prisma.moderationCase.findMany.mockResolvedValue([
+      { id: 'case-1', createdAt: new Date('2027-01-01T08:00:00Z'), resolvedAt: new Date('2027-01-01T14:00:00Z') },
+      { id: 'case-2', createdAt: new Date('2027-01-02T06:00:00Z'), resolvedAt: null },
+    ]);
+    prisma.appeal.findMany.mockResolvedValue([
+      { status: 'OVERTURNED' }, { status: 'UPHELD' }, { status: 'OPEN' },
     ]);
     const out = await s.accountability('comm-1');
     expect(out.totalActions).toBe(3);
     expect(out.reversedActions).toBe(1);
     expect(out.reversalRate).toBeCloseTo(1 / 3);
     expect(out.byKind.CONTENT_REMOVAL).toBe(2);
+    // P17 aggregates — resolution + oversight metrics.
+    expect(out.casesHandled).toBe(2);
+    expect(out.casesResolved).toBe(1);
+    // case-1: first action 10:00 − created 08:00 = 2h; case-2: 10:00 − 06:00 = 4h → 3h avg
+    expect(out.avgResponseHours).toBe(3);
+    expect(out.appealsFiled).toBe(3);
+    expect(out.appealsUpheld).toBe(1);
+    expect(out.decisionsOverturned).toBe(1);
   });
 });
 
@@ -613,6 +629,7 @@ describe('SheriffService — command dashboard (PROMPT 12)', () => {
 describe('SheriffService — record', () => {
   it('returns the member’s commissions with geo names resolved', async () => {
     const { s, prisma } = svc();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', handle: 'larryt', profile: null });
     prisma.sheriffCommission.findMany.mockResolvedValue([
       {
         id: 'comm-1', level: 'LOCALITY', status: 'ACTIVE', isCaretaker: false,
@@ -626,5 +643,48 @@ describe('SheriffService — record', () => {
     expect(out.commissions[0].locality).toBe('Lagos');
     expect(out.commissions[0].electionName).toBe('Lagos Sheriff 2027');
     expect(prisma.sheriffCommission.findMany.mock.calls[0][0].where.userId).toBe('u1');
+  });
+
+  it('derives the badge from the live record — elected, caretaker, none', async () => {
+    const { s, prisma } = svc();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', handle: 'larryt', profile: null });
+    const live = (caretaker: boolean, status = 'ACTIVE') => ({
+      id: 'c1', level: 'COUNTRY', status, isCaretaker: caretaker,
+      termStartAt: new Date(), termEndsAt: new Date(Date.now() + 864e5),
+      country: null, adminArea: null, locality: null, election: null,
+    });
+    prisma.sheriffCommission.findMany.mockResolvedValue([live(false)]);
+    expect((await s.record('u1')).badge).toBe('ELECTED');
+    prisma.sheriffCommission.findMany.mockResolvedValue([live(true)]);
+    expect((await s.record('u1')).badge).toBe('CARETAKER');
+    // Expired/revoked — the badge disappears automatically.
+    prisma.sheriffCommission.findMany.mockResolvedValue([
+      live(false, 'REVOKED'), { ...live(true), termEndsAt: new Date(Date.now() - 1000) },
+    ]);
+    const out = await s.record('u1');
+    expect(out.badge).toBeNull();
+    expect(out.commissions.every((c) => c.badge === null)).toBe(true);
+  });
+
+  it('attaches the winning candidacy statement and live announcements', async () => {
+    const { s, prisma } = svc();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', handle: 'larryt', profile: null });
+    prisma.sheriffCommission.findMany.mockResolvedValue([
+      {
+        id: 'comm-1', level: 'COUNTRY', status: 'ACTIVE', isCaretaker: false,
+        termStartAt: new Date(), termEndsAt: new Date(Date.now() + 864e5),
+        country: null, adminArea: null, locality: null,
+        election: { id: 'e1', name: 'NG Sheriff', certifiedAt: new Date(), votingOpenAt: new Date() },
+      },
+    ]);
+    prisma.electionCandidacy.findMany.mockResolvedValue([
+      { electionId: 'e1', statement: 'I will moderate fairly.' },
+    ]);
+    prisma.communityAnnouncement.findMany.mockResolvedValue([
+      { id: 'n1', commissionId: 'comm-1', body: 'Curfew update', createdAt: new Date(), expiresAt: null, level: 'COUNTRY' },
+    ]);
+    const out = await s.record('u1');
+    expect(out.commissions[0].statement).toBe('I will moderate fairly.');
+    expect(out.commissions[0].announcements).toHaveLength(1);
   });
 });

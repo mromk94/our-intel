@@ -345,7 +345,7 @@ export default function HomePage() {
       purpose="Reports from people and places you follow."
       head={
         <div className="oi-feed-top">
-          <Link href="/" aria-label="Our Intel home" style={{ textDecoration: 'none', flex: 'none' }}>
+          <Link href="/" aria-label="Our Intel home" className="oi-page-head__brand" style={{ textDecoration: 'none', flex: 'none' }}>
             <Brand size={24} />
           </Link>
           <span className="oi-feed-scope" title="Current scope">

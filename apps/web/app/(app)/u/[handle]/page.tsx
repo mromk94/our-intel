@@ -6,9 +6,11 @@ import {
   Avatar, Button, EmptyState, IntelCard, LocationPill, SkeletonCard, useToast,
 } from '@our-intel/ui';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
+import Link from 'next/link';
 import { api, getToken } from '../../../../lib/api';
 import { intelVariant, toCardData, type IntelLike } from '../../../../lib/intel';
 import { Menu } from '../../../../components/menu';
+import { SheriffBadge } from '../../../../components/sheriff-badge';
 import { say } from '../../../../lib/delight';
 import {
   ICheck, IClock, IFlag, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
@@ -42,6 +44,7 @@ interface Rel {
 
 interface SheriffComm {
   id: string; level: string; status: string; isCaretaker: boolean;
+  badge?: 'ELECTED' | 'CARETAKER' | null;
   termStartAt: string; termEndsAt: string;
   country: string | null; adminArea: string | null; locality: string | null;
   electionName: string | null;
@@ -181,10 +184,10 @@ export default function PublicProfilePage() {
               ) : (
                 residency && <span className="oi-chip">{residency}</span>
               )}
-              {sheriffRec.filter((c) => c.status === 'ACTIVE').map((c) => (
-                <span key={c.id} className="oi-chip" title={`Community sheriff — ${c.level.toLowerCase()} jurisdiction`}>
-                  <IFlag size={12} style={inlineIcon} /> {c.isCaretaker ? 'Caretaker sheriff' : 'Sheriff'} · {c.locality ?? c.adminArea ?? c.country ?? ''}
-                </span>
+              {sheriffRec.filter((c) => c.badge).map((c) => (
+                <Link key={c.id} href={`/sheriff/users/${user.id}`} style={{ textDecoration: 'none' }}>
+                  <SheriffBadge kind={c.badge} jurisdiction={c.locality ?? c.adminArea ?? c.country ?? ''} />
+                </Link>
               ))}
             </span>
           </div>
@@ -249,8 +252,10 @@ export default function PublicProfilePage() {
               {sheriffRec.slice(0, 3).map((c, i) => (
                 <span key={c.id}>
                   {i > 0 ? ' · ' : ''}
-                  {c.isCaretaker ? 'Caretaker sheriff' : 'Sheriff'} of{' '}
-                  {c.locality ?? c.adminArea ?? c.country ?? 'jurisdiction'}
+                  <Link href={`/sheriff/users/${user.id}`} style={{ color: 'inherit' }}>
+                    {c.isCaretaker ? 'Caretaker sheriff' : 'Sheriff'} of{' '}
+                    {c.locality ?? c.adminArea ?? c.country ?? 'jurisdiction'}
+                  </Link>
                   {c.status === 'ACTIVE'
                     ? ` (term to ${new Date(c.termEndsAt).toLocaleDateString()})`
                     : ` (${c.status.toLowerCase()})`}

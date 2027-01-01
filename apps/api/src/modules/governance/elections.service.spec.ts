@@ -65,7 +65,7 @@ const makePrisma = () => {
   sheriffAction: { findMany: jest.fn().mockResolvedValue([]) },
   moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
   communityAnnouncement: { findMany: jest.fn().mockResolvedValue([]) },
-  recallPetition: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn() },
+  recallPetition: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
   auditLog: { create: jest.fn() },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(Object.fromEntries(
@@ -928,6 +928,65 @@ describe('ElectionsService — lifecycle', () => {
       const out = await s.jurisdictions({});
       expect(prisma.communityAnnouncement.findMany).not.toHaveBeenCalled();
       expect(out.announcements).toEqual([]);
+    });
+  });
+
+  describe('jurisdictions — transparency surfaces (PROMPT 17)', () => {
+    it('derives live badges on commissions, exposes public candidacies, results and petitions', async () => {
+      const { s, prisma } = svc();
+      prisma.sheriffCommission.findMany.mockResolvedValue([
+        {
+          id: 'c1', level: 'COUNTRY', status: 'ACTIVE', isCaretaker: false,
+          termStartAt: new Date(), termEndsAt: new Date(Date.now() + 864e5),
+          commissionRef: 'OI-C-1', certificationRef: 'OI-R-1',
+          user: { id: 'u-sheriff', handle: 'devuser', profile: { displayName: 'Dev', avatarUrl: null } },
+        },
+        {
+          id: 'c2', level: 'COUNTRY', status: 'ACTIVE', isCaretaker: true,
+          termStartAt: new Date(), termEndsAt: new Date(Date.now() + 864e5),
+          commissionRef: 'OI-C-2', certificationRef: null,
+          user: { id: 'u-caretaker', handle: 'temp', profile: null },
+        },
+      ]);
+      prisma.communityElection.findMany
+        .mockResolvedValueOnce([ // open elections — with public candidacies
+          {
+            id: 'e1', level: 'COUNTRY', status: 'VOTING', kind: 'REGULAR', seats: 1,
+            candidacies: [
+              { statement: 'Vote for me', user: { handle: 'cand1', profile: { displayName: 'Cand One' } } },
+            ],
+          },
+        ])
+        .mockResolvedValueOnce([ // certified results
+          {
+            id: 'e0', level: 'COUNTRY', status: 'CERTIFIED', kind: 'RECALL', seats: 1,
+            resultRef: 'OI-R-OLD', certifiedAt: new Date(), tallySnapshot: { counts: { RECALL: 9, RETAIN: 3 } },
+            commissions: [],
+            recallPetition: {
+              petitionRef: 'OI-P-9', reason: 'misconduct',
+              commission: { commissionRef: 'OI-C-9', user: { handle: 'oldsheriff' } },
+            },
+          },
+        ]);
+      prisma.recallPetition.findMany.mockResolvedValue([
+        {
+          id: 'p1', petitionRef: 'OI-P-1', level: 'COUNTRY', status: 'COLLECTING',
+          reason: 'x', threshold: 25, closesAt: new Date(), qualifiedAt: null,
+          _count: { signatures: 4 },
+          commission: { commissionRef: 'OI-C-1', level: 'COUNTRY', user: { handle: 'devuser' } },
+          election: null,
+        },
+      ]);
+      const out = await s.jurisdictions({ countryId: 'ng' });
+      expect(out.commissions[0].badge).toBe('ELECTED');
+      expect(out.commissions[1].badge).toBe('CARETAKER');
+      expect(out.commissions[0].holder.id).toBe('u-sheriff');
+      expect(out.elections[0].candidacies[0]).toMatchObject({ handle: 'cand1', statement: 'Vote for me' });
+      expect(out.results[0].recall).toMatchObject({
+        petitionRef: 'OI-P-9', sheriffHandle: 'oldsheriff',
+        choices: { RECALL: 9, RETAIN: 3 },
+      });
+      expect(out.petitions[0]).toMatchObject({ petitionRef: 'OI-P-1', signatureCount: 4, threshold: 25 });
     });
   });
 

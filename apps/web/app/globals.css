@@ -2061,6 +2061,26 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
   color: var(--oi-accent-primary) !important; font-weight: 600;
   display: inline-flex; align-items: center; gap: 5px;
 }
+/* Sheriff badge — community office mark, visually distinct from the
+   verified check, diplomat chip, residency chips, and staff badges.
+   Elected = solid accent flag; caretaker = dashed warn outline + clock,
+   because the office is temporary and narrowed by charter. */
+.oi-sheriff-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 10px;
+  border-radius: var(--oi-radius-pill);
+  font-size: 12px; font-weight: 600; letter-spacing: 0.01em;
+  color: var(--oi-accent-primary);
+  background: var(--oi-bg-accent-subtle);
+  border: 1px solid color-mix(in srgb, var(--oi-accent-primary) 55%, transparent);
+}
+.oi-sheriff-badge--caretaker {
+  color: var(--oi-warn, #d9a441);
+  background: color-mix(in srgb, var(--oi-warn, #d9a441) 10%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--oi-warn, #d9a441) 60%, transparent);
+}
+.oi-sheriff-badge--sm { height: 22px; padding: 0 8px; font-size: 11px; }
+.oi-sheriff-badge__scope { font-weight: 500; opacity: 0.8; }
 .oi-about-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
 .oi-about-row svg { color: var(--oi-text-tertiary); flex-shrink: 0; }
 @media (max-width: 560px) {
