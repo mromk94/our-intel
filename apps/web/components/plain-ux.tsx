@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GLOSSARY, type GlossaryKey } from '../lib/plain';
+import { isExplored } from '../lib/learn';
 import { getPrefs } from '../lib/prefs';
-import { IBulb, ICheckCircle, IFeed, IGlobe, IMap, IX } from './icons';
+import { IBulb, ICheckCircle, IFeed, IGlobe, IMap, IPin, IX } from './icons';
 
 /**
  * Plain-UX primitives:
@@ -14,14 +15,19 @@ import { IBulb, ICheckCircle, IFeed, IGlobe, IMap, IX } from './icons';
  */
 
 // ---------------------------------------------------------------- Hint ----
-export function Hint({ id, children }: { id: string; children: React.ReactNode }) {
+export function Hint({ id, feature, children }: { id: string; feature?: string; children: React.ReactNode }) {
   const [hidden, setHidden] = useState(true);
   useEffect(() => {
     try {
-      // Experienced users can turn guidance off wholesale (Prompt 13 §4).
-      setHidden(getPrefs().interface.guidance === false || localStorage.getItem(`oi-hint-${id}`) === '1');
+      // Experienced users can turn guidance off wholesale (Prompt 13 §4);
+      // features already explored stop explaining themselves (Prompt 18).
+      setHidden(
+        getPrefs().interface.guidance === false
+        || localStorage.getItem(`oi-hint-${id}`) === '1'
+        || (feature ? isExplored(feature) : false),
+      );
     } catch { setHidden(false); }
-  }, [id]);
+  }, [id, feature]);
   if (hidden) return null;
   return (
     <p className="oi-hint" role="note">
@@ -64,23 +70,28 @@ export function Term({ of, children }: { of: GlossaryKey; children: React.ReactN
 const SLIDES: { icon: React.ReactNode; title: string; body: string }[] = [
   {
     icon: <IGlobe size={30} />,
-    title: 'Welcome to Our Intel',
-    body: 'Real reports from real people about what is happening around the world — confirmed by the community, not by clicks.',
-  },
-  {
-    icon: <IMap size={30} />,
-    title: 'Discover what matters to you',
-    body: 'Browse the map or the feed to see reports from any country, state, or city. Follow places and people to keep their reports in your feed.',
+    title: 'Discover what\'s happening',
+    body: 'Reports from real people — feed, map and Around You surface what\'s going on in the places you care about.',
   },
   {
     icon: <IFeed size={30} />,
-    title: 'Share what you see',
-    body: 'Tap Report and describe what happened. Picking a location helps neighbours find your report — your exact position is never required.',
+    title: 'Report what you see',
+    body: 'Tap Report and describe it in plain words. A broad area is enough — your exact position is never required.',
+  },
+  {
+    icon: <IPin size={30} />,
+    title: 'Follow places that matter',
+    body: 'Follow countries, cities or neighbourhoods — and topics. Choose instant alerts or a digest for each one.',
+  },
+  {
+    icon: <IMap size={30} />,
+    title: 'Help the community understand',
+    body: 'Confirm what you witnessed, add evidence, discuss — that\'s how developing situations become clear.',
   },
   {
     icon: <ICheckCircle size={30} />,
-    title: 'How trust works',
-    body: 'Reports start unverified. They build trust when other people independently confirm them and evidence is reviewed. You control what notifications you get in Settings.',
+    title: 'Check before you share',
+    body: 'Reports start unverified and earn their label openly. Look at the badge before passing anything on as fact.',
   },
 ];
 
@@ -116,6 +127,11 @@ export function Onboarding() {
           {idx > 0
             ? <button className="oi-ob__nav" onClick={() => setIdx((i) => i - 1)}>Back</button>
             : <span />}
+          {last && (
+            <a className="oi-ob__nav" href="/help" onClick={finish}>
+              See a guided example →
+            </a>
+          )}
           <button className="oi-ob__cta" onClick={() => (last ? finish() : setIdx((i) => i + 1))}>
             {last ? 'Get started' : 'Next'}
           </button>
@@ -133,7 +149,7 @@ export interface TourStep { target: string; title: string; body: string }
  * element, skippable, and completed tours never reappear. Restart any
  * time from Settings ("Take the tour again").
  */
-export function Tour({ id, steps }: { id: string; steps: TourStep[] }) {
+export function Tour({ id, feature, steps }: { id: string; feature?: string; steps: TourStep[] }) {
   const [idx, setIdx] = useState(-1);
   const [rect, setRect] = useState<DOMRect | null>(null);
 
@@ -155,12 +171,14 @@ export function Tour({ id, steps }: { id: string; steps: TourStep[] }) {
     try {
       if (localStorage.getItem(`oi-tour-${id}`) !== '1'
           && localStorage.getItem('oi-onboarded') === '1'
-          && getPrefs().interface.guidance !== false) {
+          && getPrefs().interface.guidance !== false
+          // Explored features don't need the tour (Prompt 18 adaptive guidance).
+          && !(feature && isExplored(feature))) {
         const t = setTimeout(() => { setIdx(0); measure(0); }, 1200);
         return () => clearTimeout(t);
       }
     } catch { /* noop */ }
-  }, [id, measure]);
+  }, [id, feature, measure]);
 
   // Restart signal: "Take the tour again" dispatches a custom event.
   useEffect(() => {

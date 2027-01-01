@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app/prefs.dart';
 import 'motion.dart';
 import 'theme.dart';
 import 'tokens.dart';
@@ -561,12 +562,14 @@ class OiSkeleton extends StatelessWidget {
 
 /// Contextual hint — a small dismissible tip that appears once per
 /// install. Dismissal persists in SharedPreferences (`oi_hint_<id>`),
-/// so tips never nag.
+/// so tips never nag. `feature` links it to the learning layer: once a
+/// feature has been explored, its hints stop showing (Prompt 18).
 class OiHint extends StatefulWidget {
-  const OiHint({super.key, required this.id, required this.text});
+  const OiHint({super.key, required this.id, required this.text, this.feature});
 
   final String id;
   final String text;
+  final String? feature;
 
   @override
   State<OiHint> createState() => _OiHintState();
@@ -581,7 +584,12 @@ class _OiHintState extends State<OiHint> {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       _prefs = p;
-      if (mounted) setState(() => _hidden = p.getBool('oi_hint_${widget.id}') == true);
+      if (mounted) {
+        setState(() => _hidden =
+            p.getBool('oi_hint_${widget.id}') == true ||
+            (widget.feature != null &&
+                UserPrefs.instance.isExplored(widget.feature!)));
+      }
     }).catchError((_) {
       if (mounted) setState(() => _hidden = false);
     });

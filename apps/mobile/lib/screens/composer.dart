@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
 import '../app/offline.dart';
+import '../app/prefs.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/motion.dart';
@@ -132,6 +133,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('report');
     _loadCountries();
     _loadCategories();
     _loadRecents();

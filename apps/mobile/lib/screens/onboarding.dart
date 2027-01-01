@@ -25,30 +25,33 @@ class OnboardingScreen extends StatefulWidget {
   static const _slides = [
     (
       icon: Icons.public,
-      title: 'Welcome to Our Intel',
-      body: 'Real reports from real people about what is happening '
-          'around the world — confirmed by the community, not by clicks.',
-    ),
-    (
-      icon: Icons.explore_outlined,
-      title: 'Discover what matters to you',
-      body: 'Browse the map or the feed to see reports from any country, '
-          'state, or city. Follow places and people to keep their reports '
-          'in your feed.',
+      title: 'Discover what\'s happening',
+      body: 'Reports from real people — feed, map and Around You surface '
+          'what\'s going on in the places you care about.',
     ),
     (
       icon: Icons.edit_note,
-      title: 'Share what you see',
-      body: 'Tap Report and describe what happened. Picking a location '
-          'helps neighbours find your report — your exact position is '
-          'never required.',
+      title: 'Report what you see',
+      body: 'Tap Report and describe it in plain words. A broad area is '
+          'enough — your exact position is never required.',
+    ),
+    (
+      icon: Icons.place_outlined,
+      title: 'Follow places that matter',
+      body: 'Follow countries, cities or neighbourhoods — and topics. '
+          'Choose instant alerts or a digest for each one.',
+    ),
+    (
+      icon: Icons.groups_outlined,
+      title: 'Help the community understand',
+      body: 'Confirm what you witnessed, add evidence, discuss — that\'s '
+          'how developing situations become clear.',
     ),
     (
       icon: Icons.verified_outlined,
-      title: 'How trust works',
-      body: 'Reports start unverified. They build trust when other people '
-          'independently confirm them and evidence is reviewed. You '
-          'control notifications in Settings.',
+      title: 'Check before you share',
+      body: 'Reports start unverified and earn their label openly. Look '
+          'at the badge before passing anything on as fact.',
     ),
   ];
 
@@ -60,11 +63,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _page = PageController();
   int _idx = 0;
 
-  Future<void> _finish() async {
+  Future<void> _markDone() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('oi_onboarded', true);
     } catch (_) {/* noop */}
+  }
+
+  Future<void> _finish() async {
+    await _markDone();
     if (mounted) context.pop();
   }
 
@@ -136,6 +143,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.s5),
+                if (last)
+                  TextButton(
+                    onPressed: () async {
+                      await _markDone();
+                      if (context.mounted) context.go('/learn');
+                    },
+                    child: const Text('See a guided example →'),
+                  ),
+                const SizedBox(height: AppSpacing.s2),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(

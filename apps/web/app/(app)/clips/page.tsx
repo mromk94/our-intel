@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { useNetwork } from '../../../lib/net';
 import { usePrefs } from '../../../lib/prefs';
 import { ClipSlide, type Clip } from '../../../components/clip-slide';
@@ -20,6 +21,8 @@ export default function ClipsPage() {
   const observer = useRef<IntersectionObserver | null>(null);
 
   useEffect(() => {
+    markExplored('clips');
+
     void api.get<{ items: Clip[] }>('/v1/clips?limit=20').then((res) => {
       if (res.ok) setClips(res.data?.items ?? []);
       else setError(res.error ?? 'Could not load clips');

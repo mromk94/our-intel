@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
 import '../app/perf.dart';
+import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -54,6 +55,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('map');
     _loadCategories();
     SharedPreferences.getInstance().then((p) {
       if (mounted) {

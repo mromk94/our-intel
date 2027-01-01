@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../app/api.dart';
 import '../app/offline.dart';
+import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -34,6 +35,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('verification');
     _load();
   }
 

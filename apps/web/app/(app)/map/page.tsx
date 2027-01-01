@@ -10,6 +10,7 @@ import type { CategoryKey } from '@our-intel/design-tokens';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { perf } from '../../../lib/perf';
 import { ISearch } from '../../../components/icons';
 import { ICheck, IX, inlineIcon } from '../../../components/icons';
@@ -108,6 +109,8 @@ export default function MapPage() {
   const liteRef = useRef(lite);
 
   useEffect(() => {
+    markExplored('map');
+
     perf.install();
     const saved = typeof window !== 'undefined' && localStorage.getItem(LITE_KEY) === '1';
     const reduced = typeof window !== 'undefined'

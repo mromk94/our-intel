@@ -11,6 +11,7 @@ import type { VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api, getToken } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import {
   IAround, IBell, ICheck, IChevronRight, ILocate, IMap, IPin, ISearch, IX, inlineIcon,
@@ -150,7 +151,9 @@ export default function AroundPage() {
   const reqSeq = useRef(0);
 
   /* restore a previous explicit anchor */
-  useEffect(() => { setPick(loadPick()); }, []);
+  useEffect(() => {
+    markExplored('around');
+ setPick(loadPick()); }, []);
 
   /* ---- data --------------------------------------------------------- */
   const load = useCallback(async () => {

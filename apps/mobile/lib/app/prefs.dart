@@ -28,6 +28,9 @@ class UserPrefs extends ChangeNotifier {
   String motion = 'full';
   /// Beginner guidance (hints/tours). Off = experienced mode.
   bool guidance = true;
+  // ---- learning (Prompt 18) ----
+  /// Features the user has already touched — hints for these stay silent.
+  final Set<String> explored = <String>{};
 
   bool _installed = false;
 
@@ -63,6 +66,9 @@ class UserPrefs extends ChangeNotifier {
     autoplay = (feed['autoplay'] as String?) ?? autoplay;
     motion = (ui['motion'] as String?) ?? motion;
     guidance = (ui['guidance'] as bool?) ?? guidance;
+    final learn = p['learn'] as Map? ?? const {};
+    final ex = learn['explored'];
+    if (ex is List) explored.addAll(ex.whereType<String>());
   }
 
   Map<String, dynamic> _doc() => {
@@ -73,11 +79,30 @@ class UserPrefs extends ChangeNotifier {
           'autoplay': autoplay,
         },
         'interface': {'motion': motion, 'guidance': guidance},
+        'learn': {'explored': explored.toList()},
       };
 
   Future<void> _saveLocal() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key, jsonEncode(_doc()));
+  }
+
+  /// Mark a feature as touched — hints for it stop showing (Prompt 18).
+  bool isExplored(String feature) => explored.contains(feature);
+
+  Future<void> markExplored(String feature) async {
+    if (explored.contains(feature)) return;
+    explored.add(feature);
+    notifyListeners();
+    await _saveLocal();
+    if (AuthState.instance.signedIn) {
+      await AuthState.instance.call('PATCH', '/v1/users/me/personalization',
+          body: {
+            'personalization': {
+              'learn': {'explored': explored.toList()},
+            },
+          });
+    }
   }
 
   /// Optimistic local write + server merge-patch (best effort).

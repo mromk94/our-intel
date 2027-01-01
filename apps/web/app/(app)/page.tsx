@@ -17,6 +17,7 @@ import {
 import Link from 'next/link';
 import { Hint, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
+import { markExplored } from '../../lib/learn';
 import { friendlyError } from '../../lib/plain';
 import { onEvent } from '../../lib/realtime';
 import { useNetwork } from '../../lib/net';
@@ -132,6 +133,7 @@ export default function HomePage() {
   const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
 
   useEffect(() => {
+    markExplored('feed');
     const ok = !!getToken();
     setSignedIn(ok);
     if (ok) api.get<Me>('/v1/users/me').then((r) => {
@@ -390,7 +392,7 @@ export default function HomePage() {
       }
     >
       {/* Animated segment selector */}
-      <Hint id="feed-segments">
+      <Hint id="feed-segments" feature="feed">
         Pick a feed — For you, Following, or Global. Choose a location on the map to see reports from a specific area.
       </Hint>
       <div className="oi-row" style={{ justifyContent: 'space-between' }}>
@@ -640,6 +642,7 @@ export default function HomePage() {
 
       <Tour
         id="home"
+        feature="feed"
         steps={[
           {
             target: '[data-tour="feed-segments"]',

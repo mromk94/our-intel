@@ -11,6 +11,7 @@ import '../screens/composer.dart';
 import '../screens/home.dart';
 import '../screens/incidents.dart';
 import '../screens/intel.dart';
+import '../screens/learn.dart';
 import '../screens/map.dart';
 import '../screens/profile.dart';
 import '../screens/secondary.dart';
@@ -37,6 +38,7 @@ abstract final class AppRoutes {
   static const incidents = '/incidents';
   static String incidentsRoom(String ref) => '/incidents/$ref';
   static const briefing = '/briefing';
+  static const learn = '/learn';
   static const search = '/search';
   static String searchResults(String q) => '/search/results?q=${Uri.encodeQueryComponent(q)}';
   static const trends = '/trends';
@@ -124,6 +126,7 @@ final appRouter = GoRouter(
     GoRoute(path: AppRoutes.around, pageBuilder: (_, __) => _oiPage(const AroundScreen())),
     GoRoute(path: AppRoutes.incidents, pageBuilder: (_, __) => _oiPage(const IncidentsScreen())),
     GoRoute(path: AppRoutes.briefing, pageBuilder: (_, __) => _oiPage(const BriefingScreen())),
+    GoRoute(path: AppRoutes.learn, pageBuilder: (_, __) => _oiPage(const LearnScreen())),
     GoRoute(
       path: '/incidents/:id',
       pageBuilder: (_, s) => _oiPage(IncidentRoomScreen(incidentId: s.pathParameters['id']!)),

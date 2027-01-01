@@ -1416,3 +1416,39 @@ unverified community submissions, source links on every item.
   incident, 8 map points), PUT prefs, POST generate → outbox →
   BRIEFING notification. 170/170 API tests, api/web tsc,
   flutter analyze. Screenshots p17-briefing{,-m}.png.
+
+
+## OUR INTEL 2.0 — PROMPT 18: INTERACTIVE ONBOARDING & LEARN-AS-YOU-GO
+Adaptive education layer — onboarding, simulated guided examples,
+searchable help centre, and exploration-aware hint suppression.
+- **Learn model** — `apps/web/lib/learn.ts`: feature registry
+  (`FEATURES`: key, label, demo flag), explored set persisted under
+  `personalization.learn.explored[]` (server shallow-merge keeps the
+  sub-doc safe), `markExplored(feature)` writes prefs → PATCH
+  /v1/users/me/personalization; `isExplored` reads. Mirrors on mobile:
+  `UserPrefs.explored` + `markExplored`/`isExplored` (app/prefs.dart,
+  same `personalization.learn` doc).
+- **Guided examples** — `components/demos.tsx`: `DemoPlayer` scripted
+  stepper inside a modal framed with "EXAMPLE — nothing here is real
+  or published"; five scripts (feed, map marker, report composer,
+  follow a place, verification ladder) built from inert mock UI —
+  zero API calls, nothing published. Completing a demo marks its
+  feature explored. `DemoGrid` launcher cards.
+- **Help centre** — `/help` (web) + `screens/learn.dart` `/learn`
+  (mobile): searchable plain-language articles (15, five sections),
+  demo grid/cards, adaptive "You haven't tried yet" chips driven by
+  the explored set. Rail entry + prefs pin (web), Profile row +
+  route (mobile).
+- **Onboarding v2** — web `Onboarding` + mobile `OnboardingScreen`
+  rewritten to the 5-concept sequence (discover / report / follow /
+  help community / check status), last slide gains a "guided
+  example" CTA → /help (web) / context.go('/learn') (mobile).
+  Persistence unchanged (oi-onboarded / oi_onboarded).
+- **Adaptive hints** — `Hint` + `Tour` gained a `feature` prop:
+  explored features suppress their hints/tours automatically;
+  dismiss still persists per-id (oi-hint-* / oi-tour-*). Mobile
+  `OiHint(feature:)` same. `markExplored` wired into feed, map,
+  report composer, around, clips, incidents, briefing, intel detail
+  (web pages + mobile screens).
+- **Verified** — web tsc, flutter analyze clean; screenshots
+  p18-help{,-m}.png, p18-demo.png, p18-onboard.png.

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button, CategorySelector, Select } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import { api } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
 import { optimizeImage, uploadMedia, type MediaKind, type UploadHandle } from '../../../lib/upload';
@@ -98,6 +99,8 @@ export default function ReportPage() {
   const [categories, setCategories] = useState<Category[]>([]);
 
   useEffect(() => {
+    markExplored('report');
+
     api.get<GeoOption[]>('/v1/geography/countries').then((r) => {
       if (r.ok) setCountries(Array.isArray(r.data) ? r.data : []);
     });

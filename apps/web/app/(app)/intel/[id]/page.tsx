@@ -8,6 +8,7 @@ import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types
 import { ScreenStub } from '../../../../components/screen-stub';
 import { Hint } from '../../../../components/plain-ux';
 import { api, getToken } from '../../../../lib/api';
+import { markExplored } from '../../../../lib/learn';
 import { friendlyError } from '../../../../lib/plain';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline';
 import { VariantImg, pickVideoSrc } from '../../../../components/media';
@@ -155,6 +156,8 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const signedIn = typeof window !== 'undefined' && !!getToken();
 
   useEffect(() => {
+    markExplored('verification');
+
     void (async () => {
       const [r, c] = await Promise.all([
         api.get<ReportDetail>(`/v1/intel/${id}`),

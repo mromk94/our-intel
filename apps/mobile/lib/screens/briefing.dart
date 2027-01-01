@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/api.dart';
+import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/tokens.dart';
@@ -44,6 +45,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('briefing');
     _load();
   }
 

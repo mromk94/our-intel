@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
+import '../app/prefs.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/theme.dart';
@@ -83,6 +84,7 @@ class _AroundScreenState extends State<AroundScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('around');
     SharedPreferences.getInstance().then((p) {
       final raw = p.getString(_storeKey);
       if (raw != null && mounted) {

@@ -6,6 +6,7 @@ import { EmptyState, FilterChip, SkeletonCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import { IAlert, IChevronRight } from '../../../components/icons';
 
@@ -49,6 +50,8 @@ export default function IncidentsPage() {
   const [filter, setFilter] = useState('all');
 
   useEffect(() => {
+    markExplored('incidents');
+
     void (async () => {
       const r = await api.get<{ items: IncidentRow[] }>('/v1/incidents?limit=50');
       if (r.ok && r.data) setItems(r.data.items);

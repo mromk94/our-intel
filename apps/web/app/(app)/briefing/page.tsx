@@ -11,6 +11,7 @@ import type { VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api, getToken } from '../../../lib/api';
+import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import {
   IAround, IBell, ICheck, IChevronRight, IClock, IDigest, IPin, ISearch, IX, inlineIcon,
@@ -140,7 +141,9 @@ export default function BriefingPage() {
     else toast(friendlyError(r.error, 'Generation failed'), 'error');
   }, [toast]);
 
-  useEffect(() => { if (signedIn) void load(kind); else setLoading(false); }, [kind, load, signedIn]);
+  useEffect(() => {
+    markExplored('briefing');
+ if (signedIn) void load(kind); else setLoading(false); }, [kind, load, signedIn]);
 
   useEffect(() => {
     if (!signedIn || !prefsOpen || prefs) return;

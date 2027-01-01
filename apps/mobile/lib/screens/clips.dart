@@ -84,6 +84,7 @@ class _ClipsScreenState extends State<ClipsScreen> {
   @override
   void initState() {
     super.initState();
+    UserPrefs.instance.markExplored('clips');
     SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
     _load();
   }
