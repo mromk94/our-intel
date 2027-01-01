@@ -235,7 +235,7 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma, dispatch } = svc();
       setupTally(prisma);
       prismaTx = {
-        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }) },
+        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
         communityElection: { update: jest.fn() },
       };
       const out = await s.certify(admin, 'e1');
@@ -307,7 +307,7 @@ describe('ElectionsService — lifecycle', () => {
         setupTally(prisma); withReview(prisma);
         prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
         prismaTx = {
-          sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }) },
+          sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
           communityElection: { update: jest.fn() },
         };
         const out = await s.certify(admin, 'e1', 'rev-1');

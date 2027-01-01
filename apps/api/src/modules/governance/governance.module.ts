@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { ModerationModule } from '../moderation/moderation.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { CharterController } from './charter.controller';
 import { CharterService } from './charter.service';
+import { CommissionsService } from './commissions.service';
 import { ElectionsController } from './elections.controller';
 import { ElectionsService } from './elections.service';
 import { GovernanceAdminController } from './governance-admin.controller';
@@ -9,13 +11,17 @@ import { GovernanceController } from './governance.controller';
 import { GovernanceService } from './governance.service';
 import { GovernanceSweepService } from './sweep.service';
 import { JurisdictionService } from './jurisdiction.service';
+import { SheriffService } from './sheriff.service';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, ModerationModule],
   controllers: [
     GovernanceController, ElectionsController, GovernanceAdminController, CharterController,
   ],
-  providers: [GovernanceService, ElectionsService, GovernanceSweepService, CharterService, JurisdictionService],
-  exports: [GovernanceService, ElectionsService, CharterService, JurisdictionService],
+  providers: [
+    GovernanceService, ElectionsService, GovernanceSweepService, CharterService,
+    JurisdictionService, SheriffService, CommissionsService,
+  ],
+  exports: [GovernanceService, ElectionsService, CharterService, JurisdictionService, SheriffService, CommissionsService],
 })
 export class GovernanceModule {}

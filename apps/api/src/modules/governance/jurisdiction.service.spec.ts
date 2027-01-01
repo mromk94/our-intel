@@ -30,6 +30,9 @@ const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission =>
   status: 'ACTIVE',
   termStartAt: new Date(NOW - DAY), termEndsAt: new Date(NOW + 30 * DAY),
   appointedById: 'a1', revokedById: null, revokedAt: null, revokeReason: null,
+  suspendedById: null, suspendedAt: null, suspendReason: null,
+  resignedAt: null, resignReason: null, isCaretaker: false,
+  caretakerJustification: null, followUpElectionId: null,
   createdAt: new Date(NOW - DAY),
   ...over,
 });

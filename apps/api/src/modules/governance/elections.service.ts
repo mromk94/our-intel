@@ -202,6 +202,7 @@ export class ElectionsService {
     return {
       commissions: commissions.map((c) => ({
         id: c.id, level: c.level, termEndsAt: c.termEndsAt,
+        isCaretaker: c.isCaretaker,
         holder: c.user,
       })),
       elections: elections.map((e) => this.publicElection(e)),
@@ -332,6 +333,16 @@ export class ElectionsService {
         createdById: adminId,
       },
     });
+    // Mandatory caretaker follow-up: an election scheduled on a caretaker's
+    // node is recorded as its succession plan.
+    await this.prisma.sheriffCommission.updateMany({
+      where: {
+        isCaretaker: true, status: 'ACTIVE', followUpElectionId: null,
+        level: node.level, countryId: node.countryId,
+        adminAreaId: node.adminAreaId, localityId: node.localityId,
+      },
+      data: { followUpElectionId: election.id },
+    });
     await this.audit(adminId, 'governance.election_scheduled', election.id, {
       level: election.level, seats: election.seats,
     });
@@ -448,6 +459,16 @@ export class ElectionsService {
     const termEnds = new Date(now.getTime() + termDays * DAY_MS);
 
     const commissions = await this.prisma.$transaction(async (tx) => {
+      // Succession: an elected sheriff replaces any caretaker on this node —
+      // caretaker appointments never quietly persist past their successor.
+      await tx.sheriffCommission.updateMany({
+        where: {
+          isCaretaker: true, status: 'ACTIVE',
+          level: election.level, countryId: election.countryId,
+          adminAreaId: election.adminAreaId, localityId: election.localityId,
+        },
+        data: { status: 'EXPIRED', followUpElectionId: electionId },
+      });
       const rows = [];
       for (const w of winners) {
         rows.push(await tx.sheriffCommission.create({
@@ -504,15 +525,13 @@ export class ElectionsService {
     if (target.role !== 'USER') {
       throw new BadRequestException('Commissions can only be granted to ordinary users — sheriffs keep USER role');
     }
+    // One active commission per user — a sheriff serves a single
+    // jurisdiction; the partial unique index is the DB-level guard.
     const overlap = await this.prisma.sheriffCommission.findFirst({
-      where: {
-        userId: input.userId, status: 'ACTIVE', termEndsAt: { gt: new Date() },
-        level: node.level, countryId: node.countryId,
-        adminAreaId: node.adminAreaId ?? null, localityId: node.localityId ?? null,
-      },
+      where: { userId: input.userId, status: 'ACTIVE', termEndsAt: { gt: new Date() } },
       select: { id: true },
     });
-    if (overlap) throw new ConflictException('User already holds an active commission on this node');
+    if (overlap) throw new ConflictException('User already holds an active commission');
     const termDays = input.termDays ?? await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
     const now = new Date();
     const commission = await this.prisma.sheriffCommission.create({
@@ -558,7 +577,7 @@ export class ElectionsService {
         status: to,
         ...(to === 'REVOKED'
           ? { revokedById: adminId, revokedAt: new Date(), revokeReason: reason }
-          : {}),
+          : { suspendedById: adminId, suspendedAt: new Date(), suspendReason: reason }),
       },
     });
     await this.audit(adminId, `governance.commission_${to.toLowerCase()}`, commissionId, {
@@ -693,7 +712,7 @@ export class ElectionsService {
    * re-derived: LOCALITY elections inherit the locality's real chain,
    * ADMIN_AREA elections verify the area belongs to the country.
    */
-  private async validateNode(node: GeoNode): Promise<GeoNode> {
+  async validateNode(node: GeoNode): Promise<GeoNode> {
     const country = await this.prisma.country.findUnique({
       where: { id: node.countryId }, select: { id: true },
     });

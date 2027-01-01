@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, RestrictionKind, TargetType } from '@prisma/client';
+import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, Prisma, RestrictionKind, TargetType } from '@prisma/client';
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
@@ -75,13 +75,13 @@ export class ModerationService {
     restrictionKind?: RestrictionKind; expiresAt?: string;
     /** Machine-enforceable charter provisions the action asserts (e.g. sheriff powers). */
     policyKeys?: string[];
-  }) {
+  }, txClient?: Prisma.TransactionClient) {
     const modCase = await this.prisma.moderationCase.findUnique({ where: { id: caseId } });
     if (!modCase) throw new NotFoundException('Case not found');
     if (dto.kind === 'ACCOUNT_RESTRICTION' && !dto.restrictionKind) {
       throw new BadRequestException('restrictionKind is required for ACCOUNT_RESTRICTION');
     }
-    return this.prisma.$transaction(async (tx) => {
+    const run = async (tx: Prisma.TransactionClient) => {
       // Record the charter in force at decision time — governance decisions
       // always cite the constitutional version they were taken under.
       const charter = await tx.charterVersion.findFirst({
@@ -172,7 +172,8 @@ export class ModerationService {
         });
       }
       return action;
-    });
+    };
+    return txClient ? run(txClient) : this.prisma.$transaction(run);
   }
 
   /** User-facing appeal — attaches to the appealed action when given. */

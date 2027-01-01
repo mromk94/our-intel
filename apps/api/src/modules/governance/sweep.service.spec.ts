@@ -30,6 +30,7 @@ const makePrisma = () => ({
   },
   geoFollow: { findMany: jest.fn().mockResolvedValue([]) },
   user: { findMany: jest.fn().mockResolvedValue([{ id: 'ea-1' }]) },
+  platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
   auditLog: { create: jest.fn() },
 });
 
@@ -102,11 +103,23 @@ describe('GovernanceSweepService — phase transitions', () => {
 
   it('expires commissions past their term and notifies the holder', async () => {
     const { s, prisma, dispatch } = svc();
-    prisma.sheriffCommission.findMany.mockResolvedValue([{ id: 'c1', userId: 'u9' }]);
+    prisma.sheriffCommission.findMany
+      .mockResolvedValueOnce([{ id: 'c1', userId: 'u9' }]) // expireCommissions
+      .mockResolvedValue([]);                            // caretaker follow-up scan
     await s.tick();
     expect(prisma.sheriffCommission.updateMany.mock.calls[0][0].data.status).toBe('EXPIRED');
     expect(dispatch.notify).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'u9', kind: 'GOVERNANCE' }));
+  });
+
+  it('warns electoral admins when a caretaker has no successor election', async () => {
+    const { s, prisma, dispatch } = svc();
+    prisma.sheriffCommission.findMany
+      .mockResolvedValueOnce([])                                       // expireCommissions
+      .mockResolvedValueOnce([{ id: 'ct-1', level: 'LOCALITY', termEndsAt: new Date() }]);
+    await s.tick();
+    expect(dispatch.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ title: expect.stringMatching(/successor election/i) }));
   });
 
   it('never overlaps ticks (single-flight)', async () => {

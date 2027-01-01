@@ -131,3 +131,19 @@ export const SHERIFF_REQUIRED_POLICIES = [
 
 /** Sheriff-action reversal / oversight — ELECTORAL ∪ MODERATION. */
 export const SHERIFF_OVERSIGHT: UserRole[] = [...new Set([...ELECTORAL, ...MODERATION])];
+
+/**
+ * The moderation-tool subset a sheriff commission unlocks — Article VI's
+ * "limited powers" made executable. Account-level sanctions
+ * (ACCOUNT_SUSPENSION/ACCOUNT_BAN) and REINSTATEMENT remain staff-tier;
+ * a sheriff's hardest tool is a scoped ACCOUNT_RESTRICTION.
+ */
+export const SHERIFF_ACTION_KINDS = [
+  'NOTE',
+  'WARNING',
+  'ESCALATION',
+  'CONTENT_REMOVAL',
+  'VISIBILITY_RESTRICTION',
+  'ACCOUNT_RESTRICTION',
+] as const;
+export type SheriffActionKind = (typeof SHERIFF_ACTION_KINDS)[number];

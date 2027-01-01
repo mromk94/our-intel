@@ -663,11 +663,38 @@ active commission (read-only). Mobile follows.
     appointer-as-reviewer → 403, electoral+super countersign → REVOKED,
     terminal-state transition → 409.
 
-**Phase 2 — sheriff operations**
-7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
-   `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`
-   link; reversal endpoint for `ELECTORAL`/MODERATION.
-8. Commission suspend/revoke; accountability stats.
+**Phase 2 — sheriff operations** ✅ landed
+7. `SheriffService`: `queue` (routeCase-scoped open cases — each row
+   carries the covering commission, jurisdiction snapshot, primary
+   commission, and a self-filed conflict flag), `act` (route → smallest
+   covering OWN commission → SHERIFF_ACTION_KINDS whitelist
+   [NOTE/WARNING/ESCALATION/CONTENT_REMOVAL/VISIBILITY_RESTRICTION/
+   ACCOUNT_RESTRICTION — account sanctions stay staff-tier] →
+   assertSheriffTargetable → takeAction + SheriffAction link in ONE
+   transaction via takeAction's optional tx param), `reverse`
+   (SHERIFF_OVERSIGHT: marks link, reopens case, compensating
+   REINSTATEMENT/NOTE, audits, notifies the holder), `myActions`,
+   `oversight` ledger, `accountability` stats. INCIDENT cases run the
+   non-user invariants only (no targetable account). Live-verified end
+   to end: file→route→act→link→reverse→accountability.
+
+**Phase 2b — commission tenure (PROMPT 06)** ✅ landed
+8. Tenure fields on SheriffCommission: suspendedById/At/Reason,
+   resignedAt/Reason, isCaretaker, caretakerJustification,
+   followUpElectionId. `CommissionsService`: `resign` (holder-only;
+   RESIGNED + electoral notified for succession) and
+   `appointCaretaker` (PLATFORM-tier only, justification required,
+   term hard-capped to governance.caretakerTermDays=30d, publicly
+   flagged via isCaretaker in jurisdictions). `appoint` overlap check
+   tightened to one-ACTIVE-per-user + DB-level partial unique index
+   `sheriff_commissions_one_active_per_user` (status='ACTIVE').
+   Succession: `certify` expires caretakers on the elected node and
+   records followUpElectionId; `schedule` links a caretaker's
+   followUpElectionId when an election covers its node; the sweep's
+   `warnCaretakerFollowUps` alarms electoral admins when a caretaker
+   nears expiry without a successor (governance.caretakerFollowUpWarnDays=14).
+   Live-verified: electoral→403 on caretaker route, thin justification
+   →400, 90d ask→30d cap, resign→instant authority loss.
 
 **Phase 3 — surfaces**
 9. Admin app Governance panel (elections, commissions, oversight,

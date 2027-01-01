@@ -433,6 +433,7 @@ model User {
   commissions            SheriffCommission[] @relation("commission_holder")
   commissionsAppointed   SheriffCommission[] @relation("commission_appointer")
   commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
+  commissionsSuspended   SheriffCommission[] @relation("commission_suspender")
   sheriffActionsReversed SheriffAction[]     @relation("sheriff_action_reverser")
 
   // Civic Charter — authorship + amendment workflow.
@@ -2101,6 +2102,8 @@ model CommunityElection {
   ballots     ElectionBallot[]
   challenges  ElectionChallenge[]
   commissions SheriffCommission[]
+  /// Caretaker commissions this election was scheduled to succeed.
+  caretakerSuccessions SheriffCommission[] @relation("caretaker_followup")
 
   @@index([status, votingCloseAt])
   @@index([countryId, adminAreaId, localityId])
@@ -2162,6 +2165,17 @@ model SheriffCommission {
   revokedById   String?           @map("revoked_by_id") @db.Uuid
   revokedAt     DateTime?         @map("revoked_at") @db.Timestamptz
   revokeReason  String?           @map("revoke_reason")
+  suspendedById String?           @map("suspended_by_id") @db.Uuid
+  suspendedAt   DateTime?         @map("suspended_at") @db.Timestamptz
+  suspendReason String?           @map("suspend_reason")
+  resignedAt    DateTime?         @map("resigned_at") @db.Timestamptz
+  resignReason  String?           @map("resign_reason")
+  /// Exceptional caretaker appointment — Article XV: global-admin approved,
+  /// short-termed, publicly distinguished, never silently permanent.
+  isCaretaker            Boolean  @default(false) @map("is_caretaker")
+  caretakerJustification String?  @map("caretaker_justification")
+  /// The election scheduled to succeed this caretaker — mandatory follow-up.
+  followUpElectionId     String?  @map("follow_up_election_id") @db.Uuid
   createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
 
   user        User                @relation("commission_holder", fields: [userId], references: [id])
@@ -2171,6 +2185,8 @@ model SheriffCommission {
   locality    Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
   appointedBy User                @relation("commission_appointer", fields: [appointedById], references: [id])
   revokedBy   User?               @relation("commission_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  suspendedBy User?               @relation("commission_suspender", fields: [suspendedById], references: [id], onDelete: SetNull)
+  followUpElection CommunityElection? @relation("caretaker_followup", fields: [followUpElectionId], references: [id], onDelete: SetNull)
   actions     SheriffAction[]
 
   @@index([userId, status])

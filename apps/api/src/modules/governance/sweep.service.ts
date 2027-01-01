@@ -41,6 +41,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.advanceElections(now);
       await this.expireCommissions(now);
+      await this.warnCaretakerFollowUps(now);
     } catch (e) {
       this.log.error(`sweep tick failed: ${(e as Error).message}`);
     } finally {
@@ -111,6 +112,37 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
         dedupeKey: `gov:expired:${c.id}`,
       }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Caretaker follow-up enforcement — a caretaker nearing term end with
+   * no linked successor election pings every electoral admin (once —
+   * the dedupe key makes it a single constitutional alarm, not a nag).
+   */
+  private async warnCaretakerFollowUps(now: Date) {
+    const warnDays = await this.configInt('governance.caretakerFollowUpWarnDays', 14);
+    const deadline = new Date(now.getTime() + warnDays * 86400e3);
+    const due = await this.prisma.sheriffCommission.findMany({
+      where: {
+        isCaretaker: true, status: 'ACTIVE',
+        followUpElectionId: null, termEndsAt: { lte: deadline },
+      },
+      select: { id: true, level: true, termEndsAt: true },
+      take: 100,
+    });
+    for (const c of due) {
+      await this.notifyElectoralAdmins(
+        'Caretaker needs a successor election',
+        `A caretaker commission (${c.level.toLowerCase().replace('_', ' ')}) expires ${c.termEndsAt.toDateString()} with no successor election scheduled.`,
+        `gov:caretaker-followup:${c.id}`,
+      );
+    }
+  }
+
+  private async configInt(key: string, fallback: number): Promise<number> {
+    const row = await this.prisma.platformConfig.findUnique({ where: { key } });
+    const v = typeof row?.value === 'number' ? row.value : Number(row?.value);
+    return Number.isFinite(v) && v > 0 ? v : fallback;
   }
 
   private async dueElections(status: string, timeFilter: Prisma.CommunityElectionWhereInput) {

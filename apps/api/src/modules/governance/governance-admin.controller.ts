@@ -9,6 +9,7 @@ import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { ELECTORAL, PLATFORM } from '../../common/auth/staff-roles';
 import { CharterService, type CharterArticle } from './charter.service';
+import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
 
 class ScheduleElectionDto {
@@ -37,6 +38,16 @@ class DecideChallengeDto {
 
 class ReviewerDto {
   @IsOptional() @IsString() reviewerId?: string;
+}
+
+class CaretakerDto {
+  @IsString() userId!: string;
+  @IsEnum(JurisdictionLevel) level!: JurisdictionLevel;
+  @IsString() countryId!: string;
+  @IsOptional() @IsString() adminAreaId?: string;
+  @IsOptional() @IsString() localityId?: string;
+  @IsString() @IsNotEmpty() @MaxLength(2000) justification!: string;
+  @IsOptional() @IsInt() @Min(1) @Max(365) termDays?: number;
 }
 
 class AppointDto {
@@ -110,6 +121,7 @@ export class GovernanceAdminController {
   constructor(
     private readonly elections: ElectionsService,
     private readonly charter: CharterService,
+    private readonly commissionSvc: CommissionsService,
   ) {}
 
   @Post('elections')
@@ -188,6 +200,13 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Revoke a commission — permanent, reason required' })
   revoke(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
     return this.elections.setCommissionStatus({ id: user.id, role: user.role }, id, 'REVOKED', dto.reason, dto.reviewerId);
+  }
+
+  @Post('commissions/caretaker')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Exceptional caretaker appointment — Global Admin only, short-termed, publicly flagged' })
+  caretaker(@CurrentUser() user: User, @Body() dto: CaretakerDto) {
+    return this.commissionSvc.appointCaretaker({ id: user.id, role: user.role }, dto);
   }
 
   // ---- Civic Charter — constitutional tier: PLATFORM-gated, not ELECTORAL.
