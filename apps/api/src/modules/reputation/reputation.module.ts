@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BadgesService } from './badges.service';
 import { ChampionsService } from './champions.service';
+import { CivicIdentityService } from './identity.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationAdminController } from './reputation-admin.controller';
 import { ReputationController } from './reputation.controller';
@@ -11,7 +12,7 @@ import { TrustService } from './trust.service';
 
 @Module({
   controllers: [ReputationController, ReputationAdminController],
-  providers: [ReputationService, RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService],
-  exports: [RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService],
+  providers: [ReputationService, RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService],
+  exports: [RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService],
 })
 export class ReputationModule {}

@@ -1985,6 +1985,11 @@ model CivicRank {
   accent    String?
   /// Whether the rank appears on public profiles/leaderboards.
   publicVisible Boolean @default(true) @map("public_visible")
+  /// Recognition benefits this rank unlocks — pure display flags
+  /// {rankEmblem, profileFrame, featuredEligible, spotlightEligible,
+  ///  achievementShowcase, publicPortfolio, historicalArchive}.
+  /// Never authority: benefits can only change how a profile looks.
+  benefits  Json?   @db.JsonB
   /// Bumped on criteria edits — holdings stamp the version they earned
   /// under so rule changes never rewrite history.
   version   Int     @default(1)
@@ -2371,6 +2376,17 @@ model ReputationAccount {
   /// identity — HANDLE | ALIAS (profile displayName) | ANONYMOUS.
   leaderboardOptOut     Boolean   @default(false) @map("leaderboard_opt_out")
   leaderboardIdentity   String    @default("HANDLE") @map("leaderboard_identity")
+  /// Civic-identity display prefs — shape only the public DTO; internal
+  /// integrity and audit reads always see the full record.
+  showPoints            Boolean   @default(true) @map("show_points")
+  showBadges            Boolean   @default(true) @map("show_badges")
+  showStats             Boolean   @default(true) @map("show_stats")
+  showDistinctions      Boolean   @default(true) @map("show_distinctions")
+  showBoardPositions    Boolean   @default(true) @map("show_board_positions")
+  /// Badge keys the member has chosen not to display publicly.
+  hiddenBadgeKeys       String[]  @default([]) @map("hidden_badge_keys")
+  /// Member-chosen cosmetic frame (must be one the rank benefits unlock).
+  selectedFrame         String?   @map("selected_frame")
   version               Int       @default(0)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 

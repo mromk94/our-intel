@@ -23,7 +23,7 @@ describe('UsersService — privacy', () => {
   it('export returns every personal-data section without hashes', async () => {
     const prisma = makePrisma();
     prisma.user.findUniqueOrThrow.mockResolvedValue({ id: 'u1', email: 'e@x.com', handle: 'h' });
-    const svc = new UsersService(prisma as never);
+    const svc = new UsersService(prisma as never, {} as never);
     const out = await svc.exportData('u1');
     expect(out.format).toBe('our-intel-export/v1');
     for (const key of ['user', 'sessions', 'devices', 'reports', 'comments',
@@ -39,7 +39,7 @@ describe('UsersService — privacy', () => {
 
   it('deletion tombstones identity, revokes sessions, removes devices', async () => {
     const prisma = makePrisma();
-    const svc = new UsersService(prisma as never);
+    const svc = new UsersService(prisma as never, {} as never);
     const out = await svc.deleteAccount('12345678-abcd');
     expect(out.deleted).toBe(true);
     const userUpdate = prisma.user.update.mock.calls[0][0].data;

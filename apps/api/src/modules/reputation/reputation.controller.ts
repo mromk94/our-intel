@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { BadgesService } from './badges.service';
+import { CivicIdentityService } from './identity.service';
 import { ChampionsService } from './champions.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationService } from './reputation.service';
@@ -20,7 +21,30 @@ export class ReputationController {
     private readonly badges: BadgesService,
     private readonly leaderboards: LeaderboardsService,
     private readonly champions: ChampionsService,
+    private readonly identity: CivicIdentityService,
   ) {}
+
+  // ---- civic identity ------------------------------------------------------------
+
+  @Get('identity/me')
+  @ApiOperation({
+    summary:
+      'Your complete civic identity — rank, points, trust, stats, badges, ' +
+      'distinctions, board positions, achievement timeline, benefits + prefs',
+  })
+  myIdentity(@CurrentUser() user: User) {
+    return this.identity.mine(user.id);
+  }
+
+  @Put('me/identity-prefs')
+  @ApiOperation({
+    summary:
+      'Civic-identity display prefs — show/hide points, badges, stats, ' +
+      'distinctions and board positions; hide specific badges; pick a frame',
+  })
+  setIdentityPrefs(@CurrentUser() user: User, @Body() dto: Record<string, unknown>) {
+    return this.identity.setPrefs(user.id, dto ?? {});
+  }
 
   @Get('me')
   @ApiOperation({ summary: 'Your own reputation breakdown (raw category counts — not a public score)' })

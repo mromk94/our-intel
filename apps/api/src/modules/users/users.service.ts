@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import type { Prisma, ResidencyLevel } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
+import { CivicIdentityService } from '../reputation/identity.service';
 
 /** Fields a public profile is allowed to show — nothing sensitive. */
 const PUBLIC_PROFILE_SELECT = {
@@ -33,7 +34,10 @@ const PUBLIC_PROFILE_SELECT = {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly identity: CivicIdentityService,
+  ) {}
 
   async me(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -150,6 +154,18 @@ export class UsersService {
       (user as { _count?: { reports?: number } })._count?.reports ?? 0;
     delete publicUser._count;
     return publicUser;
+  }
+
+  /**
+   * The Civic Identity section of a public profile — same viewability
+   * rules as the profile itself (visibility + blocks), then the identity
+   * DTO honors the member's own display prefs.
+   */
+  async civicByHandle(handle: string, viewer?: { id: string } | null) {
+    const user = await this.resolvePublicUser(handle);
+    if (!user) throw new NotFoundException(`User '${handle}' not found`);
+    await this.assertViewable(user, viewer, handle);
+    return this.identity.present(user.id);
   }
 
   /** A user's published public reports — the "posts" list on their profile. */

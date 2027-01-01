@@ -54,6 +54,13 @@ export class UsersController {
     return this.users.byHandle(handle, viewer);
   }
 
+  @Get(':handle/civic')
+  @Public()
+  @ApiOperation({ summary: 'A member’s civic identity — rank, badges, distinctions (honors display prefs)' })
+  civicByHandle(@Param('handle') handle: string, @CurrentUser() viewer?: User) {
+    return this.users.civicByHandle(handle, viewer);
+  }
+
   @Get(':handle/reports')
   @Public()
   @ApiOperation({ summary: 'A user\u2019s published public reports' })

@@ -559,6 +559,24 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `/reputation/me/championships` is the permanent personal record.
 > `/champions` web page ships cascading geo pickers + champion wall.
 > Titles confer recognition only — no authority writes anywhere.
+>
+> **P09 shipped** (migration 49 `20270206000000_civic_identity` —
+> `ReputationAccount` identity display prefs + `CivicRank.benefits`
+> JSON). `CivicIdentityService` composes the full portrait: rank +
+> rank history, points, trust, standing stats, badge shelf, active +
+> historical distinctions, per-board positions, achievement timeline
+> (FIRST_CONTRIBUTION/RANK/BADGE/CHAMPION) and recognition benefits.
+> Display prefs shape only the public DTO — internal integrity/audit
+> reads always see the full record; hidden badge keys are clamped to
+> owned awards; `selectedFrame` must be unlocked by rank benefits.
+> Benefits are cosmetic flags (emblem, frame, featured/spotlight
+> eligibility, showcase/portfolio/archive, dynamic championPlacement)
+> — spec-pinned to a fixed key set, no authority fields. Routes:
+> `GET /reputation/identity/me`, `PUT /reputation/me/identity-prefs`,
+> `GET /users/:handle/civic` (extends the profile — same
+> visibility/block rules). Web: shared `CivicIdentity` card on
+> `/profile` (owner prefs editor + frame picker) and `/u/[handle]`
+> (public, pref-shaped); rank emblem chip rides the hero.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -569,7 +587,8 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **06** ✅ | Badges: 8-category catalogue, shared standing-criteria engine, immutable `BadgeAward` history (ACTIVE→HISTORICAL/EXPIRED/REVOKED), title supersession preserving former holders, audited manual grants (no self-award), private revocation reasons, holders wall, award outbox → notification. | 02 |
 | **07** ✅ | Leaderboards: snapshot engine (geo scopes × periods × 7 categories), versioned ranking + configurable tie-breakers, integrity + opt-out gates, identity masking, paginated reads + position lookup, admin compute/journal. | 02 |
 | **08** ✅ | Champion titles: `DistinctionTitle`/`ChampionTerm` lifecycle (UPCOMING→ACTIVE→COMPLETED→HISTORICAL/REVOKED), windowed jurisdictional selection with standing gates, immutable terms + ranking snapshots, audited manual grants, public wall + `/champions` page. | 04,07 |
-| **09** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
+| **09** ✅ | Civic identity: aggregated portrait service, display prefs (points/badges/stats/distinctions/boards + per-badge hiding + frame), rank-configured benefits (display-only), `/users/:handle/civic` profile extension, shared `CivicIdentity` card + hero emblem on both profile surfaces. | 03–08 |
+| **09+** | Remaining surfaces: leaderboard page, badge catalogue page, nav entries, notification rendering polish | 09 |
 | **10** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
 | **11** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,10 |
 | **12** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |

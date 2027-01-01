@@ -10,10 +10,11 @@ import Link from 'next/link';
 import { api, getToken } from '../../../../lib/api';
 import { intelVariant, toCardData, type IntelLike } from '../../../../lib/intel';
 import { Menu } from '../../../../components/menu';
+import { CivicIdentity, type CivicIdentityData } from '../../../../components/civic-identity';
 import { SheriffBadge } from '../../../../components/sheriff-badge';
 import { say } from '../../../../lib/delight';
 import {
-  ICheck, IClock, IFlag, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
+  IBolt, ICheck, IClock, IFlag, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
 } from '../../../../components/icons';
 
 interface PublicUser {
@@ -74,6 +75,7 @@ export default function PublicProfilePage() {
   const [reportsLoading, setReportsLoading] = useState(false);
   const [state, setState] = useState<'loading' | 'ok' | 'notfound'>('loading');
   const [sheriffRec, setSheriffRec] = useState<SheriffComm[]>([]);
+  const [civic, setCivic] = useState<CivicIdentityData | null>(null);
   // Post-mount gate — reading getToken() during render diverges SSR/client.
   const [signedIn, setSignedIn] = useState(false);
   useEffect(() => setSignedIn(!!getToken()), []);
@@ -100,6 +102,9 @@ export default function PublicProfilePage() {
       setUser(res.data);
       setState('ok');
       void loadReports();
+      void api.get<CivicIdentityData>(`/v1/users/${handle}/civic`).then((cr) => {
+        if (cr.ok && cr.data) setCivic(cr.data);
+      });
       void api.get<{ commissions: SheriffComm[] }>(`/v1/governance/sheriff/users/${res.data.id}/record`).then((sr) => {
         if (sr.ok && sr.data) setSheriffRec(sr.data.commissions);
       });
@@ -176,6 +181,14 @@ export default function PublicProfilePage() {
               {new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
             </span>
             <span className="oi-row" style={{ gap: 'var(--oi-space-2)', flexWrap: 'wrap' }}>
+              {civic?.rank && civic.benefits?.rankEmblem && (
+                <span
+                  className="oi-chip"
+                  style={{ color: civic.rank.accent ?? undefined, borderColor: 'currentColor' }}
+                >
+                  <IBolt size={12} style={inlineIcon} /> {civic.rank.name}
+                </span>
+              )}
               {p?.country && <LocationPill countryCode={p.country.iso2} label={place ?? p.country.name} />}
               {isDiplomat ? (
                 <span className="oi-chip oi-chip--diplomat">
@@ -266,6 +279,9 @@ export default function PublicProfilePage() {
           </div>
         )}
       </section>
+
+      {/* Civic identity — the member's public recognition portrait */}
+      {civic && <CivicIdentity data={civic} />}
 
       {/* Reports */}
       <section className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>

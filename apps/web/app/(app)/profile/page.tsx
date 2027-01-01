@@ -10,6 +10,7 @@ import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types
 import { api, getToken, setToken } from '../../../lib/api';
 import { intelVariant, toCardData, type IntelLike } from '../../../lib/intel';
 import { Menu } from '../../../components/menu';
+import { CivicIdentity, type CivicIdentityData } from '../../../components/civic-identity';
 import {
   IBolt, ICamera, ICheck, ICheckCircle, IClock, IFeed, IGlobe, IHeart, IInbox, IMap,
   IMessages, IMore, IPeople, IPin, IProfile, inlineIcon,
@@ -101,6 +102,7 @@ export default function ProfilePage() {
   const [bio, setBio] = useState('');
   const [saving, setSaving] = useState(false);
   const [contrib, setContrib] = useState<Contributions | null>(null);
+  const [identity, setIdentity] = useState<CivicIdentityData | null>(null);
   const [achievements, setAchievements] = useState<Achievement[]>([]);
   const [celebrating, setCelebrating] = useState<Achievement | null>(null);
   const [reports, setReports] = useState<OwnReport[]>([]);
@@ -130,6 +132,7 @@ export default function ProfilePage() {
         void loadReports(res.data.handle);
       }
     });
+    void loadIdentity();
     void api.get<Contributions>('/v1/community/contributions').then((res) => {
       if (res.ok && res.data) setContrib(res.data);
     });
@@ -171,6 +174,11 @@ export default function ProfilePage() {
       </div>
     );
   }
+
+  const loadIdentity = async () => {
+    const res = await api.get<CivicIdentityData>('/v1/reputation/identity/me');
+    if (res.ok && res.data) setIdentity(res.data);
+  };
 
   const p = me?.profile;
   const isDiplomat = p?.residencyLevel === 'DIPLOMAT';
@@ -220,6 +228,14 @@ export default function ProfilePage() {
               {me ? new Date(me.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : ''}
             </span>
             <span className="oi-row" style={{ gap: 'var(--oi-space-2)', flexWrap: 'wrap' }}>
+              {identity?.rank && (
+                <span
+                  className="oi-chip"
+                  style={{ color: identity.rank.accent ?? undefined, borderColor: 'currentColor' }}
+                >
+                  <IBolt size={12} style={inlineIcon} /> {identity.rank.name}
+                </span>
+              )}
               {p?.country && (
                 <LocationPill countryCode={p.country.iso2} label={place ?? p.country.name} />
               )}
@@ -263,6 +279,11 @@ export default function ProfilePage() {
           </Link>
         </div>
       </section>
+
+      {/* Civic identity — the member's recognition portrait */}
+      {identity && (
+        <CivicIdentity data={identity} own onPrefsSaved={() => void loadIdentity()} />
+      )}
 
       {/* About — account rows */}
       <section className="oi-card oi-stack" style={{ gap: 'var(--oi-space-3)', padding: 'var(--oi-space-4) var(--oi-space-5)' }}>
