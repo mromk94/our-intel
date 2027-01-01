@@ -33,6 +33,78 @@ export class AiService {
     }
   }
 
+  /**
+   * Composer assist — runs while the user is still drafting, before a
+   * report exists. Same advisory boundary as post-publish analysis:
+   * everything returned is a rejectable suggestion, never a mutation.
+   * Pure heuristics + retrieval over public rows — no external calls, so
+   * it's safe to invoke on every debounced keystroke burst.
+   */
+  async composeSuggestions(input: { text: string; title?: string; countryId?: string; adminAreaId?: string }) {
+    const draftShape: AdvisorReport = {
+      id: 'compose', publicRef: 'COMPOSE',
+      title: input.title ?? null,
+      description: input.text,
+      categoryKey: null, countryId: input.countryId ?? null,
+      author: null, mediaHashes: [], evidence: [],
+    };
+    const classification = this.advisor.classifyText(draftShape);
+
+    // Map suggested keys → live ids so the composer can apply directly.
+    const category = classification.suggestedCategoryKey
+      ? await this.prisma.intelCategory.findFirst({
+          where: { key: classification.suggestedCategoryKey, isActive: true },
+          select: { id: true, key: true, label: true },
+        })
+      : null;
+    const subcategories = category && classification.suggestedSubcategoryKeys.length
+      ? await this.prisma.intelSubcategory.findMany({
+          where: { categoryId: category.id, key: { in: classification.suggestedSubcategoryKeys }, isActive: true },
+          select: { id: true, key: true, label: true },
+        })
+      : [];
+
+    // Title suggestion — deterministic extractive: first clause, ≤80 chars.
+    let titleSuggestion: string | null = null;
+    if (!input.title?.trim()) {
+      const first = input.text.split(/[.!?\n]/)[0]?.trim() ?? '';
+      if (first.length >= 12) {
+        titleSuggestion = first.length <= 80 ? first : `${first.slice(0, first.lastIndexOf(' ', 80))}…`;
+      }
+    }
+
+    // Related open incidents — same geography, so the user can attach to
+    // an existing situation instead of fragmenting the record.
+    const relatedIncidents = await this.prisma.incident.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: ['DEVELOPING', 'ACTIVE'] },
+        ...(input.countryId ? { countryId: input.countryId } : {}),
+        ...(input.adminAreaId ? { adminAreaId: input.adminAreaId } : {}),
+        ...(category ? { categoryId: category.id } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 3,
+      select: {
+        id: true, publicRef: true, title: true, status: true,
+        country: { select: { iso2: true, name: true } },
+        adminArea: { select: { name: true } },
+        _count: { select: { reports: true } },
+      },
+    });
+
+    return {
+      classification: {
+        ...classification,
+        category,
+        subcategories,
+        sensitive: SENSITIVE_CATEGORY_KEYS.has(classification.suggestedCategoryKey ?? ''),
+      },
+      titleSuggestion,
+      relatedIncidents,
+    };
+  }
+
   async requestTriage(userId: string, reportIdOrRef: string) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportIdOrRef), deletedAt: null },

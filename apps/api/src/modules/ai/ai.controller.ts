@@ -19,6 +19,13 @@ class TranslateDto {
   @IsString() @MinLength(2) @MaxLength(40) targetLang!: string;
 }
 
+class ComposeSuggestionsDto {
+  @IsString() @MinLength(1) @MaxLength(2000) text!: string;
+  @IsOptional() @IsString() @MaxLength(200) title?: string;
+  @IsOptional() @IsUUID() countryId?: string;
+  @IsOptional() @IsUUID() adminAreaId?: string;
+}
+
 @ApiTags('ai')
 @Controller({ path: 'ai', version: '1' })
 export class AiController {
@@ -60,6 +67,16 @@ export class AiController {
   @ApiOperation({ summary: 'A conversation with its message history' })
   conversation(@CurrentUser() user: User, @Param('id') id: string) {
     return this.assistant.conversation(user, id);
+  }
+
+  @Post('compose-suggestions')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Composer assist — suggested category/subcategories/title + related open incidents while drafting. Rejectable suggestions only.',
+  })
+  composeSuggestions(@Body() dto: ComposeSuggestionsDto) {
+    return this.ai.composeSuggestions(dto);
   }
 
   @Post('translate')

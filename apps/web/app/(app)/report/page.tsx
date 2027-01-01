@@ -1,39 +1,71 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button, CategorySelector, LocationHeader, Select } from '@our-intel/ui';
+import { Button, CategorySelector, Select } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
-import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 
-const STEPS = [
-  'Describe', 'Country', 'Area', 'Category', 'Evidence', 'Location', 'Review', 'Done',
-] as const;
+const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
 const REPORT_TYPES = [
-  { value: 'OBSERVATION', label: 'Observation — something you saw or heard' },
-  { value: 'INCIDENT', label: 'Incident — an event in progress or just happened' },
-  { value: 'ANNOUNCEMENT', label: 'Announcement — official or community notice' },
-  { value: 'INTELLIGENCE', label: 'Intelligence — analyzed or sourced insight' },
-  { value: 'REQUEST', label: 'Request — asking the community for information' },
+  { value: 'OBSERVATION', label: 'Something I saw or heard' },
+  { value: 'INCIDENT', label: 'An event happening now' },
+  { value: 'ANNOUNCEMENT', label: 'An official or community notice' },
+  { value: 'REQUEST', label: 'A question for the community' },
 ];
 
-interface GeoOption { id: string; name: string; kind?: string }
+const flagEmoji = (iso2?: string | null) =>
+  iso2 ? String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '';
+
+interface GeoOption { id: string; name: string; iso2?: string; kind?: string }
+interface GeoHit { type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK'; id: string; name: string; path: string[]; population: number | null }
 interface Category { id: string; key: string; label: string; subcategories: { id: string; key: string; label: string }[] }
 interface MediaItem {
-  mediaId?: string; name: string; status: 'signing' | 'uploading' | 'processing' | 'ready' | 'failed';
-  url?: string; error?: string;
+  mediaId?: string; name: string; previewUrl?: string;
+  status: 'signing' | 'uploading' | 'processing' | 'ready' | 'failed';
+  progress: number; error?: string;
+}
+interface Suggestions {
+  classification: {
+    suggestedCategoryKey: string | null; confidence: number; matchedTerms: string[];
+    category: { id: string; key: string; label: string } | null;
+    subcategories: { id: string; key: string; label: string }[];
+  };
+  titleSuggestion: string | null;
+  relatedIncidents: { id: string; publicRef: string; title: string; status: string; country: { iso2: string; name: string } | null; adminArea: { name: string } | null; _count: { reports: number } }[];
 }
 
+type DraftFields = {
+  description: string; title: string; anonymous: boolean; reportType: string;
+  countryId: string; adminAreaId: string; localityId: string; landmarkId: string;
+  addressText: string; eventAt: string; lng: string; lat: string;
+  categoryId: string; subcategoryId: string;
+  countryName: string; areaName: string; localityName: string; landmarkName: string;
+  countryIso2: string;
+};
+const EMPTY: DraftFields = {
+  description: '', title: '', anonymous: false, reportType: 'OBSERVATION',
+  countryId: '', adminAreaId: '', localityId: '', landmarkId: '',
+  addressText: '', eventAt: '', lng: '', lat: '',
+  categoryId: '', subcategoryId: '',
+  countryName: '', areaName: '', localityName: '', landmarkName: '', countryIso2: '',
+};
+
+const LOCAL_KEY = 'oi-composer-draft';
+const RECENT_GEO_KEY = 'oi-composer-geo-recent';
+
 /**
- * Intel composer — fully wired to the API:
- *  - drafts autosave server-side (POST /intel/drafts → PATCH) so work
- *    survives crashes and cross-device resume
- *  - geography drives country → area → locality → landmark selection
- *  - media goes direct-to-storage via presigned URLs (server validates
- *    type/size; the worker verifies magic bytes)
- *  - publish hits the server-side validation gate and surfaces failures
+ * Report composer — a floating, progressive workspace.
+ *  - Server drafts autosave (POST /intel/drafts → PATCH) + a localStorage
+ *    mirror so an offline/crashed session restores instantly
+ *  - AI compose-suggestions run on a debounce and surface as dismissible
+ *    chips — category, title, related open incidents; all rejectable
+ *  - Geography: unified search → recents → cascaded browse, breadcrumbs,
+ *    country flags; exact GPS never required
+ *  - Media: drag-drop / picker, XHR upload progress, per-item status
+ *  - Publish only animates after the backend confirms; draft + local
+ *    snapshot clear on success so nothing double-submits
  */
 export default function ReportPage() {
   const router = useRouter();
@@ -42,20 +74,13 @@ export default function ReportPage() {
   const [draftId, setDraftId] = useState<string | null>(null);
   const [published, setPublished] = useState<{ id: string; publicRef: string } | null>(null);
   const [publishFailures, setPublishFailures] = useState<string[]>([]);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'restored'>('idle');
 
-  const [draft, setDraft] = useState({
-    description: '', title: '', anonymous: false, reportType: 'OBSERVATION',
-    countryId: '', adminAreaId: '', localityId: '', landmarkId: '',
-    addressText: '', eventAt: '', lng: '', lat: '',
-    categoryId: '', subcategoryId: '',
-    countryName: '', areaName: '', localityName: '',
-  });
+  const [draft, setDraft] = useState<DraftFields>(EMPTY);
   const [media, setMedia] = useState<MediaItem[]>([]);
 
-  // --- taxonomy + geography data -------------------------------------------
+  // --- taxonomy + geography --------------------------------------------------
   const [countries, setCountries] = useState<GeoOption[]>([]);
-  const [countryQuery, setCountryQuery] = useState('');
   const [areas, setAreas] = useState<GeoOption[]>([]);
   const [localities, setLocalities] = useState<GeoOption[]>([]);
   const [landmarks, setLandmarks] = useState<GeoOption[]>([]);
@@ -88,14 +113,83 @@ export default function ReportPage() {
       .then((r) => r.ok && setLandmarks(Array.isArray(r.data) ? r.data : []));
   }, [draft.localityId]);
 
-  // --- server draft autosave -------------------------------------------------
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // --- geo search + recents --------------------------------------------------
+  const [geoQuery, setGeoQuery] = useState('');
+  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
+  const [recentGeo, setRecentGeo] = useState<GeoHit[]>([]);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [preciseOpen, setPreciseOpen] = useState(false);
+
+  useEffect(() => {
+    try { setRecentGeo(JSON.parse(localStorage.getItem(RECENT_GEO_KEY) ?? '[]')); } catch { /* noop */ }
+  }, []);
+
+  useEffect(() => {
+    if (geoQuery.trim().length < 2) { setGeoHits([]); return; }
+    const t = setTimeout(() => {
+      void api.get<GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(geoQuery.trim())}`)
+        .then((r) => { if (r.ok) setGeoHits(Array.isArray(r.data) ? r.data : []); });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [geoQuery]);
+
+  const pushRecent = (hit: GeoHit) => {
+    setRecentGeo((rs) => {
+      const next = [hit, ...rs.filter((r) => !(r.id === hit.id && r.type === hit.type))].slice(0, 6);
+      try { localStorage.setItem(RECENT_GEO_KEY, JSON.stringify(next)); } catch { /* noop */ }
+      return next;
+    });
+  };
+
+  const applyGeoHit = (hit: GeoHit) => {
+    pushRecent(hit);
+    setGeoQuery(''); setGeoHits([]);
+    const name = hit.name;
+    if (hit.type === 'COUNTRY') {
+      setDraft((d) => ({ ...d, countryId: hit.id, countryName: name, countryIso2: '',
+        adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' }));
+    } else if (hit.type === 'ADMIN_AREA') {
+      setDraft((d) => ({ ...d, adminAreaId: hit.id, areaName: name, localityId: '', landmarkId: '', localityName: '', landmarkName: '' }));
+    } else if (hit.type === 'LOCALITY') {
+      setDraft((d) => ({ ...d, localityId: hit.id, localityName: name, landmarkId: '', landmarkName: '' }));
+    } else {
+      setDraft((d) => ({ ...d, landmarkId: hit.id, landmarkName: name }));
+    }
+    scheduleSave();
+  };
+
+  // --- local draft mirror + restore ------------------------------------------
   const fieldsRef = useRef(draft);
   fieldsRef.current = draft;
+  const hydrated = useRef(false);
+
+  useEffect(() => {
+    if (hydrated.current) return;
+    hydrated.current = true;
+    try {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      if (!raw) return;
+      const snap = JSON.parse(raw) as { draft?: DraftFields; step?: number; draftId?: string; ts?: number };
+      if (!snap.draft || (!snap.draft.description?.trim() && !snap.draft.title?.trim())) return;
+      setDraft({ ...EMPTY, ...snap.draft });
+      if (snap.step && snap.step < STEPS.length) setStep(snap.step);
+      if (snap.draftId) setDraftId(snap.draftId);
+      setSaveState('restored');
+    } catch { /* noop */ }
+  }, []);
+
+  const mirrorLocal = useCallback((d: DraftFields, s: number, id: string | null) => {
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify({ draft: d, step: s, draftId: id, ts: Date.now() }));
+    } catch { /* noop */ }
+  }, []);
+
+  // --- server draft autosave --------------------------------------------------
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const persist = useCallback(async () => {
     const d = fieldsRef.current;
-    if (!d.description.trim() && !d.title.trim()) return; // nothing worth saving yet
+    if (!d.description.trim() && !d.title.trim()) return;
     setSaveState('saving');
     const body = {
       reportType: d.reportType, title: d.title || undefined, description: d.description || undefined,
@@ -122,21 +216,49 @@ export default function ReportPage() {
     saveTimer.current = setTimeout(() => void persist(), 900);
   }, [persist]);
 
-  const set = <K extends keyof typeof draft>(k: K, v: (typeof draft)[K]) => {
-    setDraft((d) => ({ ...d, [k]: v }));
+  const set = <K extends keyof DraftFields>(k: K, v: DraftFields[K]) => {
+    setDraft((d) => {
+      const next = { ...d, [k]: v };
+      mirrorLocal(next, step, draftId);
+      return next;
+    });
     scheduleSave();
   };
 
-  // --- media: sign → PUT direct → complete -----------------------------------
+  // --- AI compose suggestions -------------------------------------------------
+  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const text = draft.description.trim();
+    if (text.length < 24) { setSuggestions(null); return; }
+    const t = setTimeout(() => {
+      void api.post<Suggestions>('/v1/ai/compose-suggestions', {
+        text, title: draft.title || undefined,
+        countryId: draft.countryId || undefined, adminAreaId: draft.adminAreaId || undefined,
+      }).then((r) => { if (r.ok && r.data) setSuggestions(r.data); });
+    }, 800);
+    return () => clearTimeout(t);
+  }, [draft.description, draft.title, draft.countryId, draft.adminAreaId]);
+
+  const dismiss = (key: string) => setDismissed((s) => new Set([...s, key]));
+
+  // --- media: sign → XHR PUT with progress → complete --------------------------
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+
   const kindFor = (type: string) =>
     type.startsWith('image/') ? 'IMAGE' : type.startsWith('video/') ? 'VIDEO' : type.startsWith('audio/') ? 'AUDIO' : null;
 
   const attach = async (file: File) => {
     const kind = kindFor(file.type);
-    const item: MediaItem = { name: file.name, status: 'signing' };
+    const item: MediaItem = {
+      name: file.name, status: 'signing', progress: 0,
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+    };
     setMedia((m) => [...m, item]);
     const mark = (patch: Partial<MediaItem>) =>
-      setMedia((m) => m.map((x) => (x === item || x.name === item.name && x.status === item.status ? { ...x, ...patch } : x)));
+      setMedia((m) => m.map((x) => (x === item ? { ...x, ...patch } : x)));
 
     if (!kind) return mark({ status: 'failed', error: 'Unsupported file type' });
 
@@ -160,23 +282,33 @@ export default function ReportPage() {
     );
     if (!sign.ok || !sign.data) return mark({ status: 'failed', error: sign.error });
     mark({ status: 'uploading', mediaId: sign.data.mediaId });
-    const put = await fetch(sign.data.url, { method: 'PUT', headers: sign.data.headers, body: file });
-    if (!put.ok) return mark({ status: 'failed', error: `Upload failed (${put.status})` });
-    mark({ status: 'processing' });
+
+    const put = await new Promise<boolean>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) mark({ progress: Math.round((e.loaded / e.total) * 100) });
+      };
+      xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+      xhr.onerror = () => resolve(false);
+      xhr.open('PUT', sign.data!.url);
+      for (const [k, v] of Object.entries(sign.data!.headers ?? {})) xhr.setRequestHeader(k, v);
+      xhr.send(file);
+    });
+    if (!put) return mark({ status: 'failed', error: 'Upload failed' });
+    mark({ status: 'processing', progress: 100 });
     const done = await api.post(`/v1/intel/${reportId}/media/${sign.data.mediaId}/complete`);
     mark(done.ok ? { status: 'ready' } : { status: 'failed', error: done.error });
   };
 
-  // --- publish ----------------------------------------------------------------
+  // --- publish -----------------------------------------------------------------
   const canNext =
     step === 0 ? draft.description.trim().length >= 20
-    : step === 1 ? !!draft.countryId
-    : step === 2 ? !!draft.adminAreaId || !!draft.localityId || !!(draft.lng && draft.lat)
-    : step === 3 ? !!draft.categoryId
+    : step === 1 ? !!(draft.localityId || draft.adminAreaId || draft.countryId)
+    : step === 2 ? !!draft.categoryId
     : true;
 
   const next = async () => {
-    if (step === STEPS.length - 2) {
+    if (step === STEPS.length - 1) {
       setSubmitting(true);
       setPublishFailures([]);
       await persist();
@@ -188,10 +320,25 @@ export default function ReportPage() {
         setPublishFailures([res.error ?? 'Publication failed — draft preserved']);
         return; // stay on review; nothing lost
       }
+      // Backend confirmed — clear recovery state so nothing re-submits,
+      // then reveal the confirmation.
+      try { localStorage.removeItem(LOCAL_KEY); } catch { /* noop */ }
       setPublished({ id: res.data!.id, publicRef: res.data!.publicRef });
+      setStep((s) => s + 1);
+      return;
     }
-    setStep((s) => s + 1);
+    setStep((s) => {
+      const n = s + 1;
+      mirrorLocal(fieldsRef.current, n, draftId);
+      return n;
+    });
   };
+
+  const back = () => setStep((s) => Math.max(0, s - 1));
+
+  const geoSummary = useMemo(() =>
+    [draft.landmarkName, draft.localityName, draft.areaName, draft.countryName].filter(Boolean).join(' · '),
+  [draft.landmarkName, draft.localityName, draft.areaName, draft.countryName]);
 
   const categoryOptions = categories.map((c) => ({
     key: c.id as CategoryKey,
@@ -199,158 +346,276 @@ export default function ReportPage() {
     subcategories: c.subcategories.map((s) => ({ value: s.id, label: s.label })),
   }));
 
-  const filteredCountries = countries.filter((c) =>
-    c.name.toLowerCase().includes(countryQuery.toLowerCase()),
-  );
+  const readyMedia = media.filter((m) => m.status === 'ready');
+  const sug = suggestions;
 
   const stepBody = [
-    // 0 — Describe
-    <div key="0" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
+    // 0 — Describe ---------------------------------------------------------------
+    <div key="0" className="composer-step oi-stagger">
+      <h2 className="composer-hero">What&rsquo;s happening?</h2>
+      <p className="oi-caption">Facts only — what you saw, heard, or can verify.</p>
+      <textarea
+        className="oi-input composer-textarea" rows={5} maxLength={2000} autoFocus
+        placeholder="Describe what happened…"
+        value={draft.description}
+        onChange={(e) => set('description', e.target.value)}
+      />
+      {sug?.titleSuggestion && !dismissed.has('title') && (
+        <button className="oi-suggest" onClick={() => { set('title', sug.titleSuggestion!); dismiss('title'); }}>
+          <span className="oi-suggest__tag">Suggested headline</span>
+          {sug.titleSuggestion}
+          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('title'); }}>✕</span>
+        </button>
+      )}
       <input
         className="oi-input" placeholder="Headline (optional)" maxLength={200}
         value={draft.title} onChange={(e) => set('title', e.target.value)}
       />
-      <textarea
-        className="oi-input" rows={6} maxLength={2000}
-        placeholder="What happened? Facts only — what you saw, heard, or can verify."
-        value={draft.description}
-        onChange={(e) => set('description', e.target.value)}
-        style={{ resize: 'vertical', fontFamily: 'inherit' }}
-      />
-      <Select
-        label="Report type" options={REPORT_TYPES}
-        value={draft.reportType} onChange={(e) => set('reportType', e.target.value)}
-      />
-      <label className="oi-body-sm" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <div className="oi-field">
+        <span className="oi-field__label">This report is…</span>
+        <div className="composer-types">
+          {REPORT_TYPES.map((t) => (
+            <button
+              key={t.value}
+              className={`oi-chip${draft.reportType === t.value ? ' oi-chip--active' : ''}`}
+              onClick={() => set('reportType', t.value)}
+            >{t.label}</button>
+          ))}
+        </div>
+      </div>
+      <label className="oi-body-sm composer-anon">
         <input type="checkbox" checked={draft.anonymous} onChange={(e) => set('anonymous', e.target.checked)} />
         Report anonymously — your identity stays hidden from the public
       </label>
     </div>,
-    // 1 — Country
-    <div key="1" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
-      <input
-        className="oi-input" placeholder="Search countries…"
-        value={countryQuery} onChange={(e) => setCountryQuery(e.target.value)}
-      />
-      <div className="oi-stack" style={{ maxHeight: 320, overflowY: 'auto', gap: 2 }}>
-        {filteredCountries.slice(0, 40).map((c) => (
-          <button
-            key={c.id}
-            className={`oi-chip${draft.countryId === c.id ? ' oi-chip--active' : ''}`}
-            style={{ textAlign: 'left', width: '100%' }}
-            onClick={() =>
-              setDraft((d) => ({
-                ...d, countryId: c.id, countryName: c.name,
-                adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '',
-              }))
-            }
-          >
-            {c.name}
-          </button>
-        ))}
-        {filteredCountries.length === 0 && <p className="oi-caption">No matches.</p>}
-      </div>
-      {draft.countryName && <p className="oi-caption">Selected: {draft.countryName}</p>}
-    </div>,
-    // 2 — Area
-    <div key="2" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
-      <Select
-        label="State / region"
-        placeholder={areas.length ? 'Select area' : 'No subdivisions for this country'}
-        options={areas.map((a) => ({ value: a.id, label: a.name }))}
-        value={draft.adminAreaId}
-        onChange={(e) => {
-          const a = areas.find((x) => x.id === e.target.value);
-          setDraft((d) => ({ ...d, adminAreaId: e.target.value, areaName: a?.name ?? '', localityId: '', landmarkId: '', localityName: '' }));
-        }}
-      />
-      <Select
-        label="City / locality"
-        placeholder={localities.length ? 'Select locality' : 'Optional — search or skip'}
-        options={localities.map((l) => ({ value: l.id, label: l.name }))}
-        value={draft.localityId}
-        onChange={(e) => {
-          const l = localities.find((x) => x.id === e.target.value);
-          setDraft((d) => ({ ...d, localityId: e.target.value, localityName: l?.name ?? '', landmarkId: '' }));
-        }}
-      />
-      {landmarks.length > 0 && (
-        <Select
-          label="Landmark (optional)" placeholder="None"
-          options={[{ value: '', label: 'None' }, ...landmarks.map((l) => ({ value: l.id, label: l.name }))]}
-          value={draft.landmarkId}
-          onChange={(e) => set('landmarkId', e.target.value)}
-        />
+
+    // 1 — Where ------------------------------------------------------------------
+    <div key="1" className="composer-step oi-stagger">
+      <h2 className="composer-hero">Where did it happen?</h2>
+      {geoSummary && (
+        <p className="composer-crumb">
+          {flagEmoji(draft.countryIso2)} {geoSummary}
+        </p>
       )}
-      <input
-        className="oi-input" placeholder="Street / address (optional — precise, stays restricted)"
-        maxLength={300} value={draft.addressText}
-        onChange={(e) => set('addressText', e.target.value)}
-      />
+      <div className="composer-geosearch">
+        <input
+          className="oi-input" placeholder="Search a place — country, state, city, landmark…"
+          value={geoQuery} onChange={(e) => setGeoQuery(e.target.value)}
+        />
+        {geoHits.length > 0 && (
+          <div className="composer-geohits">
+            {geoHits.slice(0, 6).map((h) => (
+              <button key={`${h.type}-${h.id}`} onClick={() => applyGeoHit(h)}>
+                <span className="oi-body-sm" style={{ fontWeight: 600 }}>{h.name}</span>
+                <span className="oi-caption">{h.path.join(' · ')}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {!geoQuery && recentGeo.length > 0 && (
+        <div className="oi-field">
+          <span className="oi-field__label">Recent</span>
+          <div className="composer-types">
+            {recentGeo.map((h) => (
+              <button key={`${h.type}-${h.id}`} className="oi-chip"
+                onClick={() => applyGeoHit(h)}>📍 {h.name}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {!geoQuery && (
+        <button className="oi-suggest" onClick={() => setBrowseOpen((b) => !b)}>
+          {browseOpen ? 'Hide the full location picker' : 'Or browse country → region → city…'}
+        </button>
+      )}
+      {browseOpen && (
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
+          <Select
+            label="Country" placeholder="Select country"
+            options={countries.map((c) => ({ value: c.id, label: `${flagEmoji(c.iso2)} ${c.name}`.trim() }))}
+            value={draft.countryId}
+            onChange={(e) => {
+              const c = countries.find((x) => x.id === e.target.value);
+              setDraft((d) => ({ ...d, countryId: e.target.value, countryName: c?.name ?? '', countryIso2: c?.iso2 ?? '',
+                adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' }));
+              scheduleSave();
+            }}
+          />
+          <Select
+            label="State or region"
+            placeholder={areas.length ? 'Select area' : 'No subdivisions for this country'}
+            options={areas.map((a) => ({ value: a.id, label: a.name }))}
+            value={draft.adminAreaId}
+            onChange={(e) => {
+              const a = areas.find((x) => x.id === e.target.value);
+              setDraft((d) => ({ ...d, adminAreaId: e.target.value, areaName: a?.name ?? '', localityId: '', landmarkId: '', localityName: '', landmarkName: '' }));
+              scheduleSave();
+            }}
+          />
+          <Select
+            label="City or locality"
+            placeholder={localities.length ? 'Select locality' : 'Optional — search or skip'}
+            options={localities.map((l) => ({ value: l.id, label: l.name }))}
+            value={draft.localityId}
+            onChange={(e) => {
+              const l = localities.find((x) => x.id === e.target.value);
+              setDraft((d) => ({ ...d, localityId: e.target.value, localityName: l?.name ?? '', landmarkId: '', landmarkName: '' }));
+              scheduleSave();
+            }}
+          />
+          {landmarks.length > 0 && (
+            <Select
+              label="Landmark (optional)" placeholder="None"
+              options={[{ value: '', label: 'None' }, ...landmarks.map((l) => ({ value: l.id, label: l.name }))]}
+              value={draft.landmarkId}
+              onChange={(e) => {
+                const l = landmarks.find((x) => x.id === e.target.value);
+                setDraft((d) => ({ ...d, landmarkId: e.target.value, landmarkName: l?.name ?? '' }));
+                scheduleSave();
+              }}
+            />
+          )}
+        </div>
+      )}
+      <div className="oi-field">
+        <span className="oi-field__label">How precise should the location be?</span>
+        <div className="composer-types">
+          <button className={`oi-chip${!preciseOpen ? ' oi-chip--active' : ''}`} onClick={() => setPreciseOpen(false)}>
+            The area is enough
+          </button>
+          <button className={`oi-chip${preciseOpen ? ' oi-chip--active' : ''}`} onClick={() => setPreciseOpen(true)}>
+            I can give an exact spot
+          </button>
+        </div>
+      </div>
+      {preciseOpen && (
+        <>
+          <input
+            className="oi-input" placeholder="Street or address (optional — stays restricted)"
+            maxLength={300} value={draft.addressText}
+            onChange={(e) => set('addressText', e.target.value)}
+          />
+          <div className="oi-row" style={{ gap: 8 }}>
+            <input className="oi-input" placeholder="Longitude (optional)" value={draft.lng}
+              onChange={(e) => set('lng', e.target.value)} />
+            <input className="oi-input" placeholder="Latitude (optional)" value={draft.lat}
+              onChange={(e) => set('lat', e.target.value)} />
+          </div>
+        </>
+      )}
+      <div className="oi-field">
+        <span className="oi-field__label">When did this happen?</span>
+        <input type="datetime-local" className="oi-input" value={draft.eventAt}
+          onChange={(e) => set('eventAt', e.target.value)} />
+      </div>
     </div>,
-    // 3 — Category
-    <div key="3">
+
+    // 2 — What it concerns ---------------------------------------------------------
+    <div key="2" className="composer-step oi-stagger">
+      <h2 className="composer-hero">What does it concern?</h2>
+      {sug?.classification.category && !dismissed.has('category') && (
+        <button
+          className="oi-suggest"
+          onClick={() => {
+            setDraft((d) => ({
+              ...d,
+              categoryId: sug.classification.category!.id,
+              subcategoryId: sug.classification.subcategories[0]?.id ?? '',
+            }));
+            dismiss('category');
+          }}
+        >
+          <span className="oi-suggest__tag">
+            AI suggestion · {Math.round(sug.classification.confidence * 100)}%
+          </span>
+          {sug.classification.category.label}
+          {sug.classification.subcategories[0] ? ` → ${sug.classification.subcategories[0].label}` : ''}
+          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('category'); }}>✕</span>
+        </button>
+      )}
       <CategorySelector
         categories={categoryOptions}
         value={{ category: draft.categoryId, subcategory: draft.subcategoryId }}
         onChange={(v) => setDraft((d) => ({ ...d, categoryId: v.category ?? '', subcategoryId: v.subcategory ?? '' }))}
       />
     </div>,
-    // 4 — Evidence
-    <div key="4" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
-      <p className="oi-body-sm oi-text-secondary">
-        Photos, short video or audio. Files upload directly to storage and are verified
-        server-side — originals are preserved.
-      </p>
+
+    // 3 — Media -------------------------------------------------------------------
+    <div key="3" className="composer-step oi-stagger">
+      <h2 className="composer-hero">Got photos or video?</h2>
+      <p className="oi-caption">Add a photo or video to support your report — optional, always helps.</p>
+      <div
+        className={`composer-dropzone${dragOver ? ' composer-dropzone--over' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => { e.preventDefault(); setDragOver(false); Array.from(e.dataTransfer.files).forEach(attach); }}
+        onClick={() => fileInput.current?.click()}
+      >
+        <span className="composer-dropzone__icon" aria-hidden="true">📷</span>
+        <span className="oi-body-sm" style={{ fontWeight: 600 }}>Drop files or tap to add</span>
+        <span className="oi-caption">Photos · video · audio — verified server-side</span>
+      </div>
       <input
-        type="file" multiple accept="image/*,video/*,audio/*"
-        onChange={(e) => Array.from(e.target.files ?? []).forEach(attach)}
+        ref={fileInput} type="file" multiple hidden accept="image/*,video/*,audio/*"
+        onChange={(e) => { Array.from(e.target.files ?? []).forEach(attach); e.target.value = ''; }}
       />
-      <div className="oi-stack" style={{ gap: 6 }}>
+      <div className="oi-stack" style={{ gap: 8 }}>
         {media.map((m, i) => (
-          <div key={i} className="oi-row" style={{ justifyContent: 'space-between' }}>
-            <span className="oi-body-sm">{m.name}</span>
-            <span className="oi-caption">
-              {m.status === 'failed' ? `✗ ${m.error ?? 'failed'}` : m.status === 'ready' ? '✓ attached' : `${m.status}…`}
+          <div key={i} className="composer-media">
+            {m.previewUrl
+              ? <img className="composer-media__thumb" src={m.previewUrl} alt="" />
+              : <span className="composer-media__thumb composer-media__thumb--icon">{m.name.match(/\.(mp4|mov|webm)$/i) ? '🎬' : '🎙'}</span>}
+            <div className="composer-media__info">
+              <span className="oi-body-sm composer-media__name">{m.name}</span>
+              {m.status === 'uploading' && (
+                <span className="composer-media__bar">
+                  <span style={{ width: `${m.progress}%` }} />
+                </span>
+              )}
+            </div>
+            <span className={`oi-caption composer-media__status${m.status === 'failed' ? ' composer-media__status--failed' : ''}`}>
+              {m.status === 'failed' ? (m.error ?? 'failed')
+                : m.status === 'ready' ? '✓'
+                : m.status === 'uploading' ? `${m.progress}%`
+                : `${m.status}…`}
             </span>
+            <button
+              className="composer-media__remove" aria-label="Remove"
+              onClick={() => setMedia((ms) => ms.filter((x) => x !== m))}
+            >✕</button>
           </div>
         ))}
       </div>
     </div>,
-    // 5 — Location confirm + optional coordinates/event time
-    <div key="5" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
-      <p className="oi-body-sm oi-text-secondary">
-        Your report pins to {draft.localityName || draft.areaName || draft.countryName || 'the selected area'}.
-        Exact GPS is optional — it stays restricted.
-      </p>
-      <div className="oi-row" style={{ gap: 8 }}>
-        <input className="oi-input" placeholder="Longitude (optional)" value={draft.lng}
-          onChange={(e) => set('lng', e.target.value)} />
-        <input className="oi-input" placeholder="Latitude (optional)" value={draft.lat}
-          onChange={(e) => set('lat', e.target.value)} />
-      </div>
-      <label className="oi-body-sm">
-        When did this happen?{' '}
-        <input type="datetime-local" className="oi-input" value={draft.eventAt}
-          onChange={(e) => set('eventAt', e.target.value)} />
-      </label>
-    </div>,
-    // 6 — Review
-    <div key="6" className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
-      <div className="oi-surface" style={{ borderRadius: 'var(--oi-radius-md)', padding: 'var(--oi-space-5)' }}>
-        <LocationHeader
-          countryCode={draft.countryName.slice(0, 2).toUpperCase() || 'UN'}
-          country={draft.countryName || 'UNKNOWN'}
-          region={[draft.areaName, draft.localityName].filter(Boolean).join(' · ')}
-          category={draft.categoryId
-            ? { key: 'general' as CategoryKey, label: categories.find((c) => c.id === draft.categoryId)?.label ?? '' }
-            : undefined}
-        />
-        {draft.title && <p className="oi-title-sm" style={{ marginTop: 8 }}>{draft.title}</p>}
-        <p className="oi-body" style={{ marginTop: 'var(--oi-space-4)' }}>{draft.description || '(no description)'}</p>
+
+    // 4 — Review -------------------------------------------------------------------
+    <div key="4" className="composer-step oi-stagger">
+      <h2 className="composer-hero">Ready to publish?</h2>
+      {sug && sug.relatedIncidents.length > 0 && !dismissed.has('incidents') && (
+        <div className="oi-suggest oi-suggest--block">
+          <div className="oi-row" style={{ justifyContent: 'space-between' }}>
+            <span className="oi-suggest__tag">Possibly part of an ongoing situation</span>
+            <span className="oi-suggest__dismiss" onClick={() => dismiss('incidents')}>✕</span>
+          </div>
+          {sug.relatedIncidents.map((i) => (
+            <div key={i.id} className="oi-caption" style={{ marginTop: 6 }}>
+              {i.country ? flagEmoji(i.country.iso2) + ' ' : ''}{i.title} · {i.publicRef} · {i._count.reports} reports
+            </div>
+          ))}
+          <p className="oi-caption" style={{ marginTop: 8, opacity: 0.75 }}>
+            Publishing still works — reviewers may link your report to one of these.
+          </p>
+        </div>
+      )}
+      <div className="oi-surface composer-review">
+        <p className="composer-crumb">{flagEmoji(draft.countryIso2)} {geoSummary || 'Location not set'}</p>
+        {draft.title && <p className="oi-title-sm" style={{ marginTop: 6 }}>{draft.title}</p>}
+        <p className="oi-body" style={{ marginTop: 'var(--oi-space-3)' }}>{draft.description}</p>
         <p className="oi-caption" style={{ marginTop: 'var(--oi-space-3)' }}>
-          {draft.reportType} · {media.filter((m) => m.status === 'ready').length} media ·{' '}
-          {draft.anonymous ? 'Anonymous' : 'Under your name'}
+          {REPORT_TYPES.find((t) => t.value === draft.reportType)?.label} ·{' '}
+          {categories.find((c) => c.id === draft.categoryId)?.label ?? 'Uncategorized'} ·{' '}
+          {readyMedia.length} media · {draft.anonymous ? 'Anonymous' : 'Under your name'}
         </p>
       </div>
       {publishFailures.map((f, i) => (
@@ -360,14 +625,17 @@ export default function ReportPage() {
         Publishing starts verification — the community and automated checks corroborate your report.
       </p>
     </div>,
-    // 7 — Done
-    <div key="7" className="oi-empty">
-      <span className="oi-empty__icon" aria-hidden="true">✓</span>
-      <h3 className="oi-empty__title">Report published</h3>
-      <p className="oi-empty__body">
-        {published?.publicRef} is live and unverified — corroboration updates its status.
+
+    // 5 — Published -----------------------------------------------------------------
+    <div key="5" className="composer-step composer-done">
+      <span className="composer-done__ring" aria-hidden="true" />
+      <span className="composer-done__check oi-pop" aria-hidden="true">✓</span>
+      <h2 className="composer-hero" style={{ textAlign: 'center' }}>Report published</h2>
+      <p className="composer-done__ref">{published?.publicRef}</p>
+      <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 320 }}>
+        Your report is live and unverified — independent confirmations will update its status.
       </p>
-      <div className="oi-row" style={{ gap: 8, justifyContent: 'center' }}>
+      <div className="oi-row" style={{ gap: 8, justifyContent: 'center', marginTop: 8 }}>
         {published && <Button onClick={() => router.push(`/intel/${published.id}`)}>View report</Button>}
         <Button variant="secondary" onClick={() => router.push('/')}>Back to feed</Button>
       </div>
@@ -375,44 +643,47 @@ export default function ReportPage() {
   ];
 
   return (
-    <ScreenStub
-      title={`Report — ${STEPS[step]}`}
-      purpose="Create a verified, geo-located field report."
-      actions={
-        <div className="oi-row" style={{ gap: 8, alignItems: 'center' }}>
-          <span className="oi-caption" aria-live="polite">
-            {saveState === 'saving' && 'Saving draft…'}
-            {saveState === 'saved' && 'Draft saved'}
-            {saveState === 'error' && 'Draft save failed — retrying on next change'}
-          </span>
-          <Button variant="ghost" onClick={() => router.back()}>Close</Button>
+    <div className="composer-stage">
+      <div className="composer-card oi-glass--floating">
+        <header className="composer-head">
+          <div>
+            <h1 className="composer-head__title">Report</h1>
+            <p className="oi-caption">
+              {step < STEPS.length ? `Step ${step + 1} of ${STEPS.length} — ${STEPS[step]}` : 'Published'}
+            </p>
+          </div>
+          <div className="oi-row" style={{ gap: 10, alignItems: 'center' }}>
+            <span className="oi-caption" aria-live="polite">
+              {saveState === 'saving' && 'Saving draft…'}
+              {saveState === 'saved' && 'Draft saved'}
+              {saveState === 'restored' && 'Draft restored'}
+              {saveState === 'error' && 'Save failed — retrying'}
+            </span>
+            <Button variant="ghost" onClick={() => router.back()}>Close</Button>
+          </div>
+        </header>
+        <div className="composer-progress" role="progressbar" aria-valuenow={step + 1} aria-valuemax={STEPS.length}>
+          {STEPS.map((s, i) => (
+            <span key={s} className={i <= step ? 'on' : ''} />
+          ))}
         </div>
-      }
-    >
-      <div className="oi-row" style={{ gap: 4 }}>
-        {STEPS.map((s, i) => (
-          <span key={s} style={{
-            flex: 1, height: 3, borderRadius: 2,
-            background: i <= step ? 'var(--oi-accent-primary)' : 'var(--oi-border-subtle)',
-          }} />
-        ))}
+        <div className="composer-body">{stepBody[step]}</div>
+        {step < STEPS.length && (
+          <footer className="composer-foot">
+            {step > 0 ? (
+              <Button variant="ghost" onClick={back} disabled={submitting}>← Back</Button>
+            ) : <span />}
+            <Button
+              onClick={() => void persist().then(next)}
+              disabled={!canNext || submitting}
+              loading={submitting}
+              iconRight={step === STEPS.length - 1 ? undefined : '→'}
+            >
+              {step === STEPS.length - 1 ? 'Publish report' : 'Continue'}
+            </Button>
+          </footer>
+        )}
       </div>
-      <div style={{ margin: 'var(--oi-space-6) 0' }}>{stepBody[step]}</div>
-      {step < STEPS.length - 1 && (
-        <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-          {step > 0 ? (
-            <Button variant="ghost" onClick={() => setStep((s) => s - 1)} disabled={submitting}>Back</Button>
-          ) : <span />}
-          <Button
-            onClick={() => void persist().then(next)}
-            disabled={!canNext || submitting}
-            loading={submitting}
-            iconRight={step === STEPS.length - 2 ? undefined : '→'}
-          >
-            {step === STEPS.length - 2 ? 'Publish report' : 'Continue'}
-          </Button>
-        </div>
-      )}
-    </ScreenStub>
+    </div>
   );
 }

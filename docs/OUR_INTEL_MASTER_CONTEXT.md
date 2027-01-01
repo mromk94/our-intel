@@ -956,3 +956,46 @@ Map rebuilt as a floating-control intelligence surface over a dark basemap.
 - Verified: api tsc+build, web tsc+next build clean (map route 280kB),
   flutter analyze clean, all geo endpoints verified live; headless
   screenshot can't render WebGL — visual check needs a real browser.
+
+## OUR INTEL 2.0 — PROMPT 05: Premium Report Composer (commit pending)
+
+Composer rebuilt as a floating progressive workspace — same contracts,
+same draft/media pipeline, friendlier surface.
+
+- **API**: POST /v1/ai/compose-suggestions (auth) — runs advisor
+  classifyText on draft text → maps suggested keys to live
+  category/subcategory ids, extractive first-clause title suggestion
+  (word-boundary ≤80 chars), related DEVELOPING/ACTIVE incidents scoped
+  by geo+suggested category. Advisory boundary preserved: suggestions
+  only, never mutations. Verified live (fire → Emergency→fire 45%).
+- **Web** (/report): no longer a ScreenStub — centered floating-glass
+  card over ambient, animated gradient progress segments, hero question
+  per step ("What's happening?" / "Where did it happen?" / "What does
+  it concern?" / "Got photos or video?" / "Ready to publish?").
+- **Progressive**: 8 steps → 5 (Describe, Where, What, Media, Review) +
+  done. All state survives back-navigation.
+- **Friendly language**: "This report is…" type chips (plain-language
+  labels), "How precise should the location be?" (area-enough vs
+  exact-spot → reveals address+coords), "State or region" etc.
+- **Smart suggestions**: debounced 800ms → dismissible .oi-suggest chips
+  (dashed teal) — headline, category w/ confidence %, related-incident
+  card on review. All rejectable; applying writes real ids.
+- **Location**: unified /v1/geography/search field (country→landmark),
+  recents persisted (localStorage oi-composer-geo-recent, max 6),
+  collapsible browse cascade, breadcrumb strip w/ flag, event time.
+- **Media**: drag-drop zone + picker, XHR PUT with real % progress bars,
+  image thumbnails, per-item status + remove.
+- **Draft recovery**: server autosave + localStorage mirror
+  (oi-composer-draft: fields+step+draftId) restored on mount
+  ("Draft restored"); cleared on publish so nothing double-submits.
+- **Publish**: animation gated on backend confirm — gradient check +
+  expanding ring (oi-pop + oi-live-ring ×2) + gradient publicRef.
+- **Mobile**: same 5-step consolidation; hero steps; geo search field
+  hits /v1/geography/search with recents via SharedPreferences;
+  precision ChoiceChips; suggestion chips wired to same endpoint;
+  local draft mirror (oi_composer_draft) restored + cleared on publish;
+  OiSuccessPop on the done step, OiHaptics on select/publish; review
+  shows real IntelCard preview.
+- Verified: api tsc+build+170/170 tests, web tsc+next build (28 routes),
+  flutter analyze clean, endpoint verified live, screenshot
+  docs/design/after/composer.png.

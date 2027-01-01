@@ -1,21 +1,26 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
+import '../design_system/motion.dart';
 import '../design_system/theme.dart';
 import '../design_system/tokens.dart';
 
-/// Intel composer — 8-step report wizard wired to the live API.
+/// Intel composer — a progressive, conversational report flow.
 ///
-/// Steps: description → country → admin area → category → evidence →
-/// location confirm → review → success. Drafts autosave server-side
-/// (POST /v1/intel/drafts → PATCH) so nothing is lost on crash or exit.
+/// Steps: describe → where → category → media → review → success.
+/// Server drafts autosave (POST /v1/intel/drafts → PATCH) and a
+/// SharedPreferences mirror restores the draft after an interrupted
+/// session. AI compose-suggestions surface as dismissible chips —
+/// category, title, related open incidents — all rejectable.
 /// Media uploads go direct to storage through presigned URLs.
 class ReportComposerScreen extends StatefulWidget {
   const ReportComposerScreen({super.key});
@@ -30,6 +35,24 @@ class _Geo {
   final String name;
 }
 
+class _GeoHit {
+  const _GeoHit(this.type, this.id, this.name, this.path);
+  final String type; // COUNTRY|ADMIN_AREA|LOCALITY|LANDMARK
+  final String id;
+  final String name;
+  final List<String> path;
+
+  factory _GeoHit.fromJson(Map<String, dynamic> j) => _GeoHit(
+        j['type'] as String? ?? 'COUNTRY',
+        j['id'] as String,
+        j['name'] as String,
+        List<String>.from(j['path'] as List? ?? []),
+      );
+
+  Map<String, dynamic> toJson() =>
+      {'type': type, 'id': id, 'name': name, 'path': path};
+}
+
 class _MediaItem {
   _MediaItem(this.name);
   final String name;
@@ -38,31 +61,45 @@ class _MediaItem {
   String? error;
 }
 
+class _Suggestions {
+  Map<String, dynamic>? category; // {id,key,label}
+  List<Map<String, dynamic>> subcategories = [];
+  double confidence = 0;
+  String? title;
+  List<Map<String, dynamic>> incidents = [];
+}
+
 class _ReportComposerScreenState extends State<ReportComposerScreen> {
   static const _steps = [
-    'Describe', 'Country', 'Area', 'Category', 'Evidence', 'Location', 'Review', 'Done',
+    'Describe', 'Where', 'Category', 'Media', 'Review', 'Done',
   ];
 
   static const _reportTypes = {
-    'OBSERVATION': 'Observation',
-    'INCIDENT': 'Incident',
-    'ANNOUNCEMENT': 'Announcement',
-    'INTELLIGENCE': 'Intelligence',
-    'REQUEST': 'Request',
+    'OBSERVATION': 'Something I saw or heard',
+    'INCIDENT': 'An event happening now',
+    'ANNOUNCEMENT': 'An official or community notice',
+    'REQUEST': 'A question for the community',
   };
+
+  static const _localKey = 'oi_composer_draft';
+  static const _recentKey = 'oi_composer_geo_recent';
 
   final _descController = TextEditingController();
   final _titleController = TextEditingController();
   final _addressController = TextEditingController();
+  final _geoSearchController = TextEditingController();
   int _step = 0;
   bool _submitting = false;
 
   // Draft identity + autosave
   String? _draftId;
   Timer? _saveTimer;
+  Timer? _suggestTimer;
+  Timer? _geoTimer;
   String _saveLabel = '';
   List<String> _publishFailures = [];
   String? _publishedRef;
+  String? _publishedId;
 
   // Selections (ids) + display names
   String _reportType = 'OBSERVATION';
@@ -73,6 +110,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   DateTime? _eventAt;
   final _lng = TextEditingController();
   final _lat = TextEditingController();
+  bool _precise = false;
 
   final List<_MediaItem> _media = [];
 
@@ -80,21 +118,33 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   List<_Geo> _countries = [], _areas = [], _localities = [], _landmarks = [];
   List<Map<String, dynamic>> _categories = [];
 
+  // Geo search + recents + suggestions
+  List<_GeoHit> _geoHits = [];
+  List<_GeoHit> _recentGeo = [];
+  final _suggestions = _Suggestions();
+  final Set<String> _dismissed = {};
+
   @override
   void initState() {
     super.initState();
     _loadCountries();
     _loadCategories();
+    _loadRecents();
+    _restoreLocal();
     _descController.addListener(_scheduleSave);
+    _descController.addListener(_scheduleSuggest);
     _titleController.addListener(_scheduleSave);
   }
 
   @override
   void dispose() {
     _saveTimer?.cancel();
+    _suggestTimer?.cancel();
+    _geoTimer?.cancel();
     _descController.dispose();
     _titleController.dispose();
     _addressController.dispose();
+    _geoSearchController.dispose();
     _lng.dispose();
     _lat.dispose();
     super.dispose();
@@ -146,6 +196,77 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     ]);
   }
 
+  // ---------------- local draft mirror -------------------------------------
+  Future<void> _mirrorLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_localKey, jsonEncode({
+        'draftId': _draftId,
+        'step': _step,
+        'title': _titleController.text,
+        'description': _descController.text,
+        'address': _addressController.text,
+        'reportType': _reportType,
+        'anonymous': _anonymous,
+        'categoryId': _categoryId,
+        'subcategoryId': _subcategoryId,
+        'categoryLabel': _categoryLabel,
+        'country': _country == null ? null : {'id': _country!.id, 'name': _country!.name},
+        'area': _area == null ? null : {'id': _area!.id, 'name': _area!.name},
+        'locality': _locality == null ? null : {'id': _locality!.id, 'name': _locality!.name},
+        'landmark': _landmark == null ? null : {'id': _landmark!.id, 'name': _landmark!.name},
+        'precise': _precise,
+        'lng': _lng.text,
+        'lat': _lat.text,
+        'eventAt': _eventAt?.toIso8601String(),
+        'ts': DateTime.now().millisecondsSinceEpoch,
+      }));
+    } catch (_) {/* noop */}
+  }
+
+  Future<void> _restoreLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_localKey);
+      if (raw == null) return;
+      final d = jsonDecode(raw) as Map<String, dynamic>;
+      final desc = d['description'] as String? ?? '';
+      final title = d['title'] as String? ?? '';
+      if (desc.trim().isEmpty && title.trim().isEmpty) return;
+      _draftId = d['draftId'] as String?;
+      _step = (d['step'] as num? ?? 0).toInt().clamp(0, _steps.length - 2);
+      _titleController.text = title;
+      _descController.text = desc;
+      _addressController.text = d['address'] as String? ?? '';
+      _reportType = d['reportType'] as String? ?? 'OBSERVATION';
+      _anonymous = d['anonymous'] as bool? ?? false;
+      _categoryId = d['categoryId'] as String?;
+      _subcategoryId = d['subcategoryId'] as String?;
+      _categoryLabel = d['categoryLabel'] as String? ?? '';
+      _precise = d['precise'] as bool? ?? false;
+      _lng.text = d['lng'] as String? ?? '';
+      _lat.text = d['lat'] as String? ?? '';
+      _eventAt = d['eventAt'] != null ? DateTime.tryParse(d['eventAt'] as String) : null;
+      _Geo? geo(dynamic v) =>
+          v == null ? null : _Geo(v['id'] as String, v['name'] as String);
+      _country = geo(d['country']);
+      _area = geo(d['area']);
+      _locality = geo(d['locality']);
+      _landmark = geo(d['landmark']);
+      if (_country != null) _loadAreas(_country!.id);
+      if (_area != null) _loadLocalities(_area!.id);
+      if (_locality != null) _loadLandmarks(_locality!.id);
+      setState(() => _saveLabel = 'Draft restored');
+    } catch (_) {/* noop */}
+  }
+
+  Future<void> _clearLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_localKey);
+    } catch (_) {/* noop */}
+  }
+
   // ---------------- autosave -----------------------------------------------
   Map<String, dynamic> _draftBody() => {
         'reportType': _reportType,
@@ -168,7 +289,10 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
 
   void _scheduleSave() {
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 900), _persist);
+    _saveTimer = Timer(const Duration(milliseconds: 900), () {
+      unawaited(_persist());
+      unawaited(_mirrorLocal());
+    });
   }
 
   Future<void> _persist() async {
@@ -181,9 +305,105 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     if (res.ok) {
       _draftId ??= res.data?['id'] as String?;
       setState(() => _saveLabel = 'Draft saved');
+      unawaited(_mirrorLocal());
     } else {
       setState(() => _saveLabel = 'Save failed — will retry');
     }
+  }
+
+  // ---------------- AI compose suggestions ----------------------------------
+  void _scheduleSuggest() {
+    _suggestTimer?.cancel();
+    _suggestTimer = Timer(const Duration(milliseconds: 800), _fetchSuggestions);
+  }
+
+  Future<void> _fetchSuggestions() async {
+    final text = _descController.text.trim();
+    if (text.length < 24) return;
+    final r = await AuthState.instance.call('POST', '/v1/ai/compose-suggestions', body: {
+      'text': text,
+      if (_titleController.text.trim().isNotEmpty) 'title': _titleController.text.trim(),
+      if (_country != null) 'countryId': _country!.id,
+      if (_area != null) 'adminAreaId': _area!.id,
+    });
+    if (!mounted || !r.ok) return;
+    final c = r.data?['classification'] as Map<String, dynamic>?;
+    setState(() {
+      _suggestions.category = c?['category'] as Map<String, dynamic>?;
+      _suggestions.subcategories =
+          List<Map<String, dynamic>>.from(c?['subcategories'] as List? ?? []);
+      _suggestions.confidence = (c?['confidence'] as num? ?? 0).toDouble();
+      _suggestions.title = r.data?['titleSuggestion'] as String?;
+      _suggestions.incidents =
+          List<Map<String, dynamic>>.from(r.data?['relatedIncidents'] as List? ?? []);
+    });
+  }
+
+  // ---------------- geo search + recents ------------------------------------
+  Future<void> _loadRecents() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_recentKey);
+      if (raw == null) return;
+      setState(() => _recentGeo = [
+        for (final j in jsonDecode(raw) as List)
+          _GeoHit.fromJson(j as Map<String, dynamic>),
+      ]);
+    } catch (_) {/* noop */}
+  }
+
+  void _scheduleGeoSearch(String q) {
+    _geoTimer?.cancel();
+    _geoTimer = Timer(const Duration(milliseconds: 350), () async {
+      if (q.trim().length < 2) {
+        if (mounted) setState(() => _geoHits = []);
+        return;
+      }
+      final r = await AuthState.instance.call(
+          'GET', '/v1/geography/search?q=${Uri.encodeComponent(q.trim())}', auth: false);
+      if (!mounted || !r.ok) return;
+      setState(() => _geoHits = [
+        for (final j in (r.data as List? ?? []))
+          _GeoHit.fromJson(j as Map<String, dynamic>),
+      ]);
+    });
+  }
+
+  Future<void> _applyGeoHit(_GeoHit hit) async {
+    OiHaptics.select();
+    setState(() {
+      _geoSearchController.clear();
+      _geoHits = [];
+      switch (hit.type) {
+        case 'COUNTRY':
+          _country = _Geo(hit.id, hit.name);
+          _area = _locality = _landmark = null;
+          _areas = _localities = _landmarks = [];
+          _loadAreas(hit.id);
+        case 'ADMIN_AREA':
+          _area = _Geo(hit.id, hit.name);
+          _locality = _landmark = null;
+          _localities = _landmarks = [];
+          _loadLocalities(hit.id);
+        case 'LOCALITY':
+          _locality = _Geo(hit.id, hit.name);
+          _landmark = null;
+          _landmarks = [];
+          _loadLandmarks(hit.id);
+        case 'LANDMARK':
+          _landmark = _Geo(hit.id, hit.name);
+      }
+    });
+    // Recents — most recent first, deduped, capped at 6.
+    _recentGeo = [
+      hit,
+      ..._recentGeo.where((r) => !(r.id == hit.id && r.type == hit.type)),
+    ].take(6).toList();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_recentKey, jsonEncode(_recentGeo.map((r) => r.toJson()).toList()));
+    } catch (_) {/* noop */}
+    _scheduleSave();
   }
 
   // ---------------- media ----------------------------------------------------
@@ -275,9 +495,8 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   // ---------------- navigation -----------------------------------------------
   bool get _canNext => switch (_step) {
         0 => _descController.text.trim().length >= 20,
-        1 => _country != null,
-        2 => _area != null || _locality != null || (_lng.text.isNotEmpty && _lat.text.isNotEmpty),
-        3 => _categoryId != null,
+        1 => _country != null || _area != null || _locality != null,
+        2 => _categoryId != null,
         _ => true,
       };
 
@@ -287,12 +506,14 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       _submit();
     } else {
       setState(() => _step++);
+      unawaited(_mirrorLocal());
     }
   }
 
   void _back() => setState(() => _step = _step == 0 ? 0 : _step - 1);
 
   Future<void> _submit() async {
+    OiHaptics.warning();
     setState(() {
       _submitting = true;
       _publishFailures = [];
@@ -309,7 +530,11 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     if (!mounted) return;
     setState(() => _submitting = false);
     if (res.ok) {
+      // Backend confirmed — clear recovery state so nothing re-submits.
       _publishedRef = res.data?['publicRef'] as String?;
+      _publishedId = res.data?['id'] as String?;
+      await _clearLocal();
+      OiHaptics.success();
       setState(() => _step = _steps.length - 1);
     } else {
       final msg = res.error ?? 'Publication failed';
@@ -323,9 +548,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Leave composer?'),
-        content: Text(_draftId == null
-            ? 'Your unsaved draft will be lost.'
-            : 'Your draft is saved — you can resume it later from your profile.'),
+        content: const Text('Your draft is saved on this device — you can resume it later.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep editing')),
           TextButton(
@@ -336,6 +559,66 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       ),
     );
     return discard ?? false;
+  }
+
+  String get _geoSummary => [
+        _landmark?.name, _locality?.name, _area?.name, _country?.name,
+      ].whereType<String>().join(' · ');
+
+  // ---------------- suggestion chips ------------------------------------------
+  Widget _suggestChip({
+    required String id,
+    required String tag,
+    required String label,
+    required VoidCallback onApply,
+  }) {
+    if (_dismissed.contains(id)) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+      child: Material(
+        color: scheme.secondary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+        child: InkWell(
+          onTap: onApply,
+          borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s4, vertical: AppSpacing.s3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+              border: Border.all(
+                color: scheme.secondary.withValues(alpha: 0.5),
+                style: BorderStyle.solid,
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(tag.toUpperCase(),
+                          style: AppTypography.caption.copyWith(
+                            color: scheme.secondary,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                          )),
+                      const SizedBox(height: 2),
+                      Text(label, style: AppTypography.bodySmall),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: () => setState(() => _dismissed.add(id)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // ---------------- build -----------------------------------------------------
@@ -376,11 +659,12 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
               padding: const EdgeInsets.fromLTRB(AppSpacing.s5, 0, AppSpacing.s5, AppSpacing.s4),
               child: Row(
                 children: [
-                  for (var i = 0; i < _steps.length; i++)
+                  for (var i = 0; i < _steps.length - 1; i++)
                     Expanded(
-                      child: Container(
+                      child: AnimatedContainer(
+                        duration: OiMotion.of(context, AppMotion.fast),
                         height: 3,
-                        margin: EdgeInsets.only(right: i < _steps.length - 1 ? 4 : 0),
+                        margin: EdgeInsets.only(right: i < _steps.length - 2 ? 4 : 0),
                         decoration: BoxDecoration(
                           color: i <= _step ? scheme.primary : scheme.outline.withValues(alpha: 0.4),
                           borderRadius: BorderRadius.circular(2),
@@ -405,34 +689,59 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.s5),
           children: [
-            Text('What is happening?', style: AppTypography.titleSection),
+            Text("What's happening?", style: AppTypography.titleScreen),
+            const SizedBox(height: AppSpacing.s2),
+            Text(
+              'Facts only — what you saw, heard, or can verify.',
+              style: AppTypography.bodySmall.copyWith(color: scheme.onSurfaceVariant),
+            ),
             const SizedBox(height: AppSpacing.s5),
+            TextField(
+              controller: _descController,
+              maxLines: 6,
+              maxLength: 2000,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Describe what happened…',
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (_suggestions.title != null)
+              _suggestChip(
+                id: 'title',
+                tag: 'Suggested headline',
+                label: _suggestions.title!,
+                onApply: () {
+                  _titleController.text = _suggestions.title!;
+                  setState(() => _dismissed.add('title'));
+                },
+              ),
             TextField(
               controller: _titleController,
               maxLength: 200,
               decoration: const InputDecoration(hintText: 'Headline (optional)'),
             ),
-            TextField(
-              controller: _descController,
-              maxLines: 6,
-              maxLength: 2000,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'e.g. Ballot materials arrived 90 minutes late at PU 12-04, Alimosho…',
-              ),
-            ),
             const SizedBox(height: AppSpacing.s4),
-            DropdownButtonFormField<String>(
-              value: _reportType,
-              decoration: const InputDecoration(labelText: 'Report type'),
-              items: [
+            Text('This report is…', style: AppTypography.meta),
+            const SizedBox(height: AppSpacing.s3),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
                 for (final e in _reportTypes.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ChoiceChip(
+                    label: Text(e.value),
+                    selected: _reportType == e.key,
+                    onSelected: (_) {
+                      OiHaptics.select();
+                      setState(() {
+                        _reportType = e.key;
+                        _scheduleSave();
+                      });
+                    },
+                  ),
               ],
-              onChanged: (v) => setState(() {
-                _reportType = v ?? 'OBSERVATION';
-                _scheduleSave();
-              }),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -446,29 +755,79 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
             ),
           ],
         );
-      case 1: // Country
-        return _OptionsStep(
-          title: 'Which country is this about?',
-          searchable: true,
-          options: {for (final c in _countries) c.id: c.name},
-          selected: _country?.id,
-          onSelect: (v) => setState(() {
-            _country = _countries.firstWhere((c) => c.id == v);
-            _area = _locality = _landmark = null;
-            _areas = _localities = _landmarks = [];
-            _loadAreas(v);
-            _scheduleSave();
-          }),
-        );
-      case 2: // Area + locality + landmark + address
+
+      case 1: // Where
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.s5),
           children: [
-            Text('Where exactly?', style: AppTypography.titleSection),
+            Text('Where did it happen?', style: AppTypography.titleSection),
+            if (_geoSummary.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.s3),
+              Text(
+                _geoSummary.toUpperCase(),
+                style: AppTypography.caption.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.5,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.s4),
+            TextField(
+              controller: _geoSearchController,
+              decoration: const InputDecoration(
+                hintText: 'Search a place — country, state, city, landmark…',
+                prefixIcon: Icon(Icons.search),
+              ),
+              onChanged: _scheduleGeoSearch,
+            ),
+            for (final h in _geoHits.take(6))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(h.name, style: AppTypography.body.copyWith(fontWeight: FontWeight.w600)),
+                subtitle: h.path.isNotEmpty ? Text(h.path.join(' · ')) : null,
+                onTap: () => _applyGeoHit(h),
+              ),
+            if (_geoSearchController.text.isEmpty && _recentGeo.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.s4),
+              Text('Recent', style: AppTypography.meta),
+              const SizedBox(height: AppSpacing.s3),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final h in _recentGeo)
+                    ActionChip(
+                      avatar: const Icon(Icons.place_outlined, size: 16),
+                      label: Text(h.name),
+                      onPressed: () => _applyGeoHit(h),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: AppSpacing.s5),
+            Text('Or browse', style: AppTypography.meta),
+            const SizedBox(height: AppSpacing.s3),
+            DropdownButtonFormField<String>(
+              value: _country?.id,
+              decoration: const InputDecoration(labelText: 'Country'),
+              items: [
+                for (final c in _countries)
+                  DropdownMenuItem(value: c.id, child: Text(c.name)),
+              ],
+              onChanged: (v) => setState(() {
+                _country = _countries.firstWhere((c) => c.id == v);
+                _area = _locality = _landmark = null;
+                _areas = _localities = _landmarks = [];
+                if (v != null) _loadAreas(v);
+                _scheduleSave();
+              }),
+            ),
+            const SizedBox(height: AppSpacing.s4),
             DropdownButtonFormField<String>(
               value: _area?.id,
-              decoration: const InputDecoration(labelText: 'State / region'),
+              decoration: const InputDecoration(labelText: 'State or region'),
               items: [
                 for (final a in _areas) DropdownMenuItem(value: a.id, child: Text(a.name)),
               ],
@@ -483,7 +842,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
             const SizedBox(height: AppSpacing.s4),
             DropdownButtonFormField<String>(
               value: _locality?.id,
-              decoration: const InputDecoration(labelText: 'City / locality'),
+              decoration: const InputDecoration(labelText: 'City or locality'),
               items: [
                 for (final l in _localities) DropdownMenuItem(value: l.id, child: Text(l.name)),
               ],
@@ -508,23 +867,110 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
                 }),
               ),
             ],
-            const SizedBox(height: AppSpacing.s4),
-            TextField(
-              controller: _addressController,
-              maxLength: 300,
-              decoration: const InputDecoration(
-                labelText: 'Street / address (optional — stays restricted)',
+            const SizedBox(height: AppSpacing.s5),
+            Text('How precise should the location be?', style: AppTypography.meta),
+            const SizedBox(height: AppSpacing.s3),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('The area is enough'),
+                  selected: !_precise,
+                  onSelected: (_) {
+                    OiHaptics.select();
+                    setState(() => _precise = false);
+                  },
+                ),
+                ChoiceChip(
+                  label: const Text('I can give an exact spot'),
+                  selected: _precise,
+                  onSelected: (_) {
+                    OiHaptics.select();
+                    setState(() => _precise = true);
+                  },
+                ),
+              ],
+            ),
+            if (_precise) ...[
+              const SizedBox(height: AppSpacing.s4),
+              TextField(
+                controller: _addressController,
+                maxLength: 300,
+                decoration: const InputDecoration(
+                  labelText: 'Street or address (optional — stays restricted)',
+                ),
+                onChanged: (_) => _scheduleSave(),
               ),
-              onChanged: (_) => _scheduleSave(),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _lng,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Longitude (optional)'),
+                      onChanged: (_) => _scheduleSave(),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.s4),
+                  Expanded(
+                    child: TextField(
+                      controller: _lat,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'Latitude (optional)'),
+                      onChanged: (_) => _scheduleSave(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: AppSpacing.s4),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('When did this happen?'),
+              subtitle: Text(_eventAt?.toLocal().toString().substring(0, 16) ?? 'Not set — tap to choose'),
+              trailing: const Icon(Icons.schedule),
+              onTap: () async {
+                final d = await showDatePicker(
+                  context: context,
+                  firstDate: DateTime.now().subtract(const Duration(days: 365)),
+                  lastDate: DateTime.now().add(const Duration(days: 1)),
+                  initialDate: _eventAt ?? DateTime.now(),
+                );
+                if (d != null) {
+                  setState(() {
+                    _eventAt = d;
+                    _scheduleSave();
+                  });
+                }
+              },
             ),
           ],
         );
-      case 3: // Category
+
+      case 2: // Category
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.s5),
           children: [
-            Text('What kind of report?', style: AppTypography.titleSection),
-            const SizedBox(height: AppSpacing.s5),
+            Text('What does it concern?', style: AppTypography.titleSection),
+            const SizedBox(height: AppSpacing.s4),
+            if (_suggestions.category != null)
+              _suggestChip(
+                id: 'category',
+                tag: 'AI suggestion · ${(_suggestions.confidence * 100).round()}%',
+                label: '${_suggestions.category!['label']}'
+                    '${_suggestions.subcategories.isNotEmpty ? ' → ${_suggestions.subcategories.first['label']}' : ''}',
+                onApply: () {
+                  OiHaptics.select();
+                  setState(() {
+                    _categoryId = _suggestions.category!['id'] as String;
+                    _categoryLabel = _suggestions.category!['label'] as String;
+                    _subcategoryId =
+                        _suggestions.subcategories.isNotEmpty ? _suggestions.subcategories.first['id'] as String : null;
+                    _dismissed.add('category');
+                    _scheduleSave();
+                  });
+                },
+              ),
             for (final c in _categories) ...[
               RadioListTile<String>(
                 contentPadding: EdgeInsets.zero,
@@ -559,15 +1005,17 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
             ],
           ],
         );
-      case 4: // Evidence
+
+      case 3: // Media
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.s5),
           children: [
-            Text('Attach evidence', style: AppTypography.titleSection),
+            Text('Got photos or video?', style: AppTypography.titleSection),
             const SizedBox(height: AppSpacing.s3),
             Text(
-              'Photos, short video or audio. Files upload directly to storage '
-              'and are verified server-side — originals are preserved.',
+              'Add a photo or video to support your report. Files upload '
+              'directly to storage and are verified server-side — originals '
+              'are preserved.',
               style: AppTypography.bodySmall.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: AppSpacing.s5),
@@ -589,73 +1037,64 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
             OutlinedButton.icon(
               onPressed: _attach,
               icon: const Icon(Icons.add_a_photo_outlined),
-              label: const Text('Add media'),
+              label: const Text('Add a photo or video'),
             ),
           ],
         );
-      case 5: // Location confirm + optional coords / event time
+
+      case 4: // Review
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.s5),
           children: [
-            Text('Confirm the location', style: AppTypography.titleSection),
-            const SizedBox(height: AppSpacing.s3),
-            Text(
-              'Your report pins to '
-              '${[_locality?.name, _area?.name, _country?.name].whereType<String>().join(', ')}. '
-              'Exact GPS is optional and stays restricted.',
-              style: AppTypography.bodySmall.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: AppSpacing.s5),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _lng,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Longitude (optional)'),
-                    onChanged: (_) => _scheduleSave(),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.s4),
-                Expanded(
-                  child: TextField(
-                    controller: _lat,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Latitude (optional)'),
-                    onChanged: (_) => _scheduleSave(),
-                  ),
-                ),
-              ],
-            ),
+            Text('Ready to publish?', style: AppTypography.titleSection),
             const SizedBox(height: AppSpacing.s4),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('When did this happen?'),
-              subtitle: Text(_eventAt?.toLocal().toString().substring(0, 16) ?? 'Not set — tap to choose'),
-              trailing: const Icon(Icons.schedule),
-              onTap: () async {
-                final d = await showDatePicker(
-                  context: context,
-                  firstDate: DateTime.now().subtract(const Duration(days: 365)),
-                  lastDate: DateTime.now().add(const Duration(days: 1)),
-                  initialDate: _eventAt ?? DateTime.now(),
-                );
-                if (d != null) {
-                  setState(() {
-                    _eventAt = d;
-                    _scheduleSave();
-                  });
-                }
-              },
-            ),
-          ],
-        );
-      case 6: // Review
-        return ListView(
-          padding: const EdgeInsets.all(AppSpacing.s5),
-          children: [
-            Text('Review your report', style: AppTypography.titleSection),
-            const SizedBox(height: AppSpacing.s5),
+            if (_suggestions.incidents.isNotEmpty && !_dismissed.contains('incidents'))
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+                child: Material(
+                  color: scheme.secondary.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.s4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text('POSSIBLY PART OF AN ONGOING SITUATION',
+                                  style: AppTypography.caption.copyWith(
+                                    color: scheme.secondary,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.6,
+                                  )),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () => setState(() => _dismissed.add('incidents')),
+                            ),
+                          ],
+                        ),
+                        for (final i in _suggestions.incidents)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '${i['country']?['iso2'] != null ? '${flagEmoji(i['country']['iso2'] as String)} ' : ''}'
+                              '${i['title']} · ${i['publicRef']} · ${(i['_count']?['reports'] ?? 0)} reports',
+                              style: AppTypography.caption,
+                            ),
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Publishing still works — reviewers may link your report to one of these.',
+                          style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             IntelCard(
               locationHeader: LocationHeader(
                 countryCode: (_country?.name ?? 'UN').substring(0, 2).toUpperCase(),
@@ -680,28 +1119,48 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
             ),
           ],
         );
-      default: // Success
+
+      default: // Done — success only after backend confirmation
         return Center(
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.s8),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.check_circle_outline,
-                    size: 56, color: context.verificationColors['verified']),
+                OiSuccessPop(
+                  trigger: true,
+                  child: Icon(Icons.check_circle_outline,
+                      size: 64, color: context.verificationColors['verified']),
+                ),
                 const SizedBox(height: AppSpacing.s5),
                 Text('Report published', style: AppTypography.titleScreen),
                 const SizedBox(height: AppSpacing.s3),
                 Text(
-                  '${_publishedRef ?? ''} is live and unverified — corroboration '
-                  'updates its status.',
+                  _publishedRef ?? '',
+                  style: AppTypography.titleSection.copyWith(color: scheme.primary),
+                ),
+                const SizedBox(height: AppSpacing.s3),
+                Text(
+                  'Your report is live and unverified — independent '
+                  'confirmations will update its status.',
                   textAlign: TextAlign.center,
                   style: AppTypography.bodySmall.copyWith(color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: AppSpacing.s6),
-                ElevatedButton(
-                  onPressed: () => context.pop(),
-                  child: const Text('Back to feed'),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_publishedId != null)
+                      ElevatedButton(
+                        onPressed: () => context.push('/intel/$_publishedId'),
+                        child: const Text('View report'),
+                      ),
+                    const SizedBox(width: AppSpacing.s4),
+                    OutlinedButton(
+                      onPressed: () => context.pop(),
+                      child: const Text('Back to feed'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -734,121 +1193,6 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Single-select option list — used for country / area / category steps.
-class _OptionsStep extends StatelessWidget {
-  const _OptionsStep({
-    required this.title,
-    required this.options,
-    required this.selected,
-    required this.onSelect,
-    this.searchable = false,
-  });
-
-  final String title;
-  final Map<String, String> options;
-  final String? selected;
-  final ValueChanged<String> onSelect;
-  final bool searchable;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return _SearchableOptions(
-      title: title,
-      options: options,
-      selected: selected,
-      onSelect: onSelect,
-      searchable: searchable,
-      scheme: scheme,
-    );
-  }
-}
-
-class _SearchableOptions extends StatefulWidget {
-  const _SearchableOptions({
-    required this.title,
-    required this.options,
-    required this.selected,
-    required this.onSelect,
-    required this.searchable,
-    required this.scheme,
-  });
-
-  final String title;
-  final Map<String, String> options;
-  final String? selected;
-  final ValueChanged<String> onSelect;
-  final bool searchable;
-  final ColorScheme scheme;
-
-  @override
-  State<_SearchableOptions> createState() => _SearchableOptionsState();
-}
-
-class _SearchableOptionsState extends State<_SearchableOptions> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = widget.options.entries
-        .where((e) => e.value.toLowerCase().contains(_query.toLowerCase()))
-        .toList();
-    final scheme = widget.scheme;
-    return ListView(
-      padding: const EdgeInsets.all(AppSpacing.s5),
-      children: [
-        Text(widget.title, style: AppTypography.titleSection),
-        if (widget.searchable) ...[
-          const SizedBox(height: AppSpacing.s4),
-          TextField(
-            decoration: const InputDecoration(
-              hintText: 'Search…',
-              prefixIcon: Icon(Icons.search),
-            ),
-            onChanged: (v) => setState(() => _query = v),
-          ),
-        ],
-        const SizedBox(height: AppSpacing.s5),
-        for (final e in entries.take(60))
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.s3),
-            child: Material(
-              color: widget.selected == e.key
-                  ? scheme.primary.withValues(alpha: 0.10)
-                  : scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
-              child: InkWell(
-                onTap: () => widget.onSelect(e.key),
-                borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.s5,
-                    vertical: AppSpacing.s5,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
-                    border: Border.all(
-                      color: widget.selected == e.key
-                          ? scheme.primary
-                          : scheme.outline.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(e.value, style: AppTypography.body)),
-                      if (widget.selected == e.key)
-                        Icon(Icons.check, color: scheme.primary, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
