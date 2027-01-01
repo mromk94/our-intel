@@ -475,11 +475,25 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > flag resolution and ADMIN_CORRECTION entries are all audited; admin
 > surface at `/admin/reputation/*`. Prompt defaults priced live: 5/15/20/
 > 5/8/3, mission configurable 10–30.
+>
+> **P04 shipped** (migration 43 `20270202010000_trust_engine` —
+> `TrustAssessment` snapshots + account `trustLabel`/`trustProvisional`
+> mirror). `common/trust.ts` is the versioned scoring model (v1):
+> decayed-evidence rates shrunk toward a 50-prior by
+> obs/(obs+k) confidence, `score=NULL` for unknown (≠ poor), incident
+> caps (single -15 / joint -30), reciprocal-flag dampening, fabrication-
+> only negatives (rejected reports are neutral), configurable label
+> bands via `trust:model` rule. `TrustService` gathers evidence from the
+> ledgers (never points), persists assessments hourly-fresh, and serves
+> `GET /reputation/me/trust` explainability (factors + provisional +
+> APPEAL review path). `leaderboardEligible` rides the assessment for
+> P05 consumers. No authority writes — spec-pinned by absent delegates.
 
 | Prompt | Scope | Depends |
 |---|---|---|
 | **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
 | **03** ✅ | Central points engine + configurable reward rules + anti-farming flags + admin rule/flag/correction surface. | — |
+| **04** ✅ | Trust & quality engine — versioned decayed-evidence scoring, configurable labels, explainability + review path, no-authority invariant. | — |
 | **03** | Civic ranks: config catalogue, evaluation, `RecognitionRecord` writes, rank-change outbox → notification | 02 |
 | **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
 | **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |

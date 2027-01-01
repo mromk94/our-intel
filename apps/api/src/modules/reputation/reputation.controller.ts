@@ -3,12 +3,16 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { ReputationService } from './reputation.service';
+import { TrustService } from './trust.service';
 
 @ApiTags('reputation')
 @ApiBearerAuth()
 @Controller({ path: 'reputation', version: '1' })
 export class ReputationController {
-  constructor(private readonly reputation: ReputationService) {}
+  constructor(
+    private readonly reputation: ReputationService,
+    private readonly trust: TrustService,
+  ) {}
 
   @Get('me')
   @ApiOperation({ summary: 'Your own reputation breakdown (raw category counts — not a public score)' })
@@ -38,5 +42,15 @@ export class ReputationController {
   @ApiOperation({ summary: 'Your point ledger — the signed entries your balance is built from' })
   transactions(@CurrentUser() user: User, @Query('limit') limit?: string) {
     return this.reputation.transactions(user.id, limit ? parseInt(limit, 10) : 50);
+  }
+
+  @Get('me/trust')
+  @ApiOperation({
+    summary:
+      'Your reliability classification — label, score, provisional flag, ' +
+      'plain-language factors and the human review path',
+  })
+  myTrust(@CurrentUser() user: User) {
+    return this.trust.explain(user.id);
   }
 }

@@ -52,6 +52,8 @@ export class ReputationService {
       lifetimeEarned: acc?.lifetimeEarned ?? 0,
       availablePoints: acc?.availablePoints ?? 0,
       trustScore: acc?.trustScore ?? 0,
+      trustLabel: acc?.trustLabel ?? 'New Record',
+      trustProvisional: acc?.trustProvisional ?? true,
       rank: acc?.rank ?? null,
       rankSince: acc?.rankSince ?? null,
       qualifyingReports: acc?.qualifyingReports ?? 0,

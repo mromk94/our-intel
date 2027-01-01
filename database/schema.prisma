@@ -486,6 +486,7 @@ model User {
   reputationRulesSet  ReputationRule[]     @relation("reputation_rule_updated_by")
   reputationFlags     ReputationFlag[]     @relation("reputation_flag_user")
   reputationFlagsResolved ReputationFlag[] @relation("reputation_flag_resolver")
+  trustAssessments    TrustAssessment[]
 
   @@index([status])
   @@map("users")
@@ -1977,6 +1978,10 @@ model ReputationAccount {
   /// Currently spendable/held balance (Σ of all transactions).
   availablePoints       Int       @default(0) @map("available_points")
   trustScore            Int       @default(0) @map("trust_score")
+  /// Latest display label + provisional flag — mirrors the newest
+  /// TrustAssessment for cheap reads; the assessment row is authoritative.
+  trustLabel            String?   @map("trust_label")
+  trustProvisional      Boolean   @default(true) @map("trust_provisional")
   rankId                String?   @map("rank_id") @db.Uuid
   rankSince             DateTime? @map("rank_since") @db.Timestamptz
   qualifyingReports     Int       @default(0) @map("qualifying_reports")
@@ -2029,6 +2034,33 @@ enum ReputationFlagStatus {
   UNDER_REVIEW
   RESOLVED
   DISMISSED
+}
+
+/// Versioned trust assessment snapshot — the explainable history of how a
+/// user's reliability was computed. The model version pins the formula;
+/// `factors` carries the human-readable evidence. Never grants authority.
+model TrustAssessment {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  modelVersion String   @map("model_version")
+  /// 0–100, or NULL when evidence is too thin — unknown ≠ poor.
+  score        Int?
+  label        String
+  /// True while evidence sits below the stability threshold — the
+  /// classification is provisional and clearly marked as such.
+  provisional  Boolean  @default(true)
+  /// Leaderboard eligibility derived at compute time (rank/leaderboard
+  /// consumers read this — never points).
+  leaderboardEligible Boolean @default(false) @map("leaderboard_eligible")
+  /// The evidence the score was computed over:
+  /// {observations, halfLifeDays, factors:[{key,direction,summary}]}
+  factors      Json     @db.JsonB
+  computedAt   DateTime @default(now()) @map("computed_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, computedAt])
+  @@map("trust_assessments")
 }
 
 /// Suspicious-activity flag — a review queue row, NEVER an automatic
