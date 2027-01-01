@@ -2192,6 +2192,88 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
   .oi-civic__rank { font-size: 18px; }
 }
 
+/* Contribution dashboard — personal standing, progress + history. */
+.oi-dash {
+  --oi-civic-accent: var(--oi-accent-primary);
+  display: flex; flex-direction: column; gap: var(--oi-space-4);
+}
+.oi-dash__onboard {
+  padding: var(--oi-space-5);
+  background:
+    radial-gradient(140% 160% at 100% 0%, color-mix(in srgb, var(--oi-civic-accent) 9%, transparent), transparent 60%),
+    var(--oi-surface-raised);
+}
+.oi-dash__onboard-title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; margin: 4px 0 8px; }
+.oi-dash__onboard-body { font-size: 14px; line-height: 1.6; color: var(--oi-text-secondary); margin-bottom: 10px; }
+.oi-dash__hero { padding: var(--oi-space-5); }
+.oi-dash__hero-top { display: flex; align-items: center; gap: 14px; }
+.oi-dash__hero-id { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 2px; }
+.oi-dash__rankname {
+  font-size: 20px; font-weight: 700; letter-spacing: -0.01em;
+  color: var(--oi-civic-accent);
+}
+.oi-dash__points { text-align: right; }
+.oi-dash__points b {
+  display: block; font-size: 24px; font-weight: 700; letter-spacing: -0.02em;
+  color: var(--oi-civic-accent);
+}
+.oi-dash__points span { font-size: 11px; color: var(--oi-text-tertiary); letter-spacing: .04em; text-transform: uppercase; }
+.oi-dash__progress { margin-top: var(--oi-space-4); display: flex; flex-direction: column; gap: 10px; }
+.oi-dash__steps {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px;
+}
+.oi-dash__steps li {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 13px; color: var(--oi-text-secondary);
+}
+.oi-dash__steps li svg { color: var(--oi-text-tertiary); flex-shrink: 0; }
+.oi-dash__steps li.is-met { color: var(--oi-text-primary); }
+.oi-dash__steps li.is-met svg { color: var(--oi-success); }
+.oi-dash__guidance {
+  border-top: 1px solid var(--oi-border-subtle); padding-top: 10px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.oi-dash__guidance b { color: var(--oi-text-primary); font-weight: 600; }
+.oi-dash__grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--oi-space-3);
+}
+.oi-dash__stat {
+  padding: var(--oi-space-3) var(--oi-space-4);
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+}
+.oi-dash__stat svg { margin-bottom: 4px; }
+.oi-dash__stat b { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: var(--oi-text-primary); }
+.oi-dash__stat span { font-size: 11.5px; color: var(--oi-text-tertiary); }
+.oi-dash__distinctions { display: flex; flex-direction: column; gap: var(--oi-space-2); }
+.oi-dash__section { padding: var(--oi-space-4) var(--oi-space-5); }
+.oi-dash__avail {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: var(--oi-space-3);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+}
+.oi-dash__history { display: flex; flex-direction: column; }
+.oi-dash__hrow {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--oi-border-subtle);
+}
+.oi-dash__hrow:last-child { border-bottom: 0; }
+.oi-dash__hrow.is-reversed { opacity: .62; }
+.oi-dash__hmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.oi-dash__hexp { font-size: 11.5px; color: var(--oi-text-tertiary); }
+.oi-dash__hpoints { text-align: right; flex-shrink: 0; display: flex; flex-direction: column; gap: 1px; }
+.oi-dash__hpoints b { font-size: 15px; font-weight: 700; color: var(--oi-text-tertiary); }
+.oi-dash__hpoints b.is-earned { color: var(--oi-civic-accent); }
+@media (max-width: 720px) {
+  .oi-dash__grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .oi-dash__hero-top { flex-wrap: wrap; }
+  .oi-dash__points { margin-left: auto; }
+  .oi-dash__steps { grid-template-columns: 1fr; }
+  .oi-dash__rankname { font-size: 18px; }
+}
+
 /* Civic Charter — article navigation + version history. */
 .oi-charter a, .oi-charter button.oi-charter__link { color: var(--oi-accent-primary); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 .oi-charter a:hover, .oi-charter button.oi-charter__link:hover { text-decoration: underline; }

@@ -62,6 +62,8 @@ const DEFAULT_RANKING: RankingRule = {
 };
 
 const QUALITY_BONUS = new Set(['VALIDATED', 'CORROBORATED', 'CONFIRMED_USEFUL']);
+/** Rank ≤ this notifies once per board per window. */
+const TOP_TIER = 3;
 const COMMUNITY_TYPES = new Set([
   'COMMUNITY_CONTRIBUTION',
   'CIVIC_MISSION_COMPLETED',
@@ -278,6 +280,32 @@ export class LeaderboardsService {
           });
         }
       }
+      // Top-tier placements notify — dedupe key carries the window so a
+      // member is told once per board per period, never on every refresh.
+      const tier = rows.slice(0, TOP_TIER);
+      if (tier.length) {
+        const place = await this.scopeLabel(tx, q.scope, q.scopeId);
+        const boardName = `${q.period === 'ALL_TIME' ? 'all-time' : q.period.toLowerCase()} ${place} board`;
+        for (const [i, [userId]] of tier.entries()) {
+          const rank = i + 1;
+          await tx.outboxEvent.create({
+            data: {
+              aggregateType: 'REPUTATION',
+              aggregateId: userId,
+              eventType: 'reputation.leaderboard_placed',
+              payload: {
+                key: `board:${q.category}:${q.period}:${q.scope}:${q.scopeId ?? 'global'}:${window.start.toISOString()}:${userId}`,
+                audience: 'users',
+                userIds: [userId],
+                title: `Leaderboard: #${rank}`,
+                body: `You reached #${rank} on the ${boardName}.`,
+                targetType: 'USER',
+                targetId: userId,
+              },
+            },
+          });
+        }
+      }
       // Users who dropped off the board entirely lose their stale row.
       await tx.leaderboardEntry.deleteMany({
         where: {
@@ -298,6 +326,21 @@ export class LeaderboardsService {
       });
       return { entries: rows.length, window, durationMs: Date.now() - started };
     });
+  }
+
+  /** Display label for a scope — resolves the real geography name once. */
+  private async scopeLabel(tx: Tx | PrismaService, scope: LeaderboardScope, scopeId?: string) {
+    if (scope === 'GLOBAL' || !scopeId) return 'global';
+    if (scope === 'COUNTRY') {
+      const c = await tx.country.findUnique({ where: { id: scopeId }, select: { name: true } });
+      return c?.name ?? 'country';
+    }
+    if (scope === 'ADMIN_AREA') {
+      const a = await tx.administrativeArea.findUnique({ where: { id: scopeId }, select: { name: true } });
+      return a?.name ?? 'region';
+    }
+    const l = await tx.locality.findUnique({ where: { id: scopeId }, select: { name: true } });
+    return l?.name ?? 'locality';
   }
 
   /** Ensure a fresh-enough snapshot exists for an open window. */

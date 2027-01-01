@@ -4,6 +4,7 @@ import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, User } f
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { BadgesService } from './badges.service';
 import { CivicIdentityService } from './identity.service';
+import { DashboardService } from './dashboard.service';
 import { ChampionsService } from './champions.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationService } from './reputation.service';
@@ -22,7 +23,30 @@ export class ReputationController {
     private readonly leaderboards: LeaderboardsService,
     private readonly champions: ChampionsService,
     private readonly identity: CivicIdentityService,
+    private readonly dashboard: DashboardService,
   ) {}
+
+  // ---- contribution dashboard -----------------------------------------------------
+
+  @Get('dashboard')
+  @ApiOperation({
+    summary:
+      'Your contribution dashboard — standing, next-rank progress, board ' +
+      'positions, validation performance, badges, distinctions, activity + history',
+  })
+  myDashboard(@CurrentUser() user: User) {
+    return this.dashboard.dashboard(user.id);
+  }
+
+  @Get('me/history')
+  @ApiOperation({
+    summary:
+      'Your contribution history — activity, points, outcome, date, ' +
+      'jurisdiction, reward explanation and reversal status',
+  })
+  myHistory(@CurrentUser() user: User, @Query('limit') limit?: string) {
+    return this.dashboard.history(user.id, limit ? parseInt(limit, 10) : 50);
+  }
 
   // ---- civic identity ------------------------------------------------------------
 

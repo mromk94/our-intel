@@ -133,6 +133,15 @@ function makePrisma(over: {
       findMany: jest.fn(async () => runs),
     },
     reputationRule: { findUnique: jest.fn(async () => null) },
+    outboxEvent: {
+      create: jest.fn(async ({ data }: any) => {
+        (tx as any).outbox.push(data);
+      }),
+    },
+    country: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, name: 'Nigeria' })) },
+    administrativeArea: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, name: 'Lagos' })) },
+    locality: { findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, name: 'Lekki' })) },
+    outbox: [] as any[],
   };
   return {
     tx, entries, runs,
@@ -208,6 +217,24 @@ describe('LeaderboardsService', () => {
     const ranks = prisma.entries.sort((a, b) => a.rank - b.rank).map((e) => e.userId);
     // u-y wins on qualifying count (2 > 1); u-z beats u-x on earlier window contribution.
     expect(ranks).toEqual(['u-y', 'u-z', 'u-x']);
+  });
+
+  it('top-tier placements emit one notification event per window', async () => {
+    const prisma = makePrisma({
+      contributions: [contrib('u-a', 25), contrib('u-b', 20), contrib('u-c', 15), contrib('u-d', 10)],
+      firsts: { 'u-a': '2027-01-01', 'u-b': '2027-01-01', 'u-c': '2027-01-01', 'u-d': '2027-01-01' },
+    });
+    const svc = new LeaderboardsService(prisma as never);
+    await svc.compute({ category: 'OVERALL', period: 'MONTHLY', scope: 'COUNTRY', scopeId: 'c-ng' }, at);
+    const events = prisma.tx.outbox as Array<{ eventType: string; aggregateId: string; payload: any }>;
+    const placed = events.filter((e) => e.eventType === 'reputation.leaderboard_placed');
+    expect(placed.map((e) => e.aggregateId).sort()).toEqual(['u-a', 'u-b', 'u-c']);
+    expect(placed[0].payload.title).toBe('Leaderboard: #1');
+    expect(placed[0].payload.body).toContain('Nigeria');
+    // Recompute in the same window → same dedupe keys; the relay collapses.
+    await svc.compute({ category: 'OVERALL', period: 'MONTHLY', scope: 'COUNTRY', scopeId: 'c-ng' }, at);
+    const keys = (prisma.tx.outbox as any[]).map((e) => e.payload.key);
+    expect(new Set(keys).size).toBe(3); // one dedupe key per user per window
   });
 
   it('scope resolution uses server-side contribution geography, not client input', async () => {

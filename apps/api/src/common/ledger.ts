@@ -358,6 +358,9 @@ export async function recordContribution(
     await bumpCounter(tx, input.userId, input.contributionType, 1);
     await touchStreak(tx, input.userId, contribution.createdAt);
     await checkRateSpike(tx, input.userId);
+    if (awardedPoints > 0) {
+      await emitPointsEarned(tx, input.userId, contribution);
+    }
     return { contribution, awarded: awardedPoints !== 0 };
   } catch (e) {
     if ((e as Prisma.PrismaClientKnownRequestError).code === 'P2002') {
@@ -368,6 +371,72 @@ export async function recordContribution(
     }
     throw e;
   }
+}
+
+/**
+ * Milestone rewards notify per event; routine earnings group into one
+ * notification per UTC day — `points:daily:{date}` dedupes at the relay so
+ * a productive day never floods the inbox. Copy stays factual: the event
+ * carries the award amount; the dashboard carries the totals.
+ */
+const MILESTONE_COPY: Partial<Record<ContributionType, (pts: number) => { title: string; body: string }>> = {
+  REPORT_VALIDATED: (p) => ({
+    title: 'Report validated',
+    body: `Your report was independently validated — +${p} Intel Points.`,
+  }),
+  REPORT_CORROBORATED: (p) => ({
+    title: 'Report corroborated',
+    body: `Another member independently corroborated your report — +${p} Intel Points.`,
+  }),
+  REPORT_CONFIRMED_USEFUL: (p) => ({
+    title: 'Report marked useful',
+    body: `Your report was confirmed useful — +${p} Intel Points.`,
+  }),
+  VALIDATION_CONFIRMED: (p) => ({
+    title: 'Validation confirmed accurate',
+    body: `Your validation of a report was confirmed accurate — +${p} Intel Points.`,
+  }),
+  CORRECTION_ACCEPTED: (p) => ({
+    title: 'Correction accepted',
+    body: `Your correction was accepted — +${p} Intel Points.`,
+  }),
+  CIVIC_MISSION_COMPLETED: (p) => ({
+    title: 'Mission approved',
+    body: `Your civic mission contribution was approved — +${p} Intel Points.`,
+  }),
+  COMMUNITY_MILESTONE: (p) => ({
+    title: 'Community milestone',
+    body: `You reached a community milestone — +${p} Intel Points.`,
+  }),
+};
+
+async function emitPointsEarned(tx: Tx, userId: string, c: CivicContribution) {
+  const milestone = MILESTONE_COPY[c.contributionType];
+  const day = c.createdAt.toISOString().slice(0, 10);
+  const copy = milestone
+    ? milestone(c.awardedPoints)
+    : {
+        title: 'Intel Points earned',
+        body: `Your contribution earned +${c.awardedPoints} Intel Points. Rewards are grouped — see your dashboard for the full record.`,
+      };
+  await tx.outboxEvent.create({
+    data: {
+      aggregateType: 'REPUTATION',
+      aggregateId: userId,
+      eventType: 'reputation.points_earned',
+      payload: {
+        key: milestone
+          ? `milestone:${c.id}`
+          : `points:daily:${day}`,
+        audience: 'users',
+        userIds: [userId],
+        title: copy.title,
+        body: copy.body,
+        targetType: 'USER',
+        targetId: userId,
+      },
+    },
+  });
 }
 
 /** Velocity signal — contributions in the last hour over threshold → flag. */

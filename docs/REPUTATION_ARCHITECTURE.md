@@ -578,6 +578,23 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `/profile` (owner prefs editor + frame picker) and `/u/[handle]`
 > (public, pref-shaped); rank emblem chip rides the hero.
 
+> **P10 shipped** (no schema change). `DashboardService` composes the
+> member's working view: rank + trust + points, next-rank progress with
+> per-criterion `nextSteps` guidance (informative, never volume-baiting),
+> latest local/national/global board positions, validation performance,
+> badge shelf + available-not-earned badges with their own check
+> progress, active distinctions, and an enriched chronological
+> contribution history (activity, points, outcome, date, jurisdiction,
+> reward explanation, reversal status — no fraud internals). `member.isNew`
+> drives a newcomer onboarding state. Reward notifications ride the
+> outbox: `reputation.points_earned` (milestone types per-event; routine
+> types day-bucketed so the relay collapses to 1/day) and
+> `reputation.leaderboard_placed` (top-3 per board per window, deduped
+> per user+window). Routes: `GET /reputation/dashboard`,
+> `GET /reputation/me/history`. Web: `/dashboard` page (progress hero,
+> standing grid, distinctions, badge collection, history, onboarding
+> empty state) + rail nav entry.
+
 | Prompt | Scope | Depends |
 |---|---|---|
 | **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
@@ -588,11 +605,12 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **07** ✅ | Leaderboards: snapshot engine (geo scopes × periods × 7 categories), versioned ranking + configurable tie-breakers, integrity + opt-out gates, identity masking, paginated reads + position lookup, admin compute/journal. | 02 |
 | **08** ✅ | Champion titles: `DistinctionTitle`/`ChampionTerm` lifecycle (UPCOMING→ACTIVE→COMPLETED→HISTORICAL/REVOKED), windowed jurisdictional selection with standing gates, immutable terms + ranking snapshots, audited manual grants, public wall + `/champions` page. | 04,07 |
 | **09** ✅ | Civic identity: aggregated portrait service, display prefs (points/badges/stats/distinctions/boards + per-badge hiding + frame), rank-configured benefits (display-only), `/users/:handle/civic` profile extension, shared `CivicIdentity` card + hero emblem on both profile surfaces. | 03–08 |
-| **09+** | Remaining surfaces: leaderboard page, badge catalogue page, nav entries, notification rendering polish | 09 |
-| **10** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
-| **11** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,10 |
-| **12** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
-| **13** | Security audit + production gate + monitoring + deployment doc | all |
+| **09+** | Remaining surfaces: leaderboard page, badge catalogue page, notification rendering polish | 09 |
+| **10** ✅ | Personal dashboard: aggregated standing/progress/positions/badges/distinctions/activity, enriched contribution history, newcomer onboarding, points + top-tier outbox notifications (day-bucketed/window-deduped), `/dashboard` page + nav. | 02–09 |
+| **11** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **12** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,11 |
+| **13** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
+| **14** | Security audit + production gate + monitoring + deployment doc | all |
 
 **Ordering rationale**: the ledger and points engine are the foundation
 everything reads; ranks/badges/leaderboards are independent of each

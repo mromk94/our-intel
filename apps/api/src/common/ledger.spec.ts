@@ -26,6 +26,7 @@ class P2002 extends Error {
 function makeTx() {
   const contributions: any[] = [];
   const transactions: any[] = [];
+  const outbox: any[] = [];
   const accounts = new Map<string, any>();
   let seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
@@ -81,6 +82,9 @@ function makeTx() {
     reputationFlag: {
       upsert: jest.fn(async ({ where, create }: any) => ({ ...create, id: `flag-${where.dedupeKey}` })),
     },
+    outboxEvent: {
+      create: jest.fn(async ({ data }: any) => { outbox.push(data); }),
+    },
     intelReport: {
       findFirst: jest.fn(async () => null),
     },
@@ -120,6 +124,7 @@ function makeTx() {
       update: jest.fn(async ({ where, data }: any) => applyIncrements(accounts.get(where.userId), data)),
       get: (userId: string) => accounts.get(userId),
     },
+    outbox,
   };
   return tx;
 }
@@ -151,6 +156,48 @@ describe('civic reputation ledger', () => {
     expect(acc.lifetimeEarned).toBe(POINTS_RULES.REPORT_SUBMITTED);
     expect(acc.qualifyingReports).toBe(1);
     expect(acc.currentStreak).toBe(1);
+  });
+
+  it('awarded milestones emit a per-event points_earned; routine awards are day-bucketed', async () => {
+    const tx = makeTx();
+    // Routine type → one notification key per day regardless of event count.
+    await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_SUBMITTED',
+      sourceType: 'intel_report', sourceId: 'r-1',
+      idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', 'r-1'),
+    });
+    await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_SUBMITTED',
+      sourceType: 'intel_report', sourceId: 'r-2',
+      idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', 'r-2'),
+    });
+    // Milestone type → one key per event.
+    await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_VALIDATED',
+      sourceType: 'intel_report', sourceId: 'r-1', quality: 'VALIDATED',
+      idempotencyKey: contributionKey('REPORT_VALIDATED', 'intel_report', 'r-1'),
+    });
+    const events = tx.outbox.filter((e: any) => e.eventType === 'reputation.points_earned');
+    expect(events).toHaveLength(3);
+    const keys = events.map((e: any) => e.payload.key);
+    expect(keys.filter((k: string) => k.startsWith('points:daily:'))).toHaveLength(2);
+    expect(keys.filter((k: string) => k.startsWith('milestone:'))).toHaveLength(1);
+    // The relay dedupes on key+user — the two routine events collapse to one
+    // notification per day; the milestone keeps its own identity.
+    expect(events[0].aggregateId).toBe('u-1');
+    expect(events[0].payload.userIds).toEqual(['u-1']);
+  });
+
+  it('zero-award contributions emit no points event', async () => {
+    const tx = makeTx();
+    // REPORT_VALIDATED requires VALIDATED/HIGH_QUALITY — QUALIFIED fails the
+    // quality gate, prices at 0, and must not notify.
+    await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_VALIDATED',
+      sourceType: 'intel_report', sourceId: 'r-1',
+      idempotencyKey: contributionKey('REPORT_VALIDATED', 'intel_report', 'r-1'),
+    });
+    expect(tx.outbox.filter((e: any) => e.eventType === 'reputation.points_earned')).toHaveLength(0);
   });
 
   it('rejects duplicate delivery — same idempotencyKey posts once', async () => {
