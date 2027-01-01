@@ -27,6 +27,7 @@ function makeTx() {
   const contributions: any[] = [];
   const transactions: any[] = [];
   const outbox: any[] = [];
+  const holds: any[] = [];
   const accounts = new Map<string, any>();
   let seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
@@ -78,7 +79,13 @@ function makeTx() {
         applyIncrements(contributions.find((c) => c.id === where.id), data)),
       rows: contributions,
     },
-    reputationRule: { findMany: jest.fn(async () => []) },
+    reputationRule: {
+      findMany: jest.fn(async () => []),
+      findUnique: jest.fn(async () => null),
+    },
+    rewardHold: {
+      create: jest.fn(async ({ data }: any) => { holds.push(data); return data; }),
+    },
     reputationFlag: {
       upsert: jest.fn(async ({ where, create }: any) => ({ ...create, id: `flag-${where.dedupeKey}` })),
     },
@@ -122,6 +129,8 @@ function makeTx() {
         return accounts.get(where.userId);
       }),
       update: jest.fn(async ({ where, data }: any) => applyIncrements(accounts.get(where.userId), data)),
+      findUnique: jest.fn(async ({ where }: any) => accounts.get(where.userId) ?? null),
+      updateMany: jest.fn(async ({ where, data }: any) => applyIncrements(accounts.get(where.userId), data)),
       get: (userId: string) => accounts.get(userId),
     },
     outbox,
@@ -311,6 +320,30 @@ describe('civic reputation ledger', () => {
     const again = await reverseForSource(tx, { sourceType: 'intel_report', sourceId: 'r-1', reason: 'x' });
     expect(again).toBe(0);
     expect(tx.intelPointTransaction.rows).toHaveLength(2); // EARNED + REVERSAL only
+  });
+
+  it('integrity hold defers the award into a RewardHold — no EARNED, no points', async () => {
+    const tx = makeTx();
+    // Pre-existing account under watch.
+    const acc = await tx.reputationAccount.upsert({ where: { userId: 'u-1' } });
+    acc.integrityHold = true;
+    const { contribution, awarded } = await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_SUBMITTED',
+      sourceType: 'intel_report', sourceId: 'r-1',
+      idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', 'r-1'),
+    });
+    expect(awarded).toBe(false);
+    expect(contribution.awardedPoints).toBe(0);
+    expect((contribution.metadata as { capNote?: string }).capNote).toBe('integrity_hold');
+    expect(tx.intelPointTransaction.rows).toHaveLength(0);
+    expect(tx.rewardHold.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          contributionId: contribution.id, userId: 'u-1',
+          points: POINTS_RULES.REPORT_SUBMITTED,
+        }),
+      }),
+    );
   });
 
   it('REJECTED quality evaluates to zero — row lands, no transaction', async () => {

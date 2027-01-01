@@ -104,6 +104,8 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'campaign.milestone': (e) => this.onReputation(e),
       'campaign.awarded': (e) => this.onReputation(e),
       'campaign.completed': (e) => this.onReputation(e),
+      'integrity.violation': (e) => this.onReputation(e),
+      'integrity.appeal_decision': (e) => this.onReputation(e),
     };
   }
 

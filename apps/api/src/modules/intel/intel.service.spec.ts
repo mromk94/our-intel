@@ -34,6 +34,7 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
       })),
       update: jest.fn(async ({ data }: any) => data),
       updateMany: jest.fn(),
+      findUnique: jest.fn(async () => null),
     },
   };
   return {

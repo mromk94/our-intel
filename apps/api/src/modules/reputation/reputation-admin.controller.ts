@@ -17,6 +17,7 @@ import type { RewardRule } from '../../common/ledger';
 import type { StandingCriteria } from '../../common/standing';
 import { BadgesService } from './badges.service';
 import { CampaignsService } from './campaigns.service';
+import { IntegrityService } from './integrity.service';
 import { ChampionsService } from './champions.service';
 import { HeritageService } from './heritage.service';
 import { LeaderboardsService } from './leaderboards.service';
@@ -40,6 +41,7 @@ export class ReputationAdminController {
     private readonly champions: ChampionsService,
     private readonly heritage: HeritageService,
     private readonly campaigns: CampaignsService,
+    private readonly integrity: IntegrityService,
   ) {}
 
   @Get('rules')
@@ -466,5 +468,117 @@ export class ReputationAdminController {
   @ApiOperation({ summary: 'Clock sweep — SCHEDULED→ACTIVE, ACTIVE→COMPLETED with awards (scheduled-job entry point)' })
   campaignSweep() {
     return this.campaigns.sweep();
+  }
+
+  // ---- integrity engine ---------------------------------------------------------
+
+  @Get('integrity/signals')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Automated signal queue enriched with each account\u2019s current risk level — advisory only' })
+  integritySignals(@Query('status') status?: string) {
+    return this.integrity.listSignals(status);
+  }
+
+  @Post('integrity/scan')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Run all detectors over recent platform data — flags only, never punishment' })
+  integrityScan() {
+    return this.integrity.scan();
+  }
+
+  @Post('integrity/assess/:userId')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Compute + persist a user\u2019s integrity assessment (updates the deferred-award gate)' })
+  integrityAssess(@Param('userId') userId: string) {
+    return this.integrity.assess(userId);
+  }
+
+  @Get('integrity/assessments/:userId')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Versioned risk-assessment history for one account' })
+  integrityAssessmentHistory(@Param('userId') userId: string) {
+    return this.integrity.assessmentHistory(userId);
+  }
+
+  @Get('integrity/holds')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Deferred reward queue — awards waiting for review or auto-release' })
+  integrityHolds(@Query('status') status?: string) {
+    return this.integrity.listHolds(status);
+  }
+
+  @Post('integrity/holds/:id/release')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Release a deferred award — posts the held points idempotently (audited)' })
+  integrityRelease(@CurrentUser() admin: User, @Param('id') id: string) {
+    return this.integrity.releaseHold(admin, id);
+  }
+
+  @Post('integrity/holds/:id/deny')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Deny a deferred award — the points never post (audited, note required)' })
+  integrityDeny(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { note?: string }) {
+    return this.integrity.denyHold(admin, id, dto.note ?? '');
+  }
+
+  @Post('integrity/holds/sweep')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Auto-release every hold past its release deadline (scheduled-job entry point)' })
+  integrityHoldSweep() {
+    return this.integrity.sweepHolds();
+  }
+
+  @Get('integrity/violations')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Confirmed violations — the human-decision layer, incl. appeal outcomes' })
+  integrityViolations(@Query('state') state?: string) {
+    return this.integrity.listViolations(state);
+  }
+
+  @Post('integrity/violations')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Confirm a violation — the only path from signal to consequence. Applies ' +
+      'compensating reversals, resolves matching flags, notifies the member, ' +
+      'recalculates trust + rank (audited)',
+  })
+  integrityConfirm(@CurrentUser() admin: User, @Body() dto: {
+    userId: string; kind: string; note: string; severity?: string;
+    contributionIds?: string[]; flagIds?: string[];
+  }) {
+    return this.integrity.confirmViolation(admin, dto);
+  }
+
+  @Get('integrity/appeals')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Integrity appeals awaiting independent decision' })
+  integrityAppeals(@Query('status') status?: string) {
+    return this.integrity.listAppeals(status);
+  }
+
+  @Post('integrity/appeals/:id/decide')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Decide an integrity appeal — OVERTURNED restores reversed points via compensating entry (audited)' })
+  integrityDecide(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { outcome?: string; note?: string }) {
+    const outcome = dto.outcome?.toUpperCase();
+    if (outcome !== 'UPHELD' && outcome !== 'OVERTURNED' && outcome !== 'MODIFIED') {
+      throw new ForbiddenException('outcome must be UPHELD, OVERTURNED or MODIFIED');
+    }
+    return this.integrity.decideAppeal(admin, id, outcome, dto.note ?? '');
+  }
+
+  @Get('integrity/config')
+  @Roles(...MODERATION, 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Detector thresholds + scoring weights (integrity:scoring rule, merged over defaults)' })
+  integrityConfig() {
+    return this.integrity.config();
+  }
+
+  @Put('integrity/config')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Update detector thresholds / scoring weights (audited)' })
+  integrityConfigUpdate(@CurrentUser() admin: User, @Body() dto: Record<string, unknown>) {
+    return this.integrity.updateConfig(admin, dto as never);
   }
 }

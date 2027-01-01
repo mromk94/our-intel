@@ -316,6 +316,19 @@ export async function recordContribution(
     }
   }
 
+  // Delayed confirmation — while the account sits under integrity watch,
+  // the computed award defers into a RewardHold instead of posting.
+  // Points are postponed pending review, never silently confiscated.
+  let holdDeferred = 0;
+  if (awardedPoints > 0) {
+    const account = await tx.reputationAccount.findUnique({ where: { userId: input.userId } });
+    if (account?.integrityHold) {
+      holdDeferred = awardedPoints;
+      awardedPoints = 0;
+      capNote = 'integrity_hold';
+    }
+  }
+
   const metaObj: Record<string, unknown> = {
     ...(typeof input.metadata === 'object' && input.metadata !== null ? input.metadata : {}),
     ...(capNote ? { capNote } : {}),
@@ -344,6 +357,21 @@ export async function recordContribution(
         evaluatedAt: new Date(),
       },
     });
+    if (holdDeferred > 0) {
+      // releaseAt from integrity:scoring (default 7 days) — holds are
+      // never indefinite; the sweep auto-releases.
+      const holdRule = await tx.reputationRule.findUnique({ where: { key: 'integrity:scoring' } });
+      const days = (holdRule?.value as { holdReleaseDays?: number } | null)?.holdReleaseDays ?? 7;
+      await tx.rewardHold.create({
+        data: {
+          contributionId: contribution.id,
+          userId: input.userId,
+          points: holdDeferred,
+          reason: 'integrity watch — deferred confirmation',
+          releaseAt: new Date(Date.now() + days * 86_400_000),
+        },
+      });
+    }
     if (awardedPoints !== 0) {
       await postTransaction(tx, {
         userId: input.userId,

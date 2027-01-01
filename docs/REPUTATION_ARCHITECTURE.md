@@ -635,6 +635,31 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `admin/reputation/campaigns/*` (CRUD, transition, compute, sweep) —
 > TRUST_SAFETY, audited. Web: `/campaigns` page (live/upcoming cards,
 > expandable standings + winners, archive) + rail nav.
+>
+> **P13 shipped** (migration 52 `20270209000000_integrity_engine` —
+> `IntegrityAssessment` (versioned risk rollup), `IntegrityViolation`
+> (CONFIRMED→APPEALED→UPHELD/OVERTURNED, permanent record),
+> `RewardHold` (HELD→RELEASED/DENIED deferred awards), `Appeal
+> .integrityViolationId`, `ReputationAccount.integrityHold`, five new
+> `ReputationFlagType` values). `IntegrityService`: configurable
+> `integrity:scoring` rule (weights, level thresholds, detector
+> thresholds); `scan()` runs six detectors over platform data —
+> identical-content hashing, sustained mutual-validation pairs,
+> reversal-ratio residue, campaign-window bursts, zero-award volume,
+> anomalous admin corrections — producing deduped OPEN flags only.
+> `assess()` rolls weighted signals + reversal residue into
+> CLEAR/REVIEW/WATCH/RESTRICTED and gates `integrityHold`; while held,
+> `recordContribution` defers computed awards into holds with a release
+> deadline (auto-release via `sweepHolds`). `confirmViolation()` is the
+> only path from signal to consequence — compensating REVERSALs (never
+> edits), flag resolution, plain-language notification, trust + rank
+> recompute. Appeals mint `OI-A-` refs; OVERTURNED restores points via
+> compensating ADJUSTMENT and keeps every ledger row. Routes: user
+> `GET /reputation/integrity/me`, `POST /reputation/integrity/appeals`;
+> admin `admin/reputation/integrity/*` (signals, scan, assess, holds,
+> violations, appeals, config) — MODERATION read, TRUST_SAFETY write,
+> all audited. Web: `/integrity` standing page (level hero, deferred
+> rewards, review decisions, appeal composer) + rail nav.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -650,7 +675,7 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **10** ✅ | Personal dashboard: aggregated standing/progress/positions/badges/distinctions/activity, enriched contribution history, newcomer onboarding, points + top-tier outbox notifications (day-bucketed/window-deduped), `/dashboard` page + nav. | 02–09 |
 | **11** ✅ | Civic Heritage Programme: 6 configurable programmes, reviewed country localizations + neutral fallback + motif denylist, safety-noted missions with immutable completions, collective milestones (qualifying rows only), audited spotlights, `/heritage` discovery page. | 02,06 |
 | **12** ✅ | Civic seasons & campaigns: 7 configurable types, guarded lifecycle (DRAFT→SCHEDULED→ACTIVE→PAUSED/COMPLETED/CANCELLED), qualifying-event scoring ×multiplier, eligibility + integrity gates, winners archive + campaign badges, started/milestone/awarded/completed notifications, `/campaigns` page. | 02,06 |
-| **12+** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **12+** ✅ | Integrity engine: 6 configurable detectors → deduped advisory flags, weighted risk rollup (CLEAR→RESTRICTED) + deferred-award holds with auto-release, human-confirmed violations with compensating reversals + trust/rank recalc, appeal loop restoring via compensating entries, admin review surface + `/integrity` member page. | 02,04 |
 | **13** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,12 |
 | **14** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
 | **15** | Security audit + production gate + monitoring + deployment doc | all |

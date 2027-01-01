@@ -45,6 +45,7 @@ function makeSvc(report: unknown = { authorId: 'a1', lifecycle: 'PUBLISHED' }) {
       })),
       update: jest.fn(async ({ data }: any) => data),
       updateMany: jest.fn(),
+      findUnique: jest.fn(async () => null),
     },
   };
   return { svc: new InteractionsService(prisma as never), prisma };

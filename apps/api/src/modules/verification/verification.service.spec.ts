@@ -49,6 +49,7 @@ describe('VerificationService', () => {
       })),
       update: jest.fn(async ({ data }: any) => data),
       updateMany: jest.fn(),
+      findUnique: jest.fn(async () => null),
     },
       ...overrides,
     };

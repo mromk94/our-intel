@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { BadgesService } from './badges.service';
 import { CivicIdentityService } from './identity.service';
 import { DashboardService } from './dashboard.service';
+import { IntegrityService } from './integrity.service';
 import { ChampionsService } from './champions.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationService } from './reputation.service';
@@ -24,7 +25,30 @@ export class ReputationController {
     private readonly champions: ChampionsService,
     private readonly identity: CivicIdentityService,
     private readonly dashboard: DashboardService,
+    private readonly integrity: IntegrityService,
   ) {}
+
+  // ---- integrity standing + appeals --------------------------------------------
+
+  @Get('integrity/me')
+  @ApiOperation({
+    summary:
+      'Your integrity standing — risk level, deferred rewards, appealable ' +
+      'violations and appeal history (no detector internals)',
+  })
+  myIntegrity(@CurrentUser() user: User) {
+    return this.integrity.myStatus(user.id);
+  }
+
+  @Post('integrity/appeals')
+  @ApiOperation({
+    summary:
+      'Appeal a confirmed reputation violation — one appeal per violation, ' +
+      'decided by an independent reviewer',
+  })
+  appealViolation(@CurrentUser() user: User, @Body() dto: { violationId: string; body: string }) {
+    return this.integrity.appeal(user.id, dto.violationId, dto.body ?? '');
+  }
 
   // ---- contribution dashboard -----------------------------------------------------
 

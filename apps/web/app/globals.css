@@ -2410,6 +2410,46 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
 }
 @media (max-width: 720px) { .oi-camp__grid { grid-template-columns: 1fr; } }
 
+/* Integrity standing — level hero, deferred rewards, review decisions, appeals. */
+.oi-int__hero {
+  padding: var(--oi-space-4) var(--oi-space-5);
+  margin-bottom: var(--oi-space-4);
+}
+.oi-int__hero svg { color: var(--oi-accent-primary); flex-shrink: 0; }
+.oi-int__hero.is-watch, .oi-int__hero.is-restricted {
+  border-color: color-mix(in srgb, var(--oi-warning, #c8a04a) 45%, transparent);
+}
+.oi-int__hero.is-watch svg, .oi-int__hero.is-restricted svg { color: var(--oi-warning, #c8a04a); }
+.oi-int__section { padding: var(--oi-space-4) var(--oi-space-5); margin-bottom: var(--oi-space-4); }
+.oi-int__hold {
+  display: flex; align-items: center; gap: 10px;
+  padding: var(--oi-space-3);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+}
+.oi-int__hold svg { color: var(--oi-text-tertiary); flex-shrink: 0; }
+.oi-int__vio {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: var(--oi-space-3);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+}
+.oi-int__state {
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--oi-border-subtle); color: var(--oi-text-tertiary);
+}
+.oi-int__state.is-overturned { color: var(--oi-success); }
+.oi-int__state.is-upheld { color: var(--oi-text-secondary); }
+.oi-int__state.is-appealed { color: var(--oi-accent-primary); }
+.oi-int__appealbox {
+  width: 100%; resize: vertical;
+  font: inherit; font-size: 13px; line-height: 1.5;
+  padding: var(--oi-space-3);
+  color: var(--oi-text-primary); background: var(--oi-surface-primary);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+}
+.oi-int__appealbox:focus-visible { outline: 2px solid var(--oi-accent-primary); outline-offset: 1px; }
+.oi-int__note { color: var(--oi-accent-primary); }
+
 /* Civic Charter — article navigation + version history. */
 .oi-charter a, .oi-charter button.oi-charter__link { color: var(--oi-accent-primary); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 .oi-charter a:hover, .oi-charter button.oi-charter__link:hover { text-decoration: underline; }

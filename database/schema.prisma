@@ -508,6 +508,13 @@ model User {
   campaignEntries     CampaignEntry[]
   campaignAwards      CampaignAward[]
 
+  // Integrity — assessments, confirmed violations, deferred rewards.
+  integrityAssessments  IntegrityAssessment[]
+  integrityViolations   IntegrityViolation[]  @relation("violation_subject")
+  violationsConfirmed   IntegrityViolation[]  @relation("violation_confirmer")
+  rewardHolds           RewardHold[]          @relation("hold_subject")
+  holdsDecided          RewardHold[]          @relation("hold_decider")
+
   @@index([status])
   @@map("users")
 }
@@ -547,9 +554,14 @@ model Appeal {
   decidedAt    DateTime?    @map("decided_at") @db.Timestamptz
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
 
+  /// Integrity appeals — links the filing to the confirmed violation
+  /// being challenged (nullable: moderation appeals carry actionId).
+  integrityViolationId String?      @unique @map("integrity_violation_id") @db.Uuid
+
   user      User              @relation("appellant", fields: [userId], references: [id], onDelete: Cascade)
   decidedBy User?             @relation("appeal_decider", fields: [decisionById], references: [id], onDelete: SetNull)
   action    ModerationAction? @relation(fields: [actionId], references: [id], onDelete: SetNull)
+  integrityViolation IntegrityViolation? @relation(fields: [integrityViolationId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@map("appeals")
@@ -1937,6 +1949,9 @@ model CivicContribution {
   adminArea AdministrativeArea?    @relation(fields: [adminAreaId], references: [id])
   locality  Locality?              @relation(fields: [localityId], references: [id])
   points    IntelPointTransaction[]
+  /// Delayed-confirmation hold — set when the account is under
+  /// integrity watch; release posts the deferred award.
+  rewardHold RewardHold?
 
   @@index([userId, createdAt])
   @@index([sourceType, sourceId])
@@ -2401,6 +2416,10 @@ model ReputationAccount {
   hiddenBadgeKeys       String[]  @default([]) @map("hidden_badge_keys")
   /// Member-chosen cosmetic frame (must be one the rank benefits unlock).
   selectedFrame         String?   @map("selected_frame")
+  /// Integrity gate — set when the latest assessment is WATCH+; new
+  /// awards are deferred into RewardHold until review or auto-release.
+  /// Points are delayed, never silently confiscated.
+  integrityHold         Boolean   @default(false) @map("integrity_hold")
   version               Int       @default(0)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -2435,6 +2454,18 @@ enum ReputationFlagType {
   DUPLICATE_SUBMISSION
   /// Repeated rewards against one source — streak abuse signal.
   SOURCE_CAP_TRIP
+  /// Same (validator, author) pair repeatedly confirming each other —
+  /// a sustained relationship, not a one-off reciprocal hit.
+  REPEATED_RELATIONSHIP
+  /// A user's awards are being reversed repeatedly — farming residue.
+  REVERSAL_PATTERN
+  /// Burst qualifying activity suspiciously inside campaign windows.
+  CAMPAIGN_ABUSE
+  /// Repeated contributions that earn nothing — volume farming.
+  LOW_QUALITY_PATTERN
+  /// Anomalous administrative corrections on one account — audit signal
+  /// for admin point manipulation, reviewed like any other flag.
+  ADMIN_MANIPULATION
   /// Anything else a reviewer or detector wants surfaced.
   OTHER
 }
@@ -2495,6 +2526,114 @@ model ReputationFlag {
   @@index([userId, status])
   @@index([flagType, status])
   @@map("reputation_flags")
+}
+
+/// Integrity risk level — derived classification, never authority.
+/// CLEAR/REVIEW need no action; WATCH defers rewards into holds;
+/// RESTRICTED additionally gates leaderboard/campaign ranking.
+enum IntegrityLevel {
+  CLEAR
+  REVIEW
+  WATCH
+  RESTRICTED
+}
+
+/// A confirmed violation — HUMAN-CONFIRMED only; signals never graduate
+/// on their own. The record is permanent even when OVERTURNED on appeal.
+enum IntegrityViolationState {
+  CONFIRMED
+  APPEALED
+  UPHELD
+  OVERTURNED
+}
+
+enum RewardHoldStatus {
+  /// Award deferred pending review or auto-release.
+  HELD
+  /// Released — the deferred points posted normally.
+  RELEASED
+  /// Confirmed abusive — the deferred points never post.
+  DENIED
+}
+
+/// Versioned integrity-risk snapshot — the explainable history of how an
+/// account's manipulation risk was computed, mirroring TrustAssessment.
+/// Factors carry human-readable evidence; thresholds live in the
+/// `integrity:scoring` reputation rule. Never grants authority.
+model IntegrityAssessment {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  modelVersion String         @map("model_version")
+  /// 0–100 composite risk score from weighted signals.
+  riskScore    Int            @map("risk_score")
+  level        IntegrityLevel
+  /// True while evidence is thin — provisional ≠ convicted.
+  provisional  Boolean        @default(true)
+  /// {signals:[{type,weight,count}], reversalRatio, factors:[{key,summary}]}
+  factors      Json           @db.JsonB
+  computedAt   DateTime       @default(now()) @map("computed_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, computedAt])
+  @@map("integrity_assessments")
+}
+
+/// A confirmed integrity violation — the permanent human-decision layer
+/// between automated signals and consequences. Confirming applies
+/// compensating reversals for the listed contributions; appeals can
+/// overturn (points restored via compensating entry, record kept).
+model IntegrityViolation {
+  id              String                  @id @default(uuid()) @db.Uuid
+  userId          String                  @map("user_id") @db.Uuid
+  /// The signal class that matured into this violation.
+  kind            ReputationFlagType
+  /// LOW | MEDIUM | HIGH | CRITICAL — reviewer judgment, not auto-derived.
+  severity        String                  @default("MEDIUM")
+  /// What the reviewer confirmed — flag ids, contribution ids, notes.
+  evidence        Json                    @db.JsonB
+  /// Contribution ids whose awards were reversed on confirmation.
+  contributionIds Json                    @map("contribution_ids")
+  pointsReversed  Int                     @default(0) @map("points_reversed")
+  state           IntegrityViolationState @default(CONFIRMED)
+  /// Reviewer's public-safe rationale — required at confirmation.
+  note            String?
+  confirmedById   String                  @map("confirmed_by_id") @db.Uuid
+  confirmedAt     DateTime                @default(now()) @map("confirmed_at") @db.Timestamptz
+
+  user        User   @relation("violation_subject", fields: [userId], references: [id], onDelete: Cascade)
+  confirmedBy User   @relation("violation_confirmer", fields: [confirmedById], references: [id])
+  appeal      Appeal?
+
+  @@index([userId, state])
+  @@index([kind, state])
+  @@map("integrity_violations")
+}
+
+/// Delayed reward confirmation — when an account sits under integrity
+/// watch, computed awards are deferred here instead of posting. Release
+/// posts the deferred EARNED transaction idempotently; denial keeps the
+/// contribution's award at zero. Auto-release applies after releaseAt.
+model RewardHold {
+  id             String           @id @default(uuid()) @db.Uuid
+  contributionId String           @unique @map("contribution_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  /// The award that would have posted.
+  points         Int
+  reason         String
+  status         RewardHoldStatus @default(HELD)
+  /// Automatic release deadline — holds are never indefinite.
+  releaseAt      DateTime?        @map("release_at") @db.Timestamptz
+  decidedById    String?          @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?        @map("decided_at") @db.Timestamptz
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  contribution CivicContribution @relation(fields: [contributionId], references: [id], onDelete: Cascade)
+  user         User              @relation("hold_subject", fields: [userId], references: [id], onDelete: Cascade)
+  decidedBy    User?             @relation("hold_decider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, releaseAt])
+  @@map("reward_holds")
 }
 
 /// Diplomatic access control — per-country policy gating who may reach that
