@@ -180,7 +180,7 @@ describe('LeaderboardsService', () => {
 
   it('refuses compute for a period disabled by leaderboard:periods config', async () => {
     const prisma = makePrisma({});
-    (prisma.reputationRule.findUnique as jest.Mock).mockImplementation(
+    (prisma.tx.reputationRule.findUnique as jest.Mock).mockImplementation(
       async ({ where }: any) =>
         where.key === 'leaderboard:periods' ? { value: { DAILY: false } } : null,
     );

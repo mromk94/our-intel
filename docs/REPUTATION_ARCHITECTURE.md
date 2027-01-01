@@ -690,6 +690,28 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > appeals, analytics, audit — writes rendered only for roles that
 > can perform them. Sheriffs and Community Champions gain no admin
 > access (recognition ≠ authority holds).
+>
+> **P15 shipped** — the public recognition archive. `ArchiveService`
+> + `@Public() GET /reputation/archive/*` (token-optional):
+> `jurisdictions` (countries holding archived recognition),
+> `champions` (current + previous per jurisdiction — honours
+> visibility gates), `board` (public snapshots — opt-out + identity
+> masking + integrity + visibility gates inherited from the live
+> read path), `ranks` (aggregate distribution: current + all-time
+> holders per public rank), `milestones`, `campaigns` (immutable
+> winners archive), `heritage` (spotlights + mission completion
+> counts), `badges` + `badges/:key/holders` (issue dates preserved),
+> `explained` (transparency copy — public reward rates, rank/champion
+> mechanics, review path, never-published list — detector internals
+> are structurally excluded, spec-pinned). Consistency doctrine: the
+> archive **delegates** to the same services/tables the live surfaces
+> use — no second copy, no drift; completed terms/awards/campaigns
+> remain immutable (audited corrections are the only change path).
+> Web: `/archive` page — champions wall with jurisdiction picker,
+> tabbed boards (contributors/validators/rising), accent-driven rank
+> distribution bars, seasonal winners, milestone record, heritage
+> spotlights, badge holder drill-down, and the full transparency
+> section — + rail nav entry.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -707,7 +729,8 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **12** ✅ | Civic seasons & campaigns: 7 configurable types, guarded lifecycle (DRAFT→SCHEDULED→ACTIVE→PAUSED/COMPLETED/CANCELLED), qualifying-event scoring ×multiplier, eligibility + integrity gates, winners archive + campaign badges, started/milestone/awarded/completed notifications, `/campaigns` page. | 02,06 |
 | **12+** ✅ | Integrity engine: 6 configurable detectors → deduped advisory flags, weighted risk rollup (CLEAR→RESTRICTED) + deferred-award holds with auto-release, human-confirmed violations with compensating reversals + trust/rank recalc, appeal loop restoring via compensating entries, admin review surface + `/integrity` member page. | 02,04 |
 | **13** ✅ | Admin console in `apps/admin`: overview/transactions/audit/analytics/visibility read surface, `leaderboard:periods` config, enforced public-visibility gates, PLATFORM-tier corrections + settings, `/reputation` 13-section console. | 04,12 |
-| **14** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
+| **14** ✅ | Public recognition archive: `@Public() /reputation/archive/*` (champions, boards, rank distribution, milestones, seasonal winners, heritage, badge holders, explained), delegation-based consistency, `/archive` page + transparency section. | 05–12 |
+| **14+** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
 | **15** | Security audit + production gate + monitoring + deployment doc | all |
 
 **Ordering rationale**: the ledger and points engine are the foundation

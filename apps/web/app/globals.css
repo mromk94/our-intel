@@ -2454,3 +2454,57 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
 .oi-charter a, .oi-charter button.oi-charter__link { color: var(--oi-accent-primary); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
 .oi-charter a:hover, .oi-charter button.oi-charter__link:hover { text-decoration: underline; }
 .oi-charter nav ol li a { display: inline-flex; align-items: baseline; }
+
+/* Civic recognition archive — champions wall, boards, rank bars, record. */
+.oi-arc__section { padding: 18px; }
+.oi-arc__head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.oi-arc__head h2 { font-size: 16px; margin: 0; }
+.oi-arc__head h3 { font-size: 14px; margin: 0; }
+.oi-arc__champs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.oi-arc__champ { border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md); padding: 12px; }
+.oi-arc__champ.is-current { border-color: var(--oi-accent-primary); background: color-mix(in srgb, var(--oi-accent-primary) 6%, transparent); }
+.oi-arc__champ-status { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--oi-text-tertiary); margin: 0 0 6px; }
+.oi-arc__champ.is-current .oi-arc__champ-status { color: var(--oi-accent-primary); }
+.oi-arc__champ strong { display: block; font-size: 15px; }
+.oi-arc__champ p { margin: 2px 0 0; }
+.oi-arc__tabs { display: flex; gap: 6px; }
+.oi-arc__tabs button { border: 1px solid var(--oi-border-subtle); background: transparent; color: var(--oi-text-secondary); border-radius: var(--oi-radius-sm); padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
+.oi-arc__tabs button.is-active { border-color: var(--oi-accent-primary); color: var(--oi-accent-primary); font-weight: 600; }
+.oi-arc__board { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.oi-arc__board li { display: flex; align-items: baseline; gap: 10px; padding: 7px 8px; border-radius: var(--oi-radius-sm); font-size: 13.5px; }
+.oi-arc__board li.is-me { background: color-mix(in srgb, var(--oi-accent-primary) 8%, transparent); }
+.oi-arc__rank { font-family: ui-monospace, monospace; font-size: 12px; color: var(--oi-text-tertiary); min-width: 30px; }
+.oi-arc__who { flex: 1; }
+.oi-arc__score { font-family: ui-monospace, monospace; font-size: 12px; }
+.oi-arc__rankrow { display: grid; grid-template-columns: 1fr 160px 170px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--oi-border-subtle); }
+.oi-arc__rankinfo { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.oi-arc__rankinfo .oi-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oi-arc__rankdot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; align-self: center; }
+.oi-arc__rankbar { height: 8px; border-radius: 4px; background: var(--oi-bg-tertiary); overflow: hidden; }
+.oi-arc__rankbar div { height: 8px; border-radius: 4px; min-width: 2px; }
+.oi-arc__season { padding: 10px 0; border-bottom: 1px solid var(--oi-border-subtle); }
+.oi-arc__mile { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--oi-border-subtle); }
+.oi-arc__mile-mark { min-width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 650; border: 1px solid var(--oi-border-subtle); color: var(--oi-text-secondary); }
+.oi-arc__mile.is-achieved .oi-arc__mile-mark { background: var(--oi-bg-success-subtle, #17341f); color: var(--oi-success, #4c9); border-color: transparent; }
+.oi-arc__mile strong { font-size: 13.5px; }
+.oi-arc__mile p { margin: 2px 0 0; }
+.oi-arc__heritage-line { font-size: 13px; margin: 6px 0; }
+.oi-arc__spot { padding: 10px 0; border-bottom: 1px solid var(--oi-border-subtle); }
+.oi-arc__badges { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.oi-arc__badge { text-align: left; border: 1px solid var(--oi-border-subtle); background: transparent; border-radius: var(--oi-radius-md); padding: 10px; cursor: pointer; display: grid; gap: 2px; }
+.oi-arc__badge:hover { border-color: var(--oi-accent-primary); }
+.oi-arc__badge strong { font-size: 13px; color: var(--oi-text-primary); }
+.oi-arc__holders { margin-top: 12px; border-top: 1px solid var(--oi-border-subtle); padding-top: 12px; }
+.oi-arc__close { background: none; border: none; color: var(--oi-accent-primary); cursor: pointer; font-size: 13px; }
+.oi-arc__expl { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.oi-arc__expl h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--oi-text-tertiary); margin: 0 0 6px; }
+.oi-arc__expl p { font-size: 13px; color: var(--oi-text-secondary); margin: 0; line-height: 1.55; }
+.oi-arc__expl ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--oi-text-secondary); }
+.oi-arc__expl li { margin: 4px 0; }
+.oi-arc__rates { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+.oi-arc__rates th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--oi-text-tertiary); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--oi-border-subtle); }
+.oi-arc__rates td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--oi-border-subtle); color: var(--oi-text-secondary); }
+@media (max-width: 720px) {
+  .oi-arc__rankrow { grid-template-columns: 1fr; gap: 6px; }
+  .oi-arc__rankbar { max-width: 220px; }
+}
