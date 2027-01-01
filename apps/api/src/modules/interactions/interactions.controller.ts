@@ -34,15 +34,15 @@ export class InteractionsController {
   @Get('intel/:id/comments')
   @Public()
   @ApiOperation({ summary: 'Top-level comments + reply previews — cursor paginated' })
-  comments(@Param('id') id: string, @Query() q: CursorQueryDto) {
-    return this.interactions.comments(id, q);
+  comments(@Param('id') id: string, @Query() q: CursorQueryDto, @CurrentUser() viewer?: User) {
+    return this.interactions.comments(id, q, viewer);
   }
 
   @Get('comments/:id/replies')
   @Public()
   @ApiOperation({ summary: 'Replies to a comment — cursor paginated' })
-  replies(@Param('id') id: string, @Query() q: CursorQueryDto) {
-    return this.interactions.replies(id, q);
+  replies(@Param('id') id: string, @Query() q: CursorQueryDto, @CurrentUser() viewer?: User) {
+    return this.interactions.replies(id, q, viewer);
   }
 
   @Post('intel/:id/comments')

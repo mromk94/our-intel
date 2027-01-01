@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma, ResidencyLevel } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
@@ -225,6 +225,28 @@ export class UsersService {
     return this.prisma.userPreferences.update({
       where: { userId },
       data: { privacy: merged as Prisma.InputJsonValue },
+    });
+  }
+
+  /**
+   * Interface/feed/media/shortcut personalization (Prompt 13). Free-form JSON
+   * merged at the top level — the shape is owned by the clients; the server
+   * only caps the document size to keep prefs rows small.
+   */
+  async updatePersonalization(userId: string, patch: Record<string, unknown>) {
+    const bytes = JSON.stringify(patch).length;
+    if (bytes > 16_000) {
+      throw new BadRequestException('Personalization payload too large');
+    }
+    const prefs = await this.prisma.userPreferences.upsert({
+      where: { userId },
+      create: { userId, personalization: patch as Prisma.InputJsonValue },
+      update: {},
+    });
+    const merged = { ...(prefs.personalization as Record<string, unknown>), ...patch };
+    return this.prisma.userPreferences.update({
+      where: { userId },
+      data: { personalization: merged as Prisma.InputJsonValue },
     });
   }
 }

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'metrics.dart';
 import 'net.dart';
+import 'prefs.dart';
 
 /// API base — the dev server binds :3001 with the `api` global prefix.
 const String kApiBase = String.fromEnvironment(
@@ -122,7 +123,10 @@ class AuthState extends ChangeNotifier {
 
   Future<void> refreshMe() async {
     final res = await call('GET', '/v1/users/me');
-    if (res.ok) _me = res.data;
+    if (res.ok) {
+      _me = res.data;
+      UserPrefs.instance.syncFromServer(_me);
+    }
     notifyListeners();
   }
 

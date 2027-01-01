@@ -20,6 +20,10 @@ class PrivacyDto {
   @IsObject() privacy!: Record<string, unknown>;
 }
 
+class PersonalizationDto {
+  @IsObject() personalization!: Record<string, unknown>;
+}
+
 class SearchQueryDto extends CursorQueryDto {
   @IsString() @MinLength(1) q!: string;
 }
@@ -62,6 +66,13 @@ export class UsersController {
   @ApiOperation({ summary: 'Update own privacy settings (merged patch)' })
   updatePrivacy(@CurrentUser() user: User, @Body() dto: PrivacyDto) {
     return this.users.updatePrivacy(user.id, dto.privacy);
+  }
+
+  @Patch('me/personalization')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update interface/feed/media/shortcut preferences (merged patch)' })
+  updatePersonalization(@CurrentUser() user: User, @Body() dto: PersonalizationDto) {
+    return this.users.updatePersonalization(user.id, dto.personalization);
   }
 
   @Get('me/export')

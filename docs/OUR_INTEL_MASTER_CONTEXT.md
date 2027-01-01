@@ -1209,3 +1209,61 @@ same draft/media pipeline, friendlier surface.
 - **Verified**: web tsc + next build (30 routes), flutter analyze,
   headless screenshot verifies the chain live (detected "no hardware
   GPU → lite" under --disable-gpu — correct classification).
+
+## OUR INTEL 2.0 — PROMPT 11: Media Intelligence (optimized pipeline)
+
+- **Worker** — image variant ladder tiny/thumb/standard/hires in WebP +
+  AVIF mirrors, no upscaling, EXIF stripped at encode, immutable
+  Cache-Control, sha256 per variant + `processing_meta` column; video
+  poster + 240p/360p/720p h264 renditions.
+- **Uploads** — client canvas compression (`lib/upload.ts`, strips EXIF
+  at source), XHR progress+retry, real S3 multipart sign/parts/complete/
+  abort with server ListParts etag fallback; sessions in `upload_meta`.
+- **Delivery** — `VariantImg` <picture> negotiates AVIF/WebP by slot×DPR;
+  mobile clips picks smallest rendition when constrained/lite.
+- **Integrity** — byte-sniff gate + original+derivative hashes; metadata
+  policy: EXIF kept on original only, never on derivatives.
+- **Doc** — docs/design/MEDIA-PIPELINE.md with measured benchmarks.
+
+## OUR INTEL 2.0 — PROMPT 12: Startup + Performance Overhaul
+
+- **Telemetry** — `POST /v1/telemetry` (public, ≤100 events, 240/min/IP,
+  2000-key cap) + staff `GET summary` p50/p95/errorRate, 512-sample
+  reservoirs.
+- **Web** — `lib/metrics.ts` collector (sendBeacon flush), GET dedupe in
+  `lib/api.ts`, feed persistent-cache render-then-sync, SkeletonCard on
+  cold load, `.oi-feed-slot` content-visibility, Diagnostics card in
+  settings.
+- **Mobile** — `metrics.dart`, first-frame mark, `_restoreThenLoad`,
+  `_FeedCardSkeleton`.
+- **Doc** — docs/design/PERF-BENCHMARKS.md (feed warm 18ms/cold 87ms,
+  intel 64ms, payload 18.7→1.7KB gzip).
+
+## OUR INTEL 2.0 — UX loop + PROMPT 13: Personalization
+
+- **Loop-around scroll** — end-of-feed refetches first page (web +
+  mobile); guarded for short feeds; "caught up" marker rows.
+- **Header** — `.oi-page-head` now true sticky glass; rail `overflow-y`
+  fix; brand mark on ScreenStub heads; FAB/bottom-nav clearance.
+- **Comments** — backend decorates with `reactionCounts` +
+  `viewerReactions` + `replyCount` (one groupBy + one lookup);
+  CommentItem reaction chips (viewer-active state), inline reply,
+  lazy reply loading; PUT/DELETE `/v1/comments/:id/reactions/:kind`.
+- **P13 schema** — `user_preferences.personalization` JSONB column;
+  `PATCH /v1/users/me/personalization` merge-patch (4KB cap).
+- **Adaptive feed** — rankedPage adds EXISTS boosts: category follows
+  +0.9, geo follows (locality/area/country) +0.7 — no row duplication.
+- **Web prefs** — `lib/prefs.ts` typed prefs (defaultSegment/sort/
+  density/autoplay/motion/guidance) localStorage mirror + server sync;
+  `/preferences` page (feed defaults, density, autoplay, motion,
+  guidance + geo/topic follow pickers); feed lazy-inits from prefs +
+  `data-density`/`data-motion` attrs; pinned-nav shortcuts; Hint/Tour
+  honor `guidance`; clips+slide autoplay gated.
+- **Mobile prefs** — `lib/app/prefs.dart` (SharedPreferences mirror,
+  merge-patch sync on `refreshMe`); Settings Preferences section;
+  home TabController initialIndex + Latest from prefs; feed density;
+  clips autoplay gate; OiHint gated on `guidance`.
+- **Rule** — personalization never infers sensitive traits (politics,
+  religion, ethnicity); only explicit follows + interaction signals.
+- **Verified**: 170/170 API tests, api/web tsc, next build,
+  flutter analyze, PATCH+boost+comment reactions live.

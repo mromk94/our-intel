@@ -43,6 +43,9 @@ interface ApiComment {
   createdAt: string;
   author: { handle: string; profile?: { displayName?: string; avatarUrl?: string } };
   _count?: { replies: number };
+  replyCount?: number;
+  reactionCounts?: Record<string, number>;
+  viewerReactions?: string[];
   replies?: ApiComment[];
 }
 
@@ -125,6 +128,9 @@ const toCommentData = (c: ApiComment): import('@our-intel/ui').CommentData => ({
   },
   relativeTime: relTime(c.createdAt),
   text: c.body,
+  reactionCounts: c.reactionCounts,
+  viewerReactions: c.viewerReactions,
+  replyCount: c.replyCount ?? c._count?.replies,
   replies: c.replies?.map(toCommentData),
 });
 
@@ -137,6 +143,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [commentCursor, setCommentCursor] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [loadingReplies, setLoadingReplies] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [followedArea, setFollowedArea] = useState(false);
@@ -228,9 +235,12 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
     const r = await api.post<ApiComment>(`/v1/intel/${id}/comments`, { body, parentId: replyTo ?? undefined });
     if (r.ok && r.data) {
       if (replyTo) {
-        // reply — append under its parent in the loaded tree
-        setComments((prev) => prev.map((c) =>
-          c.id === replyTo ? { ...c, replies: [...(c.replies ?? []), r.data!] } : c));
+        // reply — append under its parent anywhere in the loaded tree
+        patchComment(replyTo, (c) => ({
+          ...c,
+          replies: [...(c.replies ?? []), r.data!],
+          replyCount: (c.replyCount ?? c._count?.replies ?? 0) + 1,
+        }));
       } else {
         setComments((prev) => [r.data!, ...prev]);
       }
@@ -246,6 +256,59 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
     if (r.ok && r.data) {
       setComments((prev) => [...prev, ...r.data!.items]);
       setCommentCursor(r.data.meta?.nextCursor ?? null);
+    }
+  };
+
+  /** Map a patch over the whole comment tree (replies included). */
+  const patchComment = useCallback((cid: string, fn: (c: ApiComment) => ApiComment) => {
+    const walk = (c: ApiComment): ApiComment =>
+      c.id === cid ? fn(c) : { ...c, replies: c.replies?.map(walk) };
+    setComments((prev) => prev.map(walk));
+  }, []);
+
+  /** Optimistic comment-reaction toggle — server stays source of truth. */
+  const reactComment = (cid: string, kind: string) => {
+    if (!signedIn) return;
+    const before = comments;
+    patchComment(cid, (c) => {
+      const mine = new Set(c.viewerReactions ?? []);
+      const counts = { ...(c.reactionCounts ?? {}) };
+      if (mine.has(kind)) {
+        mine.delete(kind);
+        counts[kind] = Math.max(0, (counts[kind] ?? 1) - 1);
+      } else {
+        mine.add(kind);
+        counts[kind] = (counts[kind] ?? 0) + 1;
+      }
+      return { ...c, viewerReactions: [...mine], reactionCounts: counts };
+    });
+    const target = (function find(list: ApiComment[]): ApiComment | undefined {
+      for (const c of list) { if (c.id === cid) return c; const r = find(c.replies ?? []); if (r) return r; }
+    })(comments);
+    const wasActive = target?.viewerReactions?.includes(kind) ?? false;
+    void (wasActive
+      ? api.del(`/v1/comments/${cid}/reactions/${kind}`)
+      : api.put(`/v1/comments/${cid}/reactions/${kind}`)
+    ).then((r) => { if (!r.ok) setComments(before); });
+  };
+
+  /** Lazy-load remaining replies for a comment and merge into the tree. */
+  const loadReplies = async (cid: string) => {
+    if (loadingReplies.has(cid)) return;
+    setLoadingReplies((s) => new Set(s).add(cid));
+    try {
+      const r = await api.get<{ items: ApiComment[] }>(`/v1/comments/${cid}/replies`);
+      if (r.ok && r.data) {
+        const seen = new Set<string>();
+        const collect = (list?: ApiComment[]) => list?.forEach((c) => { seen.add(c.id); collect(c.replies); });
+        collect(comments);
+        patchComment(cid, (c) => ({
+          ...c,
+          replies: [...(c.replies ?? []), ...r.data!.items.filter((x) => !seen.has(x.id))],
+        }));
+      }
+    } finally {
+      setLoadingReplies((s) => { const n = new Set(s); n.delete(cid); return n; });
     }
   };
 
@@ -408,6 +471,9 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
             key={c.id}
             comment={toCommentData(c)}
             onReply={signedIn ? (cid) => setReplyTo(cid) : undefined}
+            onReact={signedIn ? reactComment : undefined}
+            onLoadReplies={loadReplies}
+            isReplyLoading={(cid) => loadingReplies.has(cid)}
           />
         ))}
         {comments.length === 0 && <p className="oi-caption">No comments yet — share what you saw or know.</p>}

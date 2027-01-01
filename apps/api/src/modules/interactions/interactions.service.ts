@@ -37,7 +37,7 @@ export class InteractionsService {
   // ---- comments ------------------------------------------------------------
 
   /** Top-level comments, each carrying reply count + first 2 replies. */
-  async comments(idOrRef: string, q: CursorQueryDto) {
+  async comments(idOrRef: string, q: CursorQueryDto, viewer?: User) {
     const reportId = await this.reportUuid(idOrRef);
     const page = await paginateById(this.prisma.comment, q, {
       where: { reportId, parentId: null, status: 'VISIBLE', deletedAt: null },
@@ -57,19 +57,77 @@ export class InteractionsService {
         },
       },
     });
-    return { items: page.items, meta: { nextCursor: page.nextCursor } };
+    const items = await this.decorateComments(page.items, viewer?.id);
+    return { items, meta: { nextCursor: page.nextCursor } };
   }
 
-  async replies(commentId: string, q: CursorQueryDto) {
+  /**
+   * Attach per-kind reaction counts + the viewer's own reaction kinds to a
+   * comment tree. Reactions are polymorphic (no FK relation), so aggregates
+   * come from a single groupBy + one viewer lookup — no N+1.
+   */
+  private async decorateComments<T extends { id: string; replies?: unknown[]; _count?: { replies: number } }>(
+    items: T[], viewerId?: string,
+  ) {
+    const ids: string[] = [];
+    const collect = (c: { id: string; replies?: unknown[] }) => {
+      ids.push(c.id);
+      (c.replies as { id: string }[] | undefined)?.forEach(collect);
+    };
+    items.forEach(collect);
+    if (!ids.length) return items;
+
+    const [counts, mine] = await Promise.all([
+      this.prisma.reaction.groupBy({
+        by: ['targetId', 'kind'],
+        where: { targetType: 'COMMENT', targetId: { in: ids } },
+        _count: { _all: true },
+      }),
+      viewerId
+        ? this.prisma.reaction.findMany({
+            where: { userId: viewerId, targetType: 'COMMENT', targetId: { in: ids } },
+            select: { targetId: true, kind: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const countMap = new Map<string, Record<string, number>>();
+    for (const r of counts) {
+      const m = countMap.get(r.targetId) ?? {};
+      m[r.kind] = r._count._all;
+      countMap.set(r.targetId, m);
+    }
+    const mineMap = new Map<string, string[]>();
+    for (const r of mine) {
+      const arr = mineMap.get(r.targetId) ?? [];
+      arr.push(r.kind);
+      mineMap.set(r.targetId, arr);
+    }
+
+    const apply = (c: { id: string; replies?: unknown[]; _count?: { replies: number } }): Record<string, unknown> => ({
+      ...c,
+      reactionCounts: countMap.get(c.id) ?? {},
+      viewerReactions: mineMap.get(c.id) ?? [],
+      replyCount: c._count?.replies ?? 0,
+      replies: (c.replies as { id: string }[] | undefined)?.map(apply),
+    });
+    return items.map((c) => apply(c) as T & {
+      reactionCounts: Record<string, number>; viewerReactions: string[]; replyCount: number;
+    });
+  }
+
+  async replies(commentId: string, q: CursorQueryDto, viewer?: User) {
     const page = await paginateById(this.prisma.comment, q, {
       where: { parentId: commentId, status: 'VISIBLE', deletedAt: null },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, body: true, createdAt: true, updatedAt: true,
         author: { select: AUTHOR_MINI },
+        _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
       },
     });
-    return { items: page.items, meta: { nextCursor: page.nextCursor } };
+    const items = await this.decorateComments(page.items, viewer?.id);
+    return { items, meta: { nextCursor: page.nextCursor } };
   }
 
   async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
@@ -97,7 +155,7 @@ export class InteractionsService {
         payload: { commentId: comment.id, authorId: user.id, parentId: dto.parentId ?? null },
       },
     });
-    return comment;
+    return { ...comment, reactionCounts: {}, viewerReactions: [], replyCount: 0, replies: [] };
   }
 
   async editComment(commentId: string, user: User, body: string) {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GLOSSARY, type GlossaryKey } from '../lib/plain';
+import { getPrefs } from '../lib/prefs';
 
 /**
  * Plain-UX primitives:
@@ -15,7 +16,10 @@ import { GLOSSARY, type GlossaryKey } from '../lib/plain';
 export function Hint({ id, children }: { id: string; children: React.ReactNode }) {
   const [hidden, setHidden] = useState(true);
   useEffect(() => {
-    try { setHidden(localStorage.getItem(`oi-hint-${id}`) === '1'); } catch { setHidden(false); }
+    try {
+      // Experienced users can turn guidance off wholesale (Prompt 13 §4).
+      setHidden(getPrefs().interface.guidance === false || localStorage.getItem(`oi-hint-${id}`) === '1');
+    } catch { setHidden(false); }
   }, [id]);
   if (hidden) return null;
   return (
@@ -149,7 +153,8 @@ export function Tour({ id, steps }: { id: string; steps: TourStep[] }) {
     // so the two overlays never compete for focus.
     try {
       if (localStorage.getItem(`oi-tour-${id}`) !== '1'
-          && localStorage.getItem('oi-onboarded') === '1') {
+          && localStorage.getItem('oi-onboarded') === '1'
+          && getPrefs().interface.guidance !== false) {
         const t = setTimeout(() => { setIdx(0); measure(0); }, 1200);
         return () => clearTimeout(t);
       }

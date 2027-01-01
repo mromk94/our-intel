@@ -40,7 +40,7 @@ export const VERIFY_STYLE: Record<string, { label: string; color: string }> = {
   FALSE_OR_RETRACTED: { label: 'False/Retracted', color: '#f87171' },
 };
 
-export function ClipSlide({ clip, active, onView }: { clip: Clip; active: boolean; onView: () => void }) {
+export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Clip; active: boolean; autoplay?: boolean; onView: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
@@ -58,7 +58,10 @@ export function ClipSlide({ clip, active, onView }: { clip: Clip; active: boolea
     if (!v) return;
     if (active) {
       watchStart.current = Date.now();
-      v.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      // Autoplay honors the user's media preference (Prompt 13) — a manual
+      // tap still plays; it just never starts on its own.
+      if (autoplay) v.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      else setPlaying(false);
       if (!viewed.current) {
         viewed.current = true;
         onView();
@@ -70,7 +73,7 @@ export function ClipSlide({ clip, active, onView }: { clip: Clip; active: boolea
         void api.post(`/v1/clips/${clip.id}/view`, { watchMs: Date.now() - watchStart.current });
       }
     }
-  }, [active, onView, clip.id]);
+  }, [active, autoplay, onView, clip.id]);
 
   const togglePlay = () => {
     const v = videoRef.current;

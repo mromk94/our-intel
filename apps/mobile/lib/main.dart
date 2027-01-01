@@ -10,6 +10,7 @@ import 'app/metrics.dart';
 import 'app/net.dart';
 import 'app/offline.dart';
 import 'app/perf.dart';
+import 'app/prefs.dart';
 import 'app/router.dart';
 import 'design_system/theme.dart';
 
@@ -30,6 +31,7 @@ void main() {
   AuthState.instance.load();
   NetMonitor.instance.install();
   PerfMonitor.instance.install(); // device capability → perf profile
+  UserPrefs.instance.install(); // interface/feed personalization
   installOutboxFlush(); // queued reports recover on launch + reconnect
   runApp(const OurIntelApp());
   // First-frame telemetry — cold-start-to-paint measured at the frame boundary.

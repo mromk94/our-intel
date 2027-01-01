@@ -6,6 +6,7 @@ import '../app/metrics.dart';
 import '../app/net.dart';
 import '../app/offline.dart';
 import '../app/perf.dart';
+import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -27,8 +28,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   static const _segments = ['for-you', 'following', 'global'];
   static const _labels = ['For You', 'Following', 'Global'];
 
-  late final TabController _tabs = TabController(length: _segments.length, vsync: this);
-  bool _latest = false;
+  late final TabController _tabs = TabController(
+      length: _segments.length,
+      // Personalization (P13) — preferred default feed segment.
+      initialIndex: _segments
+          .indexOf(UserPrefs.instance.defaultSegment)
+          .clamp(0, _segments.length - 1),
+      vsync: this);
+  bool _latest = UserPrefs.instance.defaultSort == 'new';
   List<Map<String, dynamic>> _areas = const [];
   List<Map<String, dynamic>> _topics = const [];
 
@@ -142,11 +149,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               ),
             ],
           ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: AppSpacing.s5),
-            child: OiHint(
-              id: 'feed-segments',
-              text: 'Pick a feed — For you, Following, or Global. Choose a place on the map to see reports from a specific area.',
+          // Guidance pref (P13) — experienced users suppress tips.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s5),
+            child: ListenableBuilder(
+              listenable: UserPrefs.instance,
+              builder: (context, _) => UserPrefs.instance.guidance
+                  ? const OiHint(
+                      id: 'feed-segments',
+                      text: 'Pick a feed — For you, Following, or Global. Choose a place on the map to see reports from a specific area.',
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
           if (_areas.isNotEmpty || _topics.isNotEmpty)
@@ -275,6 +288,7 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
   String? _error;
   int? _staleAt;
   bool _firstItemsMarked = false;
+  int _lastLoopAt = 0;
 
   String get _cacheKey => 'feed-${widget.segment}-${widget.latest}';
 
@@ -286,7 +300,22 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
     super.initState();
     _scroll.addListener(() {
       if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) {
-        _load(more: true);
+        if (_cursor != null) {
+          _load(more: true);
+        } else if (_items.isNotEmpty &&
+            _scroll.position.maxScrollExtent > 0 &&
+            DateTime.now().millisecondsSinceEpoch - _lastLoopAt > 15000) {
+          // End of feed — loop: refresh page one (picks up new reports) and
+          // return to the top. Cooldown prevents refetch cycles on static data.
+          _lastLoopAt = DateTime.now().millisecondsSinceEpoch;
+          _load().then((_) {
+            if (mounted && _scroll.hasClients) {
+              _scroll.animateTo(0,
+                  duration: const Duration(milliseconds: 400),
+                  curve: Curves.easeOut);
+            }
+          });
+        }
       }
     });
     _restoreThenLoad();
@@ -465,17 +494,22 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
 
     final poor = NetMonitor.instance.quality == NetQuality.poor ||
         NetMonitor.instance.quality == NetQuality.offline;
-    final extraRows = (_staleAt != null ? 1 : 0) + (_cursor != null ? 1 : 0);
+    // Tail row renders while a cursor remains; the "caught up" note shows
+    // when the feed is exhausted (scroll past it to loop back to the top).
+    final extraRows = (_staleAt != null ? 1 : 0) + 1;
 
+    // Density pref (P13) — compact tightens list padding + separators.
+    final compact = UserPrefs.instance.density == 'compact';
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
         controller: _scroll,
         // Lite devices keep a tight cache window — bounded offscreen work.
         cacheExtent: PerfMonitor.instance.isLite ? 400 : null,
-        padding: const EdgeInsets.all(AppSpacing.s5),
+        padding: EdgeInsets.all(compact ? AppSpacing.s3 : AppSpacing.s5),
         itemCount: _items.length + extraRows,
-        separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.s4),
+        separatorBuilder: (_, __) =>
+            SizedBox(height: compact ? AppSpacing.s2 : AppSpacing.s4),
         itemBuilder: (context, i) {
           if (_staleAt != null && i == 0) {
             return Text(
@@ -486,6 +520,18 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
           }
           final ri = _staleAt != null ? i - 1 : i;
           if (ri >= _items.length) {
+            if (_cursor == null) {
+              return Padding(
+                padding: const EdgeInsets.all(AppSpacing.s4),
+                child: Center(
+                  child: Text(
+                    '✓ You’re caught up — keep scrolling for the latest',
+                    style: AppTypography.caption.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              );
+            }
             return const Padding(
               padding: EdgeInsets.all(AppSpacing.s4),
               child: Center(child: CircularProgressIndicator()),

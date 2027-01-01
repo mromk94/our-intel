@@ -228,6 +228,20 @@ export class FeedService {
             -- followed interests
             + CASE WHEN fu.followed_id IS NOT NULL THEN 1.4 ELSE 0 END
             + CASE WHEN fa.admin_area_id IS NOT NULL THEN 1.0 ELSE 0 END
+            -- explicit personalization (Prompt 13): followed topics (any
+            -- subcategory level) + geo follows at every granularity. EXISTS —
+            -- never duplicates rows the way a second JOIN could.
+            + CASE WHEN EXISTS(
+                SELECT 1 FROM category_follows cf
+                WHERE cf.user_id = ${viewerId}::uuid AND cf.category_id = r.category_id)
+              THEN 0.9 ELSE 0 END
+            + CASE WHEN EXISTS(
+                SELECT 1 FROM geo_follows gf
+                WHERE gf.user_id = ${viewerId}::uuid
+                  AND (gf.locality_id = r.locality_id
+                       OR gf.admin_area_id = r.admin_area_id
+                       OR gf.country_id = r.country_id))
+              THEN 0.7 ELSE 0 END
             -- local relevance
             + CASE WHEN ${viewerCountry}::uuid IS NOT NULL AND r.country_id = ${viewerCountry}::uuid
                 THEN 0.8 ELSE 0 END

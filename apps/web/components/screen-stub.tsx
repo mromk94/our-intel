@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { BrandMark } from './logo';
 
 /**
  * Screen scaffold — shared page frame for every navigable route.
@@ -33,11 +34,14 @@ export function ScreenStub({
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}
       >
         {head ?? (
-          <div>
-            <h1 className="oi-title">{title}</h1>
-            <p className="oi-meta" style={{ marginTop: 4 }}>
-              {purpose}
-            </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <BrandMark size={26} />
+            <div style={{ minWidth: 0 }}>
+              <h1 className="oi-title">{title}</h1>
+              <p className="oi-meta" style={{ marginTop: 4 }}>
+                {purpose}
+              </p>
+            </div>
           </div>
         )}
         {actions}

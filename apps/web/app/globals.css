@@ -1091,8 +1091,29 @@ body {
 
 :root { --oi-fab-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 
-/* Head — one row, children may shrink but never wrap over each other */
-.oi-page-head { min-height: 56px; }
+/* Head — a real sticky glass bar: stays pinned, content scrolls beneath an
+   opaque surface instead of bleeding through. Negative margins bleed it to
+   the gutter edges so it reads as a true header band. */
+.oi-page-head {
+  min-height: 56px;
+  position: sticky;
+  top: 0;
+  z-index: var(--oi-z-sticky);
+  margin: 0 calc(-1 * var(--oi-page-gutter));
+  padding: 10px var(--oi-page-gutter);
+  background: var(--oi-glass-solid-primary);
+  border-bottom: 1px solid var(--oi-glass-border);
+}
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-page-head {
+    background: var(--oi-glass-bg-primary);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+    backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oi-page-head { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
 .oi-feed-actions {
   display: flex; align-items: center; gap: 10px; flex: none;
 }
@@ -1118,3 +1139,63 @@ body {
   content-visibility: auto;
   contain-intrinsic-size: auto 340px;
 }
+
+/* ── Prompt 13 — personalization ───────────────────────────────────
+   User-chosen motion intensity (independent of the device profile in
+   lib/perf.ts) and compact feed density. Set on <html data-user-motion>
+   and the feed wrapper's oi-density-compact class. */
+html[data-user-motion='reduced'] {
+  --oi-dur-normal: 160ms;
+  --oi-dur-slow: 280ms;
+  --oi-dur-slower: 420ms;
+  --oi-motion-stagger-step: 10ms;
+  --oi-motion-live-pulse: 2800ms;
+  --oi-motion-live-ring: 3000ms;
+}
+html[data-user-motion='minimal'] {
+  --oi-dur-instant: 1ms;
+  --oi-dur-fast: 1ms;
+  --oi-dur-normal: 1ms;
+  --oi-dur-slow: 1ms;
+  --oi-dur-slower: 1ms;
+  --oi-motion-button-press: 1ms;
+  --oi-motion-card-press: 1ms;
+  --oi-motion-nav-transition: 1ms;
+  --oi-motion-nav-indicator: 1ms;
+  --oi-motion-screen-enter: 1ms;
+  --oi-motion-card-enter: 1ms;
+  --oi-motion-stagger-step: 1ms;
+  --oi-motion-fab-present: 1ms;
+  --oi-motion-sheet-present: 1ms;
+  --oi-motion-modal-present: 1ms;
+  --oi-motion-success-pop: 1ms;
+  --oi-motion-error-nudge: 1ms;
+  --oi-motion-live-pulse: 0ms;
+  --oi-motion-live-ring: 0ms;
+  --oi-motion-feed-refresh: 1ms;
+  --oi-motion-media-fade: 1ms;
+  --oi-motion-skeleton-shimmer: 0ms;
+}
+html[data-user-motion='minimal'] .oi-ambient { display: none; }
+
+/* Compact feed — tighter cards, clamped copy, smaller galleries. */
+.oi-density-compact { gap: var(--oi-space-3) !important; }
+.oi-density-compact .oi-intel-card__body { padding: 10px 14px; gap: 6px; }
+.oi-density-compact .oi-intel-card__desc {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.oi-density-compact .oi-intel-gallery--1 img { max-height: 200px; }
+.oi-density-compact .oi-intel-gallery--2 img { height: 120px; }
+.oi-density-compact .oi-intel-gallery--3 img, .oi-density-compact .oi-intel-gallery--4 img { height: 96px; }
+.oi-density-compact .oi-intel-gallery--3 img:first-child { height: 196px; }
+.oi-density-compact .oi-feed-slot { contain-intrinsic-size: auto 240px; }
+
+/* Pinned-shortcut chips (feed head strip). */
+.oi-pins { display: flex; gap: 8px; flex-wrap: wrap; margin: var(--oi-space-2) 0 var(--oi-space-4); }
+.oi-pins a {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--oi-text-secondary);
+  padding: 5px 12px; border-radius: 999px; text-decoration: none;
+  background: var(--oi-glass-bg-secondary); border: 1px solid var(--oi-glass-border);
+}
+.oi-pins a:hover { color: var(--oi-text-primary); }

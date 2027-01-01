@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../app/net.dart';
 import '../app/perf.dart';
+import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/tokens.dart';
@@ -97,6 +98,80 @@ class SettingsScreen extends StatelessWidget {
                       ),
                   ],
                 ),
+              );
+            },
+          ),
+          const Divider(height: AppSpacing.s8),
+          // Personalization (Prompt 13) — feed defaults, density, autoplay,
+          // guidance. Followed places/topics live under their own screens.
+          ListenableBuilder(
+            listenable: UserPrefs.instance,
+            builder: (context, _) {
+              final p = UserPrefs.instance;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(Icons.tune, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: AppSpacing.s4),
+                    const Text('Preferences', style: AppTypography.titleCard),
+                  ]),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 40, top: AppSpacing.s3),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Default feed', style: AppTypography.caption),
+                        const SizedBox(height: 4),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'for-you', label: Text('For You')),
+                            ButtonSegment(value: 'following', label: Text('Following')),
+                            ButtonSegment(value: 'global', label: Text('Global')),
+                          ],
+                          selected: {p.defaultSegment},
+                          onSelectionChanged: (s) =>
+                              p.update(() => p.defaultSegment = s.first),
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        ),
+                        const SizedBox(height: AppSpacing.s4),
+                        Text('Card density', style: AppTypography.caption),
+                        const SizedBox(height: 4),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'comfortable', label: Text('Comfortable')),
+                            ButtonSegment(value: 'compact', label: Text('Compact')),
+                          ],
+                          selected: {p.density},
+                          onSelectionChanged: (s) =>
+                              p.update(() => p.density = s.first),
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        ),
+                        const SizedBox(height: AppSpacing.s4),
+                        Text('Video autoplay', style: AppTypography.caption),
+                        const SizedBox(height: 4),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'wifi', label: Text('On Wi-Fi')),
+                            ButtonSegment(value: 'always', label: Text('Always')),
+                            ButtonSegment(value: 'never', label: Text('Never')),
+                          ],
+                          selected: {p.autoplay},
+                          onSelectionChanged: (s) =>
+                              p.update(() => p.autoplay = s.first),
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Tips & guidance'),
+                          subtitle: const Text('Off when you know your way around'),
+                          value: p.guidance,
+                          onChanged: (v) => p.update(() => p.guidance = v),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               );
             },
           ),

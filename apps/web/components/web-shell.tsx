@@ -15,6 +15,7 @@ import {
   IMap,
   IMessages,
   IMissions,
+  IPin,
   IPlus,
   IPro,
   IProfile,
@@ -50,6 +51,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/notifications', label: 'Notifications', icon: <IBell /> },
     { href: '/messages', label: 'Messages', icon: <IMessages /> },
     { href: '/collections', label: 'Collections', icon: <ICollection /> },
+    { href: '/preferences', label: 'Preferences', icon: <IPin /> },
     { href: '/settings', label: 'Settings', icon: <ISettings /> },
     { href: '/design-system', label: 'Design system', icon: <IDesign /> },
   ];
@@ -61,9 +63,11 @@ export function WebShell({ children }: { children: React.ReactNode }) {
       <style>{`
         .oi-web-shell { display: flex; min-height: 100vh; }
         .oi-web-rail {
-          width: 248px; flex: none; padding: 20px 12px;
+          width: 248px; flex: none; padding: 16px 12px 20px;
           display: flex; flex-direction: column; gap: 3px;
           position: sticky; top: 0; height: 100vh;
+          overflow-y: auto; overscroll-behavior: contain;
+          scrollbar-width: thin;
           background: var(--oi-glass-solid-primary);
           border-right: 1px solid var(--oi-glass-border);
           box-shadow: var(--oi-glass-edge);

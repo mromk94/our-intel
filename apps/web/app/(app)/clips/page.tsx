@@ -3,12 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
+import { useNetwork } from '../../../lib/net';
+import { usePrefs } from '../../../lib/prefs';
 import { ClipSlide, type Clip } from '../../../components/clip-slide';
 
 export default function ClipsPage() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const prefs = usePrefs();
+  const netState = useNetwork();
+  // 'On Wi-Fi' reads as: not a constrained/metered link right now.
+  const autoplay = prefs.feed.autoplay === 'always' ||
+    (prefs.feed.autoplay === 'wifi' && !netState.constrained);
   const containerRef = useRef<HTMLDivElement>(null);
   const observer = useRef<IntersectionObserver | null>(null);
 
@@ -56,7 +63,7 @@ export default function ClipsPage() {
       <div className="clips-rail" ref={containerRef}>
         {clips.map((s, i) => (
           <div key={s.id} data-index={i}>
-            <ClipSlide clip={s} active={i === active} onView={() => recordView(s.id)} />
+            <ClipSlide clip={s} active={i === active} autoplay={autoplay} onView={() => recordView(s.id)} />
           </div>
         ))}
       </div>

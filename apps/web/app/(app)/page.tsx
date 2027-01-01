@@ -19,6 +19,7 @@ import { useNetwork } from '../../lib/net';
 import { usePerf } from '../../lib/perf';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../lib/offline';
 import { metrics } from '../../lib/metrics';
+import { getPrefs, usePrefs } from '../../lib/prefs';
 
 interface FeedCard {
   id: string;
@@ -97,8 +98,13 @@ function feedCacheKey(seg: string, sort: string) { return `oi-feed:${seg}:${sort
  */
 export default function HomePage() {
   const router = useRouter();
-  const [segment, setSegment] = useState<(typeof SEGMENTS)[number]['key']>('for-you');
-  const [sort, setSort] = useState<'ranked' | 'new'>('ranked');
+  const [segment, setSegmentRaw] = useState<(typeof SEGMENTS)[number]['key']>(() => getPrefs().feed.defaultSegment);
+  const [sort, setSortRaw] = useState<'ranked' | 'new'>(() => getPrefs().feed.defaultSort);
+  const setSegment = useCallback((s: (typeof SEGMENTS)[number]['key']) => { prefsTouched.current = true; setSegmentRaw(s); }, []);
+  const setSort = useCallback((s: 'ranked' | 'new') => { prefsTouched.current = true; setSortRaw(s); }, []);
+  const prefs = usePrefs();
+  const prefsTouched = useRef(false);
+  const prefsApplied = useRef(false);
   const [items, setItems] = useState<FeedCard[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -136,6 +142,19 @@ export default function HomePage() {
       if (cached) setMe(cached.data);
     }
   }, []);
+
+  // Server-side prefs land after mount — apply them only if the user hasn't
+  // already picked a feed/order this session (Prompt 13).
+  useEffect(() => {
+    if (!prefsApplied.current) {
+      prefsApplied.current = true;
+      if (!prefsTouched.current) {
+        setSegmentRaw(prefs.feed.defaultSegment);
+        setSortRaw(prefs.feed.defaultSort);
+      }
+    }
+    document.documentElement.dataset.userMotion = prefs.interface.motion;
+  }, [prefs]);
 
   // Realtime — feed namespace announces newly-published reports.
   useEffect(() => onEvent('feed', 'intel.report.published', () => {
@@ -251,16 +270,35 @@ export default function HomePage() {
     return () => { window.removeEventListener('scroll', onScroll); clearTimeout(t); save(); };
   }, [items, cursor, segment, sort]);
 
-  // Infinite scroll — IntersectionObserver sentinel.
+  // Infinite scroll — IntersectionObserver sentinel. When the cursor is
+  // exhausted the feed *loops*: a fresh first page is pulled (picking up
+  // newly published reports) and the view returns to the top. A cooldown
+  // stops a static feed from refetching in a tight cycle.
+  const lastLoopAt = useRef(0);
+  const [looping, setLooping] = useState(false);
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !cursor) return;
+    if (!el || !items.length) return;
     const io = new IntersectionObserver((es) => {
-      if (es[0]?.isIntersecting) void load(segment, false, cursor);
+      if (!es[0]?.isIntersecting) return;
+      if (cursor) {
+        void load(segment, false, cursor);
+        return;
+      }
+      // Only loop on feeds that actually overflow the viewport — a short
+      // feed keeps the sentinel visible and would refetch pointlessly.
+      if (document.documentElement.scrollHeight < window.innerHeight * 1.2) return;
+      if (Date.now() - lastLoopAt.current < 15_000) return;
+      lastLoopAt.current = Date.now();
+      setLooping(true);
+      void load(segment, true).finally(() => {
+        setLooping(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     }, { rootMargin: '600px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [cursor, load, segment]);
+  }, [cursor, load, segment, items.length]);
 
   // Sliding segment thumb — measure active button.
   useLayoutEffect(() => {
@@ -374,6 +412,15 @@ export default function HomePage() {
         </button>
       </div>
 
+      {/* Pinned shortcuts (Prompt 13 §5) — user-picked quick destinations */}
+      {prefs.shortcuts.length > 0 && (
+        <nav className="oi-pins" aria-label="Pinned shortcuts">
+          {prefs.shortcuts.map((s) => (
+            <Link key={s.label} href={s.href}>📌 {s.label}</Link>
+          ))}
+        </nav>
+      )}
+
       {/* Discovery strip — trending topics + active regions (compact, optional) */}
       {(trends.length > 0 || areas.length > 0) && (
         <div className="oi-strip" aria-label="Discovery" data-tour="feed-discover">
@@ -466,7 +513,7 @@ export default function HomePage() {
         </>
       )}
 
-      <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
+      <div className={`oi-stack oi-stagger${prefs.feed.density === 'compact' ? ' oi-density-compact' : ''}`} style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
         {items.map((c) => {
           const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
           // Constrained connections / lite devices: fewer images, thumbnails only.
@@ -551,6 +598,11 @@ export default function HomePage() {
       </div>
 
       <div ref={sentinelRef} />
+      {!cursor && items.length > 0 && (
+        <p className="oi-caption" style={{ textAlign: 'center', padding: 'var(--oi-space-4)' }}>
+          {looping ? '↺ Checking for new reports…' : '✓ You’re caught up — keep scrolling for the latest'}
+        </p>
+      )}
       {cursor && (
         <div style={{ textAlign: 'center', padding: 'var(--oi-space-5)' }}>
           <Button variant="secondary" loading={loading} onClick={() => void load(segment, false, cursor)}>

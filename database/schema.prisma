@@ -557,6 +557,8 @@ model UserPreferences {
   language      String   @default("en") @db.Char(5)
   notifications Json     @default("{}")
   privacy       Json     @default("{}")
+  /// Interface/feed/media/shortcut preferences (Prompt 13) — merged-patch JSON.
+  personalization Json   @default("{}")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
