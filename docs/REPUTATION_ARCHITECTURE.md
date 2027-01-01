@@ -614,6 +614,27 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > Web: `/heritage` page (localized programme cards with progress,
 > expandable missions with safety notes, milestone bars, spotlights) +
 > rail nav.
+>
+> **P12 shipped** (migration 51 `20270208000000_civic_campaigns` —
+> `Campaign` (7 types, geo-scoped, scoring/eligibility JSON,
+> pointMultiplier, rankBy, badge keys, guarded status), `CampaignEntry`
+> (materialized standings), `CampaignAward` (immutable winners archive,
+> `@@unique(campaignId,userId)`); seeded `campaign-winner`,
+> `campaign-participant`, `season-champion` badges + live
+> `season-2027-01`). `CampaignsService`: guarded lifecycle
+> DRAFT→SCHEDULED→ACTIVE→PAUSED/COMPLETED/CANCELLED; `sweep()` activates
+> due campaigns (+ `campaign.started` to in-scope contributors) and
+> finalizes ended ones — final compute → award rows + winner/participant
+> badges via `awardSystem` + `campaign.awarded`/`campaign.completed`.
+> Scoring counts only EVALUATED+awarded ledger events inside the window
+> (severity/volume can never rank); integrity + opt-out gates reused;
+> eligibility JSON gates trust/account-age/min-qualifying.
+> `campaign.milestone` notifies winner-tier entrants once per campaign.
+> Finished campaigns are immutable; closure is structurally once-only.
+> Routes: user `GET /campaigns[|/archive|/:key]`; admin
+> `admin/reputation/campaigns/*` (CRUD, transition, compute, sweep) —
+> TRUST_SAFETY, audited. Web: `/campaigns` page (live/upcoming cards,
+> expandable standings + winners, archive) + rail nav.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -628,7 +649,8 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **09+** | Remaining surfaces: leaderboard page, badge catalogue page, notification rendering polish | 09 |
 | **10** ✅ | Personal dashboard: aggregated standing/progress/positions/badges/distinctions/activity, enriched contribution history, newcomer onboarding, points + top-tier outbox notifications (day-bucketed/window-deduped), `/dashboard` page + nav. | 02–09 |
 | **11** ✅ | Civic Heritage Programme: 6 configurable programmes, reviewed country localizations + neutral fallback + motif denylist, safety-noted missions with immutable completions, collective milestones (qualifying rows only), audited spotlights, `/heritage` discovery page. | 02,06 |
-| **12** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **12** ✅ | Civic seasons & campaigns: 7 configurable types, guarded lifecycle (DRAFT→SCHEDULED→ACTIVE→PAUSED/COMPLETED/CANCELLED), qualifying-event scoring ×multiplier, eligibility + integrity gates, winners archive + campaign badges, started/milestone/awarded/completed notifications, `/campaigns` page. | 02,06 |
+| **12+** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
 | **13** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,12 |
 | **14** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
 | **15** | Security audit + production gate + monitoring + deployment doc | all |

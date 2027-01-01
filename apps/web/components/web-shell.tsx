@@ -63,6 +63,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/trends', label: 'Trends', icon: <ITrends /> },
     { href: '/missions', label: 'Missions', icon: <IMissions /> },
     { href: '/heritage', label: 'Heritage', icon: <IHeart /> },
+    { href: '/campaigns', label: 'Campaigns', icon: <IGlobe /> },
     { href: '/digest', label: 'Digest', icon: <IDigest /> },
     { href: '/live', label: 'Intel Live', icon: <ILive /> },
     { href: '/ai', label: 'Intel AI', icon: <ISpark /> },

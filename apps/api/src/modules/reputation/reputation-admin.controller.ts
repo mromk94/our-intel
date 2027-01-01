@@ -16,6 +16,7 @@ import { MODERATION, TRUST_SAFETY } from '../../common/auth/staff-roles';
 import type { RewardRule } from '../../common/ledger';
 import type { StandingCriteria } from '../../common/standing';
 import { BadgesService } from './badges.service';
+import { CampaignsService } from './campaigns.service';
 import { ChampionsService } from './champions.service';
 import { HeritageService } from './heritage.service';
 import { LeaderboardsService } from './leaderboards.service';
@@ -38,6 +39,7 @@ export class ReputationAdminController {
     private readonly leaderboards: LeaderboardsService,
     private readonly champions: ChampionsService,
     private readonly heritage: HeritageService,
+    private readonly campaigns: CampaignsService,
   ) {}
 
   @Get('rules')
@@ -412,5 +414,57 @@ export class ReputationAdminController {
     userId: string; programmeKey?: string; period?: string; reason: string;
   }) {
     return this.heritage.spotlight(admin, dto);
+  }
+
+  // ---- civic campaigns ---------------------------------------------------------
+
+  @Get('campaigns')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'All campaigns incl. drafts and unlisted, with entry/award counts' })
+  campaignList() {
+    return this.campaigns.adminList();
+  }
+
+  @Post('campaigns')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create a campaign — jurisdiction resolved server-side (audited)' })
+  campaignCreate(@CurrentUser() admin: User, @Body() dto: {
+    key: string; type: string; name: string; description: string;
+    scope?: string; countryId?: string; adminAreaId?: string; localityId?: string;
+    startsAt: string; endsAt: string;
+    eligibility?: { minTrust?: string; minAccountDays?: number; minQualifyingContributions?: number };
+    scoring?: { types?: string[] };
+    pointMultiplier?: number; rankBy?: string; winnerCount?: number;
+    winnerBadgeKey?: string; participantBadgeKey?: string; visibility?: string;
+  }) {
+    return this.campaigns.create(admin, dto as never);
+  }
+
+  @Put('campaigns/:key')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Edit a live-configurable campaign — finished campaigns are immutable history (audited)' })
+  campaignUpdate(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: Record<string, unknown>) {
+    return this.campaigns.update(admin, key, dto);
+  }
+
+  @Post('campaigns/:key/transition')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Guarded lifecycle transition — COMPLETED writes the immutable winners archive (audited)' })
+  campaignTransition(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: { to: string }) {
+    return this.campaigns.transition(admin, key, dto.to);
+  }
+
+  @Post('campaigns/:key/compute')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Force-materialize campaign standings now (ops + scheduled job entry point)' })
+  campaignCompute(@Param('key') key: string) {
+    return this.campaigns.compute(key);
+  }
+
+  @Post('campaigns/sweep')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Clock sweep — SCHEDULED→ACTIVE, ACTIVE→COMPLETED with awards (scheduled-job entry point)' })
+  campaignSweep() {
+    return this.campaigns.sweep();
   }
 }

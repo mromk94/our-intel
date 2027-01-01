@@ -505,6 +505,8 @@ model User {
   spotlights          ContributorSpotlight[]  @relation("spotlight_user")
   spotlightsGranted   ContributorSpotlight[]  @relation("spotlight_granter")
   localizationsReviewed ProgrammeLocalization[] @relation("localization_reviewer")
+  campaignEntries     CampaignEntry[]
+  campaignAwards      CampaignAward[]
 
   @@index([status])
   @@map("users")
@@ -740,6 +742,7 @@ model Country {
   liveBroadcasts LiveBroadcast[]
   programmeLocalizations ProgrammeLocalization[]
   communityMilestones    CommunityMilestone[]
+  campaigns              Campaign[]
   geoBoundaries  GeographicBoundary[] @relation("country")
   geoFollows     GeoFollow[]          @relation("geoFollow")
   profiles       UserProfile[]
@@ -788,6 +791,7 @@ model AdministrativeArea {
   elections      CommunityElection[]
   commissions    SheriffCommission[]
   civicContributions CivicContribution[]
+  campaigns      Campaign[]
 
   @@unique([countryId, parentId, name])
   @@index([countryId])
@@ -823,6 +827,7 @@ model Locality {
   elections      CommunityElection[]
   commissions    SheriffCommission[]
   civicContributions CivicContribution[]
+  campaigns      Campaign[]
 
   @@index([countryId])
   @@index([adminAreaId])
@@ -3543,4 +3548,116 @@ model ContributorSpotlight {
   @@unique([userId, programmeId, period])
   @@index([createdAt])
   @@map("contributor_spotlights")
+}
+
+// ===========================================================================
+// CIVIC SEASONS & CAMPAIGNS (PROMPT 12) — time-boxed competitive engagement.
+// Campaigns score QUALIFYING ledger events only — never severity,
+// sensationalism, duplicates or raw volume. Recognition only.
+// ===========================================================================
+
+enum CampaignType {
+  MONTHLY_SEASON
+  QUARTERLY_AWARDS
+  NATIONAL_CAMPAIGN
+  REGIONAL_CAMPAIGN
+  LOCAL_COMPETITION
+  CULTURAL_HERITAGE
+  AWARENESS_CAMPAIGN
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+/// A configurable, time-boxed campaign. `scoring` chooses which
+/// contribution types count; `eligibility` gates participation;
+/// `pointMultiplier` affects CAMPAIGN score only — never the real ledger.
+model Campaign {
+  id               String         @id @default(uuid()) @db.Uuid
+  key              String         @unique
+  type             CampaignType
+  name             String
+  description      String
+  /// Jurisdiction — resolved server-side; GLOBAL for platform-wide.
+  scope            LeaderboardScope @default(GLOBAL)
+  countryId        String?        @map("country_id") @db.Uuid
+  adminAreaId      String?        @map("admin_area_id") @db.Uuid
+  localityId       String?        @map("locality_id") @db.Uuid
+  startsAt         DateTime       @map("starts_at") @db.Timestamptz
+  endsAt           DateTime       @map("ends_at") @db.Timestamptz
+  /// Participation gates: {minTrust?:label, minAccountDays?:int,
+  /// minQualifyingContributions?:int}
+  eligibility      Json?          @db.JsonB
+  /// {types?:ContributionType[]} — null = all qualifying types count.
+  scoring          Json?          @db.JsonB
+  /// Campaign-score multiplier — never touches the real point ledger.
+  pointMultiplier  Float          @default(1) @map("point_multiplier")
+  /// 'points' | 'count' | 'validated'
+  rankBy           String         @default("points") @map("rank_by")
+  /// Top-N finishers receive the winner badge + archive entry.
+  winnerCount      Int            @default(3) @map("winner_count")
+  winnerBadgeKey   String?        @map("winner_badge_key")
+  /// Everyone who meets the participation requirement gets this badge.
+  participantBadgeKey String?     @map("participant_badge_key")
+  /// PUBLIC = discovery surfaces; UNLISTED = direct link only.
+  visibility       String         @default("PUBLIC")
+  status           CampaignStatus @default(DRAFT)
+  version          Int            @default(1)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+
+  country   Country?            @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality  Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  entries   CampaignEntry[]
+  awards    CampaignAward[]
+
+  @@index([status, startsAt])
+  @@index([type, status])
+  @@map("campaigns")
+}
+
+/// Materialized campaign standings — snapshot per compute, like boards.
+model CampaignEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  campaignId      String   @map("campaign_id") @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  /// Campaign score — awardedPoints × pointMultiplier (campaign-only).
+  score           Float
+  rank            Int
+  qualifyingCount Int      @map("qualifying_count")
+  computedAt      DateTime @default(now()) @map("computed_at") @db.Timestamptz
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, rank])
+  @@map("campaign_entries")
+}
+
+/// Immutable winners archive — written at campaign closure, never
+/// rewritten. COMPLETED campaigns keep their final results forever.
+model CampaignAward {
+  id           String   @id @default(uuid()) @db.Uuid
+  campaignId   String   @map("campaign_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  /// Final standing — 1..winnerCount.
+  rank         Int
+  /// Linked badge award when the campaign issues badges.
+  badgeAwardId String?  @map("badge_award_id") @db.Uuid
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+  @@index([campaignId, rank])
+  @@map("campaign_awards")
 }
