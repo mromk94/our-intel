@@ -96,6 +96,10 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'reputation.champion_awarded': (e) => this.onReputation(e),
       'reputation.points_earned': (e) => this.onReputation(e),
       'reputation.leaderboard_placed': (e) => this.onReputation(e),
+      'heritage.mission_completed': (e) => this.onReputation(e),
+      'heritage.programme_completed': (e) => this.onReputation(e),
+      'heritage.milestone_reached': (e) => this.onReputation(e),
+      'heritage.spotlight': (e) => this.onReputation(e),
     };
   }
 

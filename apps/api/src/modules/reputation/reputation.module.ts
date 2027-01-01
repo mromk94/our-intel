@@ -3,6 +3,8 @@ import { BadgesService } from './badges.service';
 import { ChampionsService } from './champions.service';
 import { CivicIdentityService } from './identity.service';
 import { DashboardService } from './dashboard.service';
+import { HeritageController } from './heritage.controller';
+import { HeritageService } from './heritage.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationAdminController } from './reputation-admin.controller';
 import { ReputationController } from './reputation.controller';
@@ -12,8 +14,8 @@ import { RewardsService } from './rewards.service';
 import { TrustService } from './trust.service';
 
 @Module({
-  controllers: [ReputationController, ReputationAdminController],
-  providers: [ReputationService, RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService, DashboardService],
-  exports: [RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService, DashboardService],
+  controllers: [ReputationController, ReputationAdminController, HeritageController],
+  providers: [ReputationService, RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService, DashboardService, HeritageService],
+  exports: [RewardsService, TrustService, RanksService, BadgesService, LeaderboardsService, ChampionsService, CivicIdentityService, DashboardService, HeritageService],
 })
 export class ReputationModule {}

@@ -17,6 +17,7 @@ import type { RewardRule } from '../../common/ledger';
 import type { StandingCriteria } from '../../common/standing';
 import { BadgesService } from './badges.service';
 import { ChampionsService } from './champions.service';
+import { HeritageService } from './heritage.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { RanksService, type RankCriteria } from './ranks.service';
 import { RewardsService } from './rewards.service';
@@ -36,6 +37,7 @@ export class ReputationAdminController {
     private readonly badges: BadgesService,
     private readonly leaderboards: LeaderboardsService,
     private readonly champions: ChampionsService,
+    private readonly heritage: HeritageService,
   ) {}
 
   @Get('rules')
@@ -310,5 +312,105 @@ export class ReputationAdminController {
     @Query('status') status?: string,
   ) {
     return this.champions.terms({ scope, scopeId, status });
+  }
+
+  // ---- civic heritage programme ---------------------------------------------------
+
+  @Get('heritage/programmes')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'All programmes incl. inactive, with localization review states' })
+  heritageList() {
+    return this.heritage.adminList();
+  }
+
+  @Post('heritage/programmes')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create a configurable programme (audited)' })
+  heritageCreateProgramme(@CurrentUser() admin: User, @Body() dto: {
+    key: string; category: string; name: string; description: string;
+    completionBadgeKey?: string; activeFrom?: string; activeTo?: string; sortOrder?: number;
+  }) {
+    return this.heritage.createProgramme(admin, dto);
+  }
+
+  @Put('heritage/programmes/:key')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Update programme — bumps version, never rewrites history (audited)' })
+  heritageUpdateProgramme(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: {
+    name?: string; description?: string; active?: boolean; sortOrder?: number;
+    completionBadgeKey?: string | null; activeFrom?: string | null; activeTo?: string | null;
+  }) {
+    return this.heritage.updateProgramme(admin, key, dto);
+  }
+
+  @Post('heritage/programmes/:key/localizations')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Upsert country cultural content — saved as DRAFT; only REVIEWED ' +
+      'localizations are served. Sacred motifs/titles refused.',
+  })
+  heritageUpsertLocalization(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: {
+    countryCode?: string | null; name: string; description: string;
+    motif?: string | null; palette?: unknown;
+  }) {
+    return this.heritage.upsertLocalization(admin, key, dto);
+  }
+
+  @Post('heritage/localizations/:id/review')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Approve (REVIEWED) or reject cultural content — rejection needs a note (audited)' })
+  heritageReviewLocalization(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: {
+    status: 'REVIEWED' | 'REJECTED'; note?: string;
+  }) {
+    return this.heritage.reviewLocalization(admin, id, dto);
+  }
+
+  @Post('heritage/programmes/:key/missions')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create a programme mission — safety note mandatory (audited)' })
+  heritageCreateMission(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: {
+    key: string; title: string; description: string; safetyNote: string;
+    requirements: { contributionType: string; count: number; withinDays?: number; geoScoped?: boolean };
+    sortOrder?: number;
+  }) {
+    return this.heritage.createMission(admin, key, dto);
+  }
+
+  @Put('heritage/missions/:id')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Update a mission — safety note can never be emptied (audited)' })
+  heritageUpdateMission(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: {
+    title?: string; description?: string; safetyNote?: string;
+    requirements?: { contributionType: string; count: number; withinDays?: number; geoScoped?: boolean };
+    active?: boolean; sortOrder?: number;
+  }) {
+    return this.heritage.updateMission(admin, id, dto);
+  }
+
+  @Post('heritage/milestones')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create or update a community milestone (audited)' })
+  heritageUpsertMilestone(@CurrentUser() admin: User, @Body() dto: {
+    key: string; name?: string; description?: string; programmeKey?: string | null;
+    scope?: string; countryCode?: string | null; contributionTypes?: string[]; threshold?: number;
+  }) {
+    return this.heritage.upsertMilestone(admin, dto);
+  }
+
+  @Post('heritage/milestones/sweep')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Recompute milestones from the ledger — crossing the threshold marks achieved + notifies contributors (scheduled-job entry point)' })
+  heritageSweep() {
+    return this.heritage.sweepMilestones();
+  }
+
+  @Post('heritage/spotlights')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Grant a contributor spotlight — public reason required (audited)' })
+  heritageSpotlight(@CurrentUser() admin: User, @Body() dto: {
+    userId: string; programmeKey?: string; period?: string; reason: string;
+  }) {
+    return this.heritage.spotlight(admin, dto);
   }
 }

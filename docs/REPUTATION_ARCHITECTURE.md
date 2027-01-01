@@ -595,6 +595,26 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > standing grid, distinctions, badge collection, history, onboarding
 > empty state) + rail nav entry.
 
+> **P11 shipped** (migration 50 `20270207000000_civic_heritage` —
+> `CivicProgramme`, `ProgrammeLocalization` (ContentReview gated),
+> `ProgrammeMission` (mandatory safetyNote), immutable
+> `MissionCompletion`, `CommunityMilestone`, `ContributorSpotlight`).
+> `HeritageService`: six seeded configurable programmes; cultural
+> content served only when REVIEWED for the member's country else the
+> neutral default (DRAFT/REJECTED never leak); sacred/title motifs
+> refused at write time. Reading a programme evaluates missions →
+> immutable completions + `heritage.mission_completed`; all missions
+> done → completion badge via `awardSystem` (new engine path on
+> `BadgesService`). `sweepMilestones` counts qualifying ledger rows
+> (EVALUATED, awarded>0), marks achievedAt once, notifies contributors
+> with per-user dedupe. Spotlights are audited editorial records with a
+> required public reason. Routes: user `GET /heritage/programmes[|/:key|
+> /milestones|/spotlights]`; admin `admin/reputation/heritage/*` (CRUD,
+> localization review, sweep, spotlight) — all TRUST_SAFETY, all audited.
+> Web: `/heritage` page (localized programme cards with progress,
+> expandable missions with safety notes, milestone bars, spotlights) +
+> rail nav.
+
 | Prompt | Scope | Depends |
 |---|---|---|
 | **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
@@ -607,10 +627,11 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **09** ✅ | Civic identity: aggregated portrait service, display prefs (points/badges/stats/distinctions/boards + per-badge hiding + frame), rank-configured benefits (display-only), `/users/:handle/civic` profile extension, shared `CivicIdentity` card + hero emblem on both profile surfaces. | 03–08 |
 | **09+** | Remaining surfaces: leaderboard page, badge catalogue page, notification rendering polish | 09 |
 | **10** ✅ | Personal dashboard: aggregated standing/progress/positions/badges/distinctions/activity, enriched contribution history, newcomer onboarding, points + top-tier outbox notifications (day-bucketed/window-deduped), `/dashboard` page + nav. | 02–09 |
-| **11** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
-| **12** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,11 |
-| **13** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
-| **14** | Security audit + production gate + monitoring + deployment doc | all |
+| **11** ✅ | Civic Heritage Programme: 6 configurable programmes, reviewed country localizations + neutral fallback + motif denylist, safety-noted missions with immutable completions, collective milestones (qualifying rows only), audited spotlights, `/heritage` discovery page. | 02,06 |
+| **12** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **13** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,12 |
+| **14** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
+| **15** | Security audit + production gate + monitoring + deployment doc | all |
 
 **Ordering rationale**: the ledger and points engine are the foundation
 everything reads; ranks/badges/leaderboards are independent of each

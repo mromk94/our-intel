@@ -500,6 +500,12 @@ model User {
   championTermsRevoked ChampionTerm[]     @relation("champion_revoker")
   titlesUpdated       DistinctionTitle[]  @relation("title_updated_by")
 
+  // Civic heritage — participations and editorial records.
+  missionCompletions  MissionCompletion[]
+  spotlights          ContributorSpotlight[]  @relation("spotlight_user")
+  spotlightsGranted   ContributorSpotlight[]  @relation("spotlight_granter")
+  localizationsReviewed ProgrammeLocalization[] @relation("localization_reviewer")
+
   @@index([status])
   @@map("users")
 }
@@ -732,6 +738,8 @@ model Country {
   organizations  Organization[]
   geoAliases     GeographicAlias[]    @relation("country")
   liveBroadcasts LiveBroadcast[]
+  programmeLocalizations ProgrammeLocalization[]
+  communityMilestones    CommunityMilestone[]
   geoBoundaries  GeographicBoundary[] @relation("country")
   geoFollows     GeoFollow[]          @relation("geoFollow")
   profiles       UserProfile[]
@@ -2119,6 +2127,7 @@ model Badge {
   country   Country?     @relation(fields: [countryId], references: [id], onDelete: SetNull)
   awards    BadgeAward[]
   updatedBy User?        @relation("badge_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
+  programmesCompletion CivicProgramme[] @relation("programme_completion_badge")
 
   @@index([category, active])
   @@map("badges")
@@ -3365,4 +3374,173 @@ model GovernancePolicy {
 
   @@index([status])
   @@map("governance_policies")
+}
+
+// ===========================================================================
+// CIVIC HERITAGE PROGRAMME (PROMPT 11) — configurable cultural recognition.
+// Programmes celebrate participation/heritage; recognition only — nothing
+// here grants authority, moderation reach, or credibility weight.
+// ===========================================================================
+
+enum ProgrammeCategory {
+  ROOTS_COLLECTION
+  WATCHFUL_CITY
+  BUILDERS_SEASON
+  KNOWLEDGE_KEEPERS
+  HERITAGE_MONTH
+  PEOPLES_RECORD
+}
+
+/// Cultural content review — only REVIEWED localizations are served to
+/// members; DRAFT/REJECTED fall back to the neutral default record.
+enum ContentReview {
+  DRAFT
+  REVIEWED
+  REJECTED
+}
+
+/// A configurable recognition programme (never a one-off campaign).
+model CivicProgramme {
+  id               String            @id @default(uuid()) @db.Uuid
+  key              String            @unique
+  category         ProgrammeCategory
+  /// Neutral default name/description — used whenever a country has no
+  /// reviewed localization. Always culturally safe.
+  name             String
+  description      String
+  /// Completion badge — engine-issued when every active mission completes.
+  completionBadgeId String?          @unique @map("completion_badge_id") @db.Uuid
+  /// Optional run window — null = evergreen.
+  activeFrom       DateTime?         @map("active_from") @db.Timestamptz
+  activeTo         DateTime?         @map("active_to") @db.Timestamptz
+  active           Boolean           @default(true)
+  sortOrder        Int               @default(0) @map("sort_order")
+  version          Int               @default(1)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  completionBadge Badge?                  @relation("programme_completion_badge", fields: [completionBadgeId], references: [id], onDelete: SetNull)
+  localizations   ProgrammeLocalization[]
+  missions        ProgrammeMission[]
+  milestones      CommunityMilestone[]
+  spotlights      ContributorSpotlight[]
+
+  @@index([category, active])
+  @@map("civic_programmes")
+}
+
+/// Region-aware cultural content for a programme. countryId NULL = the
+/// neutral default record every programme carries. Cultural names, motifs
+/// and palettes must pass human review before they are served; sacred
+/// symbols and traditional titles are rejected at the API layer.
+model ProgrammeLocalization {
+  id            String        @id @default(uuid()) @db.Uuid
+  programmeId   String        @map("programme_id") @db.Uuid
+  countryId     String?       @map("country_id") @db.Uuid
+  name          String
+  description   String
+  /// Craft/geography motif key (e.g. 'textile/adire', 'pattern/zellige',
+  /// 'landscape/highlands') — decorative only, never a sacred symbol.
+  motif         String?
+  /// {accent:'#…'} — presentation tokens for the discovery surface.
+  palette       Json?         @db.JsonB
+  reviewStatus  ContentReview @default(DRAFT) @map("review_status")
+  reviewedById  String?       @map("reviewed_by_id") @db.Uuid
+  reviewedAt    DateTime?     @map("reviewed_at") @db.Timestamptz
+  reviewNote    String?       @map("review_note")
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  programme  CivicProgramme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  country    Country?       @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  reviewedBy User?          @relation("localization_reviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([programmeId, reviewStatus])
+  @@map("programme_localizations")
+}
+
+/// A configurable mission inside a programme. The safetyNote is REQUIRED —
+/// missions may never encourage trespass, dangerous investigation,
+/// confrontation or surveillance of private individuals.
+model ProgrammeMission {
+  id           String  @id @default(uuid()) @db.Uuid
+  programmeId  String  @map("programme_id") @db.Uuid
+  key          String
+  title        String
+  description  String
+  safetyNote   String  @map("safety_note")
+  /// Machine-evaluable requirement:
+  /// {contributionType, count, withinDays?, geoScoped?}
+  requirements Json    @db.JsonB
+  sortOrder    Int     @default(0) @map("sort_order")
+  active       Boolean @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  programme   CivicProgramme      @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  completions MissionCompletion[]
+
+  @@unique([programmeId, key])
+  @@index([programmeId, active])
+  @@map("programme_missions")
+}
+
+/// Immutable proof a member completed a mission — historical programme
+/// record, never rewritten. @@unique makes completion idempotent.
+model MissionCompletion {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  missionId   String   @map("mission_id") @db.Uuid
+  /// {contributionIds:[…], evaluatedAt}
+  evidence    Json?    @db.JsonB
+  completedAt DateTime @default(now()) @map("completed_at") @db.Timestamptz
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mission ProgrammeMission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, missionId])
+  @@index([missionId])
+  @@map("mission_completions")
+}
+
+/// Collective milestone — counts QUALIFYING, non-duplicated contributions
+/// (EVALUATED with awardedPoints > 0) across the community.
+model CommunityMilestone {
+  id                String   @id @default(uuid()) @db.Uuid
+  programmeId       String?  @map("programme_id") @db.Uuid
+  key               String   @unique
+  name              String
+  description       String
+  scope             LeaderboardScope @default(GLOBAL)
+  countryId         String?  @map("country_id") @db.Uuid
+  /// Contribution types that qualify.
+  contributionTypes ContributionType[] @map("contribution_types")
+  threshold         Int
+  /// Last computed progress snapshot (sweep writes it).
+  progress          Int      @default(0)
+  achievedAt        DateTime? @map("achieved_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  programme CivicProgramme? @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  country   Country?        @relation(fields: [countryId], references: [id], onDelete: SetNull)
+
+  @@map("community_milestones")
+}
+
+/// Contributor spotlight — audited editorial recognition, not an election.
+model ContributorSpotlight {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  programmeId String?  @map("programme_id") @db.Uuid
+  /// 'YYYY-MM' recognition month.
+  period      String
+  /// Required public reason — spotlights must be explainable.
+  reason      String
+  grantedById String   @map("granted_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User            @relation("spotlight_user", fields: [userId], references: [id], onDelete: Cascade)
+  programme CivicProgramme? @relation(fields: [programmeId], references: [id], onDelete: SetNull)
+  grantedBy User            @relation("spotlight_granter", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@unique([userId, programmeId, period])
+  @@index([createdAt])
+  @@map("contributor_spotlights")
 }

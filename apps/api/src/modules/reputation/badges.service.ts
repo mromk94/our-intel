@@ -190,6 +190,35 @@ export class BadgesService {
   }
 
   /**
+   * Engine-issued award — for subsystems (heritage programmes) that earned
+   * a badge through an objective recorded event, not a manual grant.
+   * Idempotent per (user, badge) unless the badge allows repeats.
+   */
+  async awardSystem(
+    input: { badgeKey: string; userId: string; reason: string; issuingEvent?: Prisma.InputJsonValue; countryId?: string | null },
+    tx?: Tx,
+  ) {
+    const run = async (t: Tx) => {
+      const badge = await t.badge.findUnique({ where: { key: input.badgeKey } });
+      if (!badge || !badge.active) return null;
+      if (!badge.allowMultiple) {
+        const held = await t.badgeAward.count({
+          where: { userId: input.userId, badgeId: badge.id, status: 'ACTIVE' },
+        });
+        if (held > 0) return null;
+      }
+      return this.issue(t, {
+        badge,
+        userId: input.userId,
+        reason: input.reason,
+        countryId: input.countryId ?? null,
+        issuingEvent: input.issuingEvent ?? ({ type: 'system' } as Prisma.InputJsonValue),
+      });
+    };
+    return tx ? run(tx) : this.prisma.$transaction((t) => run(t as Tx));
+  }
+
+  /**
    * Manual grant — the audited special-recognition path. A reason is
    * required (fabricated history is the failure mode this guards) and
    * nobody may award a badge to themselves.
