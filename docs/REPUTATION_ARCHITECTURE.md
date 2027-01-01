@@ -540,6 +540,25 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > never carry coordinates/reports. Routes: `GET /reputation/
 > leaderboards/:category` (paginated), `…/me` position, prefs
 > GET/PUT; admin compute + runs journal.
+>
+> **P08 shipped** (migration 48 `20270205000000_champion_titles` —
+> `DistinctionTitle` + `ChampionTerm`, `@@unique(titleId, scope,
+> scopeId, periodStart)` = one champion per jurisdiction per window).
+> `ChampionsService` selects the top *period* contributor per
+> jurisdiction — windowed qualifying points + qualifying/validated
+> floors + trust threshold + integrity/opt-out gates (never lifetime).
+> Terms keep holder, denormalized jurisdiction labels, period/term
+> dates, ranking snapshot, qualification evidence, award event,
+> titleVersion — completed periods are never silently rewritten.
+> Lifecycle UPCOMING→ACTIVE→COMPLETED→HISTORICAL (+REVOKED with
+> private reason); new ACTIVE term closes the prior COMPLETED to
+> HISTORICAL — former holders permanently visible. Manual grant is
+> audited + reason-required, self-award forbidden, backdating marked.
+> Scopes LOCALITY/ADMIN_AREA/COUNTRY validated against real geography;
+> GLOBAL rejected. Public board = current + previous per jurisdiction;
+> `/reputation/me/championships` is the permanent personal record.
+> `/champions` web page ships cascading geo pickers + champion wall.
+> Titles confer recognition only — no authority writes anywhere.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -549,11 +568,12 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **05** ✅ | Civic ranks: seeded 6-rank catalogue, multi-criteria evaluation + promotion, immutable `RankHolding` history, award outbox → notification, admin create/edit/preview/impact/revoke. | 02 |
 | **06** ✅ | Badges: 8-category catalogue, shared standing-criteria engine, immutable `BadgeAward` history (ACTIVE→HISTORICAL/EXPIRED/REVOKED), title supersession preserving former holders, audited manual grants (no self-award), private revocation reasons, holders wall, award outbox → notification. | 02 |
 | **07** ✅ | Leaderboards: snapshot engine (geo scopes × periods × 7 categories), versioned ranking + configurable tie-breakers, integrity + opt-out gates, identity masking, paginated reads + position lookup, admin compute/journal. | 02 |
-| **06** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
-| **07** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
-| **08** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,07 |
-| **09** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
-| **10** | Security audit + production gate + monitoring + deployment doc | all |
+| **08** ✅ | Champion titles: `DistinctionTitle`/`ChampionTerm` lifecycle (UPCOMING→ACTIVE→COMPLETED→HISTORICAL/REVOKED), windowed jurisdictional selection with standing gates, immutable terms + ranking snapshots, audited manual grants, public wall + `/champions` page. | 04,07 |
+| **09** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
+| **10** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **11** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,10 |
+| **12** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
+| **13** | Security audit + production gate + monitoring + deployment doc | all |
 
 **Ordering rationale**: the ledger and points engine are the foundation
 everything reads; ranks/badges/leaderboards are independent of each

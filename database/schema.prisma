@@ -495,6 +495,10 @@ model User {
   badgeAwardsRevoked  BadgeAward[]        @relation("badge_award_revoker")
   badgesUpdated       Badge[]             @relation("badge_updated_by")
   leaderboardEntries  LeaderboardEntry[]
+  championTerms       ChampionTerm[]      @relation("champion_user")
+  championTermsAwarded ChampionTerm[]     @relation("champion_awarder")
+  championTermsRevoked ChampionTerm[]     @relation("champion_revoker")
+  titlesUpdated       DistinctionTitle[]  @relation("title_updated_by")
 
   @@index([status])
   @@map("users")
@@ -2240,6 +2244,104 @@ model LeaderboardRun {
 
   @@index([category, period, scope, computedAt])
   @@map("leaderboard_runs")
+}
+
+/// Recognition period kinds — monthly is the featured default.
+enum ChampionPeriodKind {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  CUSTOM
+}
+
+enum ChampionTermStatus {
+  /// Scheduled — the window hasn't opened yet.
+  UPCOMING
+  /// Currently held — the live title.
+  ACTIVE
+  /// Window closed, awaiting succession.
+  COMPLETED
+  /// Succeeded — permanent historical record.
+  HISTORICAL
+  /// Documented-review revocation.
+  REVOKED
+}
+
+/// A distinction title definition — e.g. Community Champion. Titles are
+/// configured once and re-awarded per jurisdiction per period.
+model DistinctionTitle {
+  id          String             @id @default(uuid()) @db.Uuid
+  key         String             @unique
+  name        String
+  description String?
+  /// The recognition cadence this title awards on.
+  periodKind  ChampionPeriodKind @default(MONTHLY) @map("period_kind")
+  /// For CUSTOM periods — the window length in days.
+  customDays  Int?               @map("custom_days")
+  /// Qualification config — {minPoints, minQualifyingContributions,
+  /// minValidated, minTrust, tieBreakers[]}. Never lifetime points alone.
+  criteria    Json?              @db.JsonB
+  artwork     Json?              @db.JsonB
+  /// Bumped on criteria edits — terms stamp the version they ran under.
+  version     Int                @default(1)
+  active      Boolean            @default(true)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedById String?            @map("updated_by_id") @db.Uuid
+
+  terms     ChampionTerm[]
+  updatedBy User? @relation("title_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("distinction_titles")
+}
+
+/// Immutable champion term history — every award is a permanent record.
+/// One champion per title per jurisdiction per period (unique key);
+/// a new holder NEVER overwrites an existing holder.
+model ChampionTerm {
+  id          String             @id @default(uuid()) @db.Uuid
+  titleId     String             @map("title_id") @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  status      ChampionTermStatus @default(UPCOMING)
+  /// Jurisdiction — reuses the leaderboard scope vocabulary. Titles are
+  /// never GLOBAL: they belong to a place.
+  scope       LeaderboardScope
+  scopeId     String             @map("scope_id") @db.Uuid
+  /// Denormalized jurisdiction labels captured at award time — display
+  /// can never be rewritten by later geo edits (no misrepresentation).
+  jurisdiction Json?             @db.JsonB
+  /// The selection window that was evaluated.
+  periodStart DateTime           @map("period_start") @db.Timestamptz
+  periodEnd   DateTime           @map("period_end") @db.Timestamptz
+  /// The recognition window — when the title is held.
+  termStart   DateTime           @map("term_start") @db.Timestamptz
+  termEnd     DateTime           @map("term_end") @db.Timestamptz
+  /// The top-N board at selection time — the standing the win came from.
+  rankingSnapshot Json?          @map("ranking_snapshot") @db.JsonB
+  /// Qualification evidence — per-criterion checks at selection.
+  evidence    Json?              @db.JsonB
+  /// {type:'selection'|'admin_grant', actorId?} — manual awards carry
+  /// the granting admin; backdated awards are marked here + audited.
+  awardEvent  Json?              @map("award_event") @db.JsonB
+  awardedById String?            @map("awarded_by_id") @db.Uuid
+  /// The title-criteria version this term ran under.
+  titleVersion Int               @map("title_version")
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  completedAt DateTime?          @map("completed_at") @db.Timestamptz
+  revokedAt   DateTime?          @map("revoked_at") @db.Timestamptz
+  revokedById String?            @map("revoked_by_id") @db.Uuid
+  /// PRIVATE — never serialized on public surfaces.
+  revokeReason String?           @map("revoke_reason")
+
+  title     DistinctionTitle @relation(fields: [titleId], references: [id])
+  user      User             @relation("champion_user", fields: [userId], references: [id], onDelete: Cascade)
+  awardedBy User?            @relation("champion_awarder", fields: [awardedById], references: [id], onDelete: SetNull)
+  revokedBy User?            @relation("champion_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  /// One champion per title per jurisdiction per selection window.
+  @@unique([titleId, scope, scopeId, periodStart])
+  @@index([scope, scopeId, status])
+  @@index([userId, status])
+  @@map("champion_terms")
 }
 
 /// Materialized balance + standing projection — derived, rebuildable, and

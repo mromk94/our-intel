@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { BadgesService } from './badges.service';
+import { ChampionsService } from './champions.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { ReputationService } from './reputation.service';
 import { RanksService } from './ranks.service';
@@ -18,6 +19,7 @@ export class ReputationController {
     private readonly ranks: RanksService,
     private readonly badges: BadgesService,
     private readonly leaderboards: LeaderboardsService,
+    private readonly champions: ChampionsService,
   ) {}
 
   @Get('me')
@@ -160,5 +162,26 @@ export class ReputationController {
     @Body() dto: { optOut?: boolean; identity?: string },
   ) {
     return this.leaderboards.setPrefs(user.id, dto ?? {});
+  }
+
+  // ---- community champions -------------------------------------------------------
+
+  @Get('champions')
+  @ApiOperation({
+    summary:
+      'A jurisdiction\'s champion wall — current title holder + previous ' +
+      'champions with their recognition periods (permanently visible)',
+  })
+  championBoard(
+    @Query('scope') scope: LeaderboardScope,
+    @Query('scopeId') scopeId: string,
+  ) {
+    return this.champions.board(scope, scopeId);
+  }
+
+  @Get('me/championships')
+  @ApiOperation({ summary: 'Your championship record — every term, permanently' })
+  myChampionships(@CurrentUser() user: User) {
+    return this.champions.mine(user.id);
   }
 }

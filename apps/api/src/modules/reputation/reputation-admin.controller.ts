@@ -9,13 +9,14 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, Prisma, ReputationFlagStatus, User } from '@prisma/client';
+import type { ChampionPeriodKind, LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, Prisma, ReputationFlagStatus, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { MODERATION, TRUST_SAFETY } from '../../common/auth/staff-roles';
 import type { RewardRule } from '../../common/ledger';
 import type { StandingCriteria } from '../../common/standing';
 import { BadgesService } from './badges.service';
+import { ChampionsService } from './champions.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { RanksService, type RankCriteria } from './ranks.service';
 import { RewardsService } from './rewards.service';
@@ -34,6 +35,7 @@ export class ReputationAdminController {
     private readonly ranks: RanksService,
     private readonly badges: BadgesService,
     private readonly leaderboards: LeaderboardsService,
+    private readonly champions: ChampionsService,
   ) {}
 
   @Get('rules')
@@ -254,5 +256,59 @@ export class ReputationAdminController {
   @ApiOperation({ summary: 'Computation journal — when each board was materialized, entries written, duration' })
   boardRuns(@Query('limit') limit?: string) {
     return this.leaderboards.runs(limit ? parseInt(limit, 10) : 50);
+  }
+
+  // ---- community champions -----------------------------------------------------------
+
+  @Post('champions/select')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Run champion selection for a jurisdiction + period — idempotent ' +
+      'per window (one champion per period, never overwritten)',
+  })
+  selectChampion(@Body() dto: {
+    titleKey?: string; scope: LeaderboardScope; scopeId: string; periodKind?: ChampionPeriodKind;
+  }) {
+    return this.champions.select(dto);
+  }
+
+  @Post('champions/terms')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Manual title award — audited, reason required, self-award forbidden, ' +
+      'backdated awards marked',
+  })
+  grantChampion(@CurrentUser() admin: User, @Body() dto: {
+    titleKey?: string; scope: LeaderboardScope; scopeId: string; userId: string;
+    periodStart: string; periodEnd: string; reason: string;
+  }) {
+    return this.champions.grant(admin, dto);
+  }
+
+  @Post('champions/terms/:id/revoke')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Documented-review revocation — reason required, never exposed publicly' })
+  revokeChampion(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { reason?: string }) {
+    return this.champions.revoke(admin, id, dto.reason ?? '');
+  }
+
+  @Post('champions/sweep')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Clock sweep — UPCOMING→ACTIVE, ACTIVE→COMPLETED' })
+  championSweep() {
+    return this.champions.sweep();
+  }
+
+  @Get('champions/terms')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Term history — filter by jurisdiction + status' })
+  championTerms(
+    @Query('scope') scope?: LeaderboardScope,
+    @Query('scopeId') scopeId?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.champions.terms({ scope, scopeId, status });
   }
 }
