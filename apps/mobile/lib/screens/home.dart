@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/api.dart';
+import '../app/net.dart';
+import '../app/offline.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -36,6 +38,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (mounted) OnboardingScreen.showIfNeeded(context);
     });
     // Discovery strip — public pulse regions + trending topics.
+    // Skipped on constrained connections — nonessential requests.
+    if (NetMonitor.instance.constrained) return;
     AuthState.instance.call('GET', '/v1/pulse', auth: false).then((r) {
       if (!mounted || !r.ok) return;
       setState(() => _areas =
@@ -267,6 +271,9 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
   bool _loading = false;
   bool _refreshing = true;
   String? _error;
+  int? _staleAt;
+
+  String get _cacheKey => 'feed-${widget.segment}-${widget.latest}';
 
   @override
   bool get wantKeepAlive => true;
@@ -300,15 +307,32 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
     setState(() => _refreshing = false);
     _loading = false;
     if (!res.ok) {
-      _error = Plain.friendlyError(res.error,
-          fallback: "Couldn't refresh the feed. Your saved content is still here.");
+      // Offline path — fall back to the persistent cache and label it.
+      final cached = await cacheGet(_cacheKey);
+      final cachedItems = (cached?.data as Map?)?['items'] as List?;
+      if (cached != null && cachedItems != null && cachedItems.isNotEmpty) {
+        _items
+          ..clear()
+          ..addAll(cachedItems.cast<Map<String, dynamic>>());
+        _cursor = null;
+        _staleAt = cached.savedAt;
+        _error = null;
+        setState(() {});
+      } else {
+        _error = Plain.friendlyError(res.error,
+            fallback: "Couldn't refresh the feed. Your saved content is still here.");
+      }
       return;
     }
     _error = null;
+    _staleAt = null;
     final data = res.data as Map<String, dynamic>;
     final next = (data['items'] as List).cast<Map<String, dynamic>>();
     _cursor = data['meta']?['nextCursor'] as String?;
-    if (!more) _items.clear();
+    if (!more) {
+      _items.clear();
+      cacheSet(_cacheKey, {'items': next}); // offline-readable copy
+    }
     // Dedup — reposted reports can re-surface.
     final seen = _items.map((i) => i['id']).toSet();
     _items.addAll(next.where((i) => seen.add(i['id'])));
@@ -404,21 +428,33 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
       );
     }
 
+    final poor = NetMonitor.instance.quality == NetQuality.poor ||
+        NetMonitor.instance.quality == NetQuality.offline;
+    final extraRows = (_staleAt != null ? 1 : 0) + (_cursor != null ? 1 : 0);
+
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
         controller: _scroll,
         padding: const EdgeInsets.all(AppSpacing.s5),
-        itemCount: _items.length + (_cursor != null ? 1 : 0),
+        itemCount: _items.length + extraRows,
         separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.s4),
         itemBuilder: (context, i) {
-          if (i >= _items.length) {
+          if (_staleAt != null && i == 0) {
+            return Text(
+              '📥 Showing saved reports from ${cacheAge(_staleAt!)} — may be out of date.',
+              style: AppTypography.caption.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            );
+          }
+          final ri = _staleAt != null ? i - 1 : i;
+          if (ri >= _items.length) {
             return const Padding(
               padding: EdgeInsets.all(AppSpacing.s4),
               child: Center(child: CircularProgressIndicator()),
             );
           }
-          final c = _items[i];
+          final c = _items[ri];
           final country = c['country'] as Map? ?? {};
           final area = c['adminArea'] as Map? ?? {};
           final locality = c['locality'] as Map? ?? {};
@@ -455,7 +491,8 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
                     '✓ ${stats['confirmations'] ?? 0} confirmations · 💬 ${stats['comments'] ?? 0} · ▲ ${stats['reactions'] ?? 0}',
                 onTap: () => context.push(AppRoutes.intel(c['id'] as String)),
               ),
-              if (media.isNotEmpty && (media.first as Map)['kind'] == 'IMAGE')
+              // Text-first on very poor links — media waits for the user.
+              if (!poor && media.isNotEmpty && (media.first as Map)['kind'] == 'IMAGE')
                 ClipRRect(
                   borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
                   child: Image.network(

@@ -945,3 +945,65 @@ body {
   background: linear-gradient(135deg, var(--oi-accent-primary), var(--oi-accent-primary-active));
   animation: oi-pop var(--oi-motion-success-pop) var(--oi-ease-emphasized) both;
 }
+
+/* ---- Prompt 09: network status + offline ---------------------------- */
+
+/* Network status banner — subtle strip under the header */
+.oi-netbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 var(--oi-space-3);
+  padding: 8px 14px; border-radius: var(--oi-radius-pill);
+  font-size: 12.5px; font-weight: 500;
+  animation: oi-fab-in var(--oi-motion-fab-present) var(--oi-ease-decelerate) both;
+}
+.oi-netbar--off {
+  background: rgba(224,122,95,0.12);
+  border: 1px solid rgba(224,122,95,0.35);
+  color: var(--oi-text-primary);
+}
+.oi-netbar--weak {
+  background: rgba(230,192,102,0.1);
+  border: 1px solid rgba(230,192,102,0.3);
+  color: var(--oi-text-primary);
+}
+.oi-netbar--ok {
+  background: rgba(126,217,160,0.1);
+  border: 1px solid rgba(126,217,160,0.3);
+  color: var(--oi-text-primary);
+}
+.oi-netbar__chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: var(--oi-radius-pill);
+  background: var(--oi-glass-bg-secondary);
+  border: 1px solid var(--oi-border-subtle);
+  font-size: 11.5px;
+}
+.oi-netbar__stale {
+  font-size: 12px; color: var(--oi-text-tertiary);
+  margin: 0 0 var(--oi-space-3);
+}
+
+/* Data Saver toggle row */
+.oi-saver {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: var(--oi-space-3) var(--oi-space-4);
+  border-radius: var(--oi-radius-lg);
+  border: 1px solid var(--oi-border-subtle);
+  background: var(--oi-glass-bg-secondary);
+}
+.oi-saver__switch {
+  position: relative; width: 42px; height: 24px; border-radius: 999px;
+  border: 1px solid var(--oi-border-subtle); cursor: pointer;
+  background: var(--oi-glass-bg-primary); flex-shrink: 0;
+  transition: background var(--oi-motion-micro) var(--oi-ease-standard);
+}
+.oi-saver__switch[aria-checked='true'] {
+  background: var(--oi-accent-primary);
+  border-color: var(--oi-accent-primary);
+}
+.oi-saver__switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  transition: transform var(--oi-motion-micro) var(--oi-ease-emphasized);
+}
+.oi-saver__switch[aria-checked='true']::after { transform: translateX(18px); }

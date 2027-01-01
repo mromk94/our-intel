@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/net.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/tokens.dart';
@@ -22,6 +23,27 @@ class SettingsScreen extends StatelessWidget {
           _tile(context, Icons.notifications_outlined, 'Notifications',
               AppRoutes.settingsNotifications),
           _tile(context, Icons.block, 'Blocked accounts', AppRoutes.settingsBlocked),
+          const Divider(height: AppSpacing.s8),
+          // Data Saver (Prompt 09) — manual low-data mode.
+          ListenableBuilder(
+            listenable: NetMonitor.instance,
+            builder: (context, _) {
+              final net = NetMonitor.instance;
+              return SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: Icon(Icons.data_saver_on,
+                    color: Theme.of(context).colorScheme.primary),
+                title: const Text('Data Saver'),
+                subtitle: Text(
+                  net.constrained && !net.dataSaver
+                      ? 'On automatically — connection is weak'
+                      : 'Smaller images, less background loading',
+                ),
+                value: net.dataSaver,
+                onChanged: (v) => net.setDataSaver(v),
+              );
+            },
+          ),
           const Divider(height: AppSpacing.s8),
           ListTile(
             contentPadding: EdgeInsets.zero,

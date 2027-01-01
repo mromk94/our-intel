@@ -6,6 +6,7 @@ import { Button, CategorySelector, Select } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
+import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
 
 const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
@@ -26,6 +27,8 @@ interface MediaItem {
   mediaId?: string; name: string; previewUrl?: string;
   status: 'signing' | 'uploading' | 'processing' | 'ready' | 'failed';
   progress: number; error?: string;
+  /** Kept so an offline publish can queue the file itself. */
+  file?: File;
 }
 interface Suggestions {
   classification: {
@@ -74,6 +77,7 @@ export default function ReportPage() {
   const [submitting, setSubmitting] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [published, setPublished] = useState<{ id: string; publicRef: string } | null>(null);
+  const [queued, setQueued] = useState<OutboxItem | null>(null);
   const [publishFailures, setPublishFailures] = useState<string[]>([]);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'restored'>('idle');
 
@@ -188,11 +192,9 @@ export default function ReportPage() {
   // --- server draft autosave --------------------------------------------------
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const persist = useCallback(async () => {
+  const draftBody = useCallback(() => {
     const d = fieldsRef.current;
-    if (!d.description.trim() && !d.title.trim()) return;
-    setSaveState('saving');
-    const body = {
+    return {
       reportType: d.reportType, title: d.title || undefined, description: d.description || undefined,
       countryId: d.countryId || undefined, adminAreaId: d.adminAreaId || undefined,
       localityId: d.localityId || undefined, landmarkId: d.landmarkId || undefined,
@@ -201,6 +203,13 @@ export default function ReportPage() {
       categoryId: d.categoryId || undefined, subcategoryId: d.subcategoryId || undefined,
       anonymousDisplay: d.anonymous,
     };
+  }, []);
+
+  const persist = useCallback(async () => {
+    const d = fieldsRef.current;
+    if (!d.description.trim() && !d.title.trim()) return;
+    setSaveState('saving');
+    const body = draftBody();
     const res = draftId
       ? await api.patch<{ id: string }>(`/v1/intel/${draftId}`, body)
       : await api.post<{ id: string }>('/v1/intel/drafts', body);
@@ -210,7 +219,7 @@ export default function ReportPage() {
     } else {
       setSaveState('error');
     }
-  }, [draftId]);
+  }, [draftId, draftBody]);
 
   const scheduleSave = useCallback(() => {
     clearTimeout(saveTimer.current);
@@ -254,7 +263,7 @@ export default function ReportPage() {
   const attach = async (file: File) => {
     const kind = kindFor(file.type);
     const item: MediaItem = {
-      name: file.name, status: 'signing', progress: 0,
+      name: file.name, status: 'signing', progress: 0, file,
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
     };
     setMedia((m) => [...m, item]);
@@ -315,8 +324,23 @@ export default function ReportPage() {
       await persist();
       const res = await api.post<{ id: string; publicRef: string; failures?: string[] }>(
         `/v1/intel/${draftId}/publish`,
+        undefined,
+        true,
+        { retry: true }, // safe — same draftId dedupes server-side
       );
       setSubmitting(false);
+      if (!res.ok && res.status === 0) {
+        // Network failure — queue locally. Honest state: "waiting to send",
+        // never "published" until the backend confirms during flush.
+        const item = await outboxEnqueue(
+          draftBody(),
+          media.map((m) => m.file).filter((f): f is File => !!f),
+        );
+        try { localStorage.removeItem(LOCAL_KEY); } catch { /* noop */ }
+        setQueued(item);
+        setStep((s) => s + 1);
+        return;
+      }
       if (!res.ok) {
         setPublishFailures([friendlyError(res.error, 'Couldn\'t publish — your draft is safe. Try again.')]);
         return; // stay on review; nothing lost
@@ -324,6 +348,7 @@ export default function ReportPage() {
       // Backend confirmed — clear recovery state so nothing re-submits,
       // then reveal the confirmation.
       try { localStorage.removeItem(LOCAL_KEY); } catch { /* noop */ }
+      setQueued(null);
       setPublished({ id: res.data!.id, publicRef: res.data!.publicRef });
       setStep((s) => s + 1);
       return;
@@ -334,6 +359,24 @@ export default function ReportPage() {
       return n;
     });
   };
+
+  // Queue flush — when a queued report publishes on reconnect, promote the
+  // "waiting to send" state to the real confirmation.
+  useEffect(() => {
+    installOutboxFlush((item) => {
+      setQueued((q) => {
+        if (!q || item.id !== q.id) return q;
+        if (item.status === 'published' && item.publicRef) {
+          setPublished({ id: '', publicRef: item.publicRef });
+          setQueued(null);
+        }
+        return item;
+      });
+    });
+    // A previously queued report from an earlier session may still be waiting.
+    const pending = outboxList().find((i) => i.status !== 'published');
+    if (pending) setQueued(pending);
+  }, []);
 
   const back = () => setStep((s) => Math.max(0, s - 1));
 
@@ -627,20 +670,48 @@ export default function ReportPage() {
       </p>
     </div>,
 
-    // 5 — Published -----------------------------------------------------------------
-    <div key="5" className="composer-step composer-done">
-      <span className="composer-done__ring" aria-hidden="true" />
-      <span className="composer-done__check oi-pop" aria-hidden="true">✓</span>
-      <h2 className="composer-hero" style={{ textAlign: 'center' }}>Report published</h2>
-      <p className="composer-done__ref">{published?.publicRef}</p>
-      <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 320 }}>
-        Your report is live and unverified — independent confirmations will update its status.
-      </p>
-      <div className="oi-row" style={{ gap: 8, justifyContent: 'center', marginTop: 8 }}>
-        {published && <Button onClick={() => router.push(`/intel/${published.id}`)}>View report</Button>}
-        <Button variant="secondary" onClick={() => router.push('/')}>Back to feed</Button>
+    // 5 — Published / queued ---------------------------------------------------------
+    queued ? (
+      <div key="5q" className="composer-step composer-done">
+        <span className="composer-done__check" aria-hidden="true" style={{ fontSize: 28 }}>📥</span>
+        <h2 className="composer-hero" style={{ textAlign: 'center' }}>
+          {queued.status === 'failed' ? 'Saved — needs attention' : 'Saved on this device'}
+        </h2>
+        <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 340 }}>
+          {queued.status === 'failed'
+            ? (queued.error ? friendlyError(queued.error, 'We couldn\u2019t send this report.') : 'Couldn\u2019t send — you can retry from Saved reports.')
+            : queued.status === 'uploading'
+              ? 'Uploading your report now…'
+              : 'Your report is saved and waiting to send. It will publish automatically when you\u2019re back online.'}
+        </p>
+        {queued.mediaNames.length > 0 && (
+          <p className="oi-caption" style={{ textAlign: 'center' }}>
+            {queued.mediaNames.length} attachment{queued.mediaNames.length > 1 ? 's' : ''} queued
+            {queued.mediaKeys.length < queued.mediaNames.length ? ' (some couldn\u2019t be stored)' : ''}
+          </p>
+        )}
+        <p className="oi-caption" style={{ textAlign: 'center', opacity: 0.7 }}>
+          Status: {queued.status === 'queued' ? 'Waiting to upload' : queued.status}
+        </p>
+        <div className="oi-row" style={{ gap: 8, justifyContent: 'center', marginTop: 8 }}>
+          <Button variant="secondary" onClick={() => router.push('/')}>Back to feed</Button>
+        </div>
       </div>
-    </div>,
+    ) : (
+      <div key="5" className="composer-step composer-done">
+        <span className="composer-done__ring" aria-hidden="true" />
+        <span className="composer-done__check oi-pop" aria-hidden="true">✓</span>
+        <h2 className="composer-hero" style={{ textAlign: 'center' }}>Report published</h2>
+        <p className="composer-done__ref">{published?.publicRef}</p>
+        <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 320 }}>
+          Your report is live and unverified — independent confirmations will update its status.
+        </p>
+        <div className="oi-row" style={{ gap: 8, justifyContent: 'center', marginTop: 8 }}>
+          {published?.id && <Button onClick={() => router.push(`/intel/${published.id}`)}>View report</Button>}
+          <Button variant="secondary" onClick={() => router.push('/')}>Back to feed</Button>
+        </div>
+      </div>
+    ),
   ];
 
   return (

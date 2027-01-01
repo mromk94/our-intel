@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/api.dart';
+import '../app/offline.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -26,6 +29,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
   final List<Map<String, dynamic>> _comments = [];
   String? _commentCursor;
   String? _error;
+  int? _staleAt;
 
   @override
   void initState() {
@@ -37,10 +41,16 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     final r = await AuthState.instance.call('GET', '/v1/intel/${widget.intelId}');
     final c = await AuthState.instance
         .call('GET', '/v1/intel/${widget.intelId}/comments');
+    final cached = r.ok ? null : await cacheGet('intel-${widget.intelId}');
     if (!mounted) return;
     setState(() {
       if (r.ok) {
         _report = r.data as Map<String, dynamic>;
+        _staleAt = null;
+        unawaited(cacheSet('intel-${widget.intelId}', r.data)); // readable offline
+      } else if (cached != null) {
+        _report = Map<String, dynamic>.from(cached.data as Map);
+        _staleAt = cached.savedAt;
       } else {
         _error = Plain.friendlyError(r.error, fallback: "We couldn't find that report — it may have been removed.");
       }
@@ -173,6 +183,15 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
       child: ListView(
         padding: const EdgeInsets.all(AppSpacing.s5),
         children: [
+          if (_staleAt != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+              child: Text(
+                '📥 Saved copy from ${cacheAge(_staleAt!)} — may be out of date.',
+                style: AppTypography.caption.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+            ),
           LocationHeader(
             countryCode: (country['iso2'] ?? 'UN') as String,
             country: (country['name'] ?? 'Unknown') as String,

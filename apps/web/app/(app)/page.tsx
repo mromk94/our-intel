@@ -11,6 +11,8 @@ import { Hint, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
 import { friendlyError } from '../../lib/plain';
 import { onEvent } from '../../lib/realtime';
+import { useNetwork } from '../../lib/net';
+import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../lib/offline';
 
 interface FeedCard {
   id: string;
@@ -103,6 +105,8 @@ export default function HomePage() {
   const [trends, setTrends] = useState<TrendItem[]>([]);
   const [areas, setAreas] = useState<PulseChild[]>([]);
   const [scopeLabel, setScopeLabel] = useState('Global intelligence');
+  const [staleAt, setStaleAt] = useState<number | null>(null);
+  const netState = useNetwork();
   const loadingRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const segRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -111,7 +115,17 @@ export default function HomePage() {
   useEffect(() => {
     const ok = !!getToken();
     setSignedIn(ok);
-    if (ok) api.get<Me>('/v1/users/me').then((r) => r.ok && r.data && setMe(r.data));
+    if (ok) api.get<Me>('/v1/users/me').then((r) => {
+      if (r.ok && r.data) { setMe(r.data); cacheSet(cacheKeys.me, r.data); }
+      else if (!r.ok) {
+        const cached = cacheGet<Me>(cacheKeys.me);
+        if (cached) setMe(cached.data);
+      }
+    });
+    else {
+      const cached = cacheGet<Me>(cacheKeys.me);
+      if (cached) setMe(cached.data);
+    }
   }, []);
 
   // Realtime — feed namespace announces newly-published reports.
@@ -120,7 +134,9 @@ export default function HomePage() {
   }), []);
 
   // Discovery strip — public trends + pulse geo drill-down (no auth needed).
+  // Skipped entirely on constrained connections — it's nonessential.
   useEffect(() => {
+    if (netState.constrained) return;
     void api.get<{ items: TrendItem[] }>('/v1/trends?windowHours=24')
       .then((r) => r.ok && r.data && setTrends(r.data.items ?? []));
     void api.get<{ children: PulseChild[] }>('/v1/pulse')
@@ -129,7 +145,7 @@ export default function HomePage() {
         if (r.ok) setAreas(kids.slice(0, 6));
         if (kids[0]?.name) setScopeLabel(`Global · ${kids.length} active regions`);
       });
-  }, []);
+  }, [netState.constrained]);
 
   const load = useCallback(async (seg: string, reset: boolean, cur?: string | null) => {
     if (loadingRef.current) return;
@@ -147,12 +163,23 @@ export default function HomePage() {
     setLoading(false);
     setRefreshing(false);
     if (!res.ok) {
-      setError(friendlyError(res.error, "Couldn't refresh the feed. Your saved content is still here."));
+      // Offline path — fall back to the persistent cache and label it.
+      const cached = cacheGet<{ items: FeedCard[]; cursor: string | null }>(cacheKeys.feed(seg, sort));
+      if (cached && cached.data.items.length) {
+        setItems(cached.data.items);
+        setCursor(null); // no infinite scroll against an empty pipe
+        setStaleAt(cached.savedAt);
+        setError(null);
+      } else {
+        setError(friendlyError(res.error, "Couldn't refresh the feed. Your saved content is still here."));
+      }
       return;
     }
+    setStaleAt(null);
     const next = res.data?.items ?? [];
     const nextCursor = res.data?.meta?.nextCursor ?? null;
     setCursor(nextCursor);
+    if (reset) cacheSet(cacheKeys.feed(seg, sort), { items: next, cursor: nextCursor });
     setItems((prev) => {
       const merged = reset ? next : [...prev, ...next];
       const seen = new Set<string>();
@@ -377,6 +404,11 @@ export default function HomePage() {
           action={{ label: 'Retry', onPress: () => void load(segment, true) }} />
       )}
       {refreshing && <p className="oi-caption">Refreshing…</p>}
+      {staleAt && (
+        <p className="oi-netbar__stale" role="status">
+          📥 Showing saved reports from {cacheAge(staleAt)} — may be out of date.
+        </p>
+      )}
 
       {!error && !refreshing && items.length === 0 && !loading && (
         <>
@@ -398,10 +430,12 @@ export default function HomePage() {
       <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
         {items.map((c) => {
           const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
+          // Constrained connections: fewer images, thumbnails only.
+          const cap = netState.constrained ? 2 : 4;
           const gallery = images.length > 0 ? (
-            <div className={`oi-intel-gallery oi-intel-gallery--${Math.min(images.length, 4)}`}>
-              {images.slice(0, 4).map((m, i) => (
-                <span key={m.url} className={i === 3 && images.length > 4 ? 'oi-intel-gallery__more' : undefined} data-more={i === 3 && images.length > 4 ? images.length - 4 : undefined}>
+            <div className={`oi-intel-gallery oi-intel-gallery--${Math.min(images.length, cap)}`}>
+              {images.slice(0, cap).map((m, i) => (
+                <span key={m.url} className={i === cap - 1 && images.length > cap ? 'oi-intel-gallery__more' : undefined} data-more={i === cap - 1 && images.length > cap ? images.length - cap : undefined}>
                   <img src={m.thumbnailUrl ?? m.url} alt="" loading="lazy" />
                 </span>
               ))}

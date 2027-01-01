@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'net.dart';
 
 /// API base — the dev server binds :3001 with the `api` global prefix.
 const String kApiBase = String.fromEnvironment(
@@ -39,17 +42,23 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<ApiResult> call(String method, String path,
-      {Map<String, dynamic>? body, bool auth = true}) async {
+  Future<ApiResult> _attempt(String method, String path,
+      Map<String, dynamic>? body, bool auth, Map<String, String>? extraHeaders) async {
+    final monitor = NetMonitor.instance;
+    final started = DateTime.now().millisecondsSinceEpoch;
     try {
       final uri = Uri.parse('$kApiBase$path');
       final headers = <String, String>{
         'Content-Type': 'application/json',
         if (auth && _token != null) 'Authorization': 'Bearer $_token',
+        ...?extraHeaders,
       };
       final req = http.Request(method, uri)..headers.addAll(headers);
       if (body != null) req.body = jsonEncode(body);
-      final res = await http.Response.fromStream(await req.send());
+      final res = await http.Response.fromStream(await req.send())
+          .timeout(monitor.timeout);
+      monitor.record(DateTime.now().millisecondsSinceEpoch - started,
+          res.statusCode < 500);
       final json = jsonDecode(res.body) as Map<String, dynamic>?;
       if (res.statusCode >= 400) {
         final err = (json?['error'] as Map?)?['message'] ?? 'HTTP ${res.statusCode}';
@@ -57,8 +66,27 @@ class AuthState extends ChangeNotifier {
       }
       return ApiResult(true, res.statusCode, json?['data'], null);
     } catch (e) {
+      monitor.record(DateTime.now().millisecondsSinceEpoch - started, false);
       return ApiResult(false, 0, null, 'Network error: $e');
     }
+  }
+
+  /// Core request path — idempotent methods retry automatically with
+  /// backoff+jitter; POST only retries when the caller marks it safe
+  /// (e.g. publish-by-draftId). Permanent 4xx errors never retry.
+  Future<ApiResult> call(String method, String path,
+      {Map<String, dynamic>? body,
+      bool auth = true,
+      bool retry = false,
+      Map<String, String>? headers,
+      int attempts = 3}) async {
+    final shouldRetry = retry || method != 'POST';
+    if (!shouldRetry) return _attempt(method, path, body, auth, headers);
+    return withRetry<ApiResult>(
+      () => _attempt(method, path, body, auth, headers),
+      (r) => r.status == 0 || r.status == 408 || r.status == 429 || r.status >= 500,
+      attempts: attempts,
+    );
   }
 
   Future<ApiResult> login(String identity, String password) async {

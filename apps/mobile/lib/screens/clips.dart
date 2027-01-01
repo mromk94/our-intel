@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app/api.dart';
+import '../app/net.dart';
 import '../app/router.dart';
 import '../design_system/components.dart';
 import '../design_system/tokens.dart';
@@ -110,7 +111,10 @@ class _ClipsScreenState extends State<ClipsScreen> {
     if (_items.isNotEmpty) _ensureController(_index);
   }
 
-  void _ensureController(int i) {
+  /// Under constrained connections video waits for an explicit tap —
+  /// [force] is set by that tap.
+  void _ensureController(int i, {bool force = false}) {
+    if (NetMonitor.instance.constrained && !force) return;
     if (i < 0 || i >= _items.length || _controllers.containsKey(i)) return;
     final url = _streamUrl(_items[i]);
     if (url == null) return;
@@ -204,6 +208,7 @@ class _ClipsScreenState extends State<ClipsScreen> {
                         active: i == _index,
                         muted: _muted,
                         onToggleMute: _toggleMute,
+                        onRequestLoad: () => _ensureController(i, force: true),
                       ),
                     ),
     );
@@ -217,6 +222,7 @@ class _ClipSlide extends StatefulWidget {
     required this.active,
     required this.muted,
     required this.onToggleMute,
+    this.onRequestLoad,
   });
 
   final Map<String, dynamic> clip;
@@ -224,6 +230,7 @@ class _ClipSlide extends StatefulWidget {
   final bool active;
   final bool muted;
   final VoidCallback onToggleMute;
+  final VoidCallback? onRequestLoad;
 
   @override
   State<_ClipSlide> createState() => _ClipSlideState();
@@ -239,7 +246,11 @@ class _ClipSlideState extends State<_ClipSlide> {
 
   void _togglePlay() {
     final c = widget.controller;
-    if (c == null || !c.value.isInitialized) return;
+    if (c == null) {
+      widget.onRequestLoad?.call(); // tap-to-load under Data Saver/weak links
+      return;
+    }
+    if (!c.value.isInitialized) return;
     setState(() {
       _paused = !_paused;
       _paused ? c.pause() : c.play();
@@ -329,8 +340,9 @@ class _ClipSlideState extends State<_ClipSlide> {
                           color: Colors.white24, size: 64)),
             ),
 
-          // Pause glyph
-          if (_paused)
+          // Pause glyph — or a tap-to-play affordance when the video
+          // hasn't loaded yet (Data Saver / weak connection).
+          if (_paused || !ready)
             const Center(
               child: Icon(Icons.play_arrow, color: Colors.white70, size: 72),
             ),

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
+import '../app/offline.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/motion.dart';
@@ -57,6 +58,8 @@ class _GeoHit {
 class _MediaItem {
   _MediaItem(this.name);
   final String name;
+  /// Kept so an offline publish can queue the bytes themselves.
+  PlatformFile? file;
   String? mediaId;
   String status = 'signing'; // signing|uploading|processing|ready|failed
   String? error;
@@ -101,6 +104,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   List<String> _publishFailures = [];
   String? _publishedRef;
   String? _publishedId;
+  OutboxItem? _queued; // offline — saved on device, waiting to send
 
   // Selections (ids) + display names
   String _reportType = 'OBSERVATION';
@@ -296,13 +300,13 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     });
   }
 
-  Future<void> _persist() async {
-    if (_descController.text.trim().isEmpty && _titleController.text.trim().isEmpty) return;
+  Future<ApiResult?> _persist() async {
+    if (_descController.text.trim().isEmpty && _titleController.text.trim().isEmpty) return null;
     setState(() => _saveLabel = 'Saving…');
     final res = _draftId == null
         ? await AuthState.instance.call('POST', '/v1/intel/drafts', body: _draftBody())
         : await AuthState.instance.call('PATCH', '/v1/intel/$_draftId', body: _draftBody());
-    if (!mounted) return;
+    if (!mounted) return res;
     if (res.ok) {
       _draftId ??= res.data?['id'] as String?;
       setState(() => _saveLabel = 'Draft saved');
@@ -310,6 +314,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     } else {
       setState(() => _saveLabel = 'Save failed — will retry');
     }
+    return res;
   }
 
   // ---------------- AI compose suggestions ----------------------------------
@@ -421,7 +426,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   }
 
   Future<void> _uploadOne(PlatformFile f) async {
-    final item = _MediaItem(f.name);
+    final item = _MediaItem(f.name)..file = f;
     setState(() => _media.add(item));
     final mime = _mimeOf(f);
     if (mime == null || f.bytes == null) {
@@ -519,17 +524,26 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       _submitting = true;
       _publishFailures = [];
     });
-    await _persist();
+    final pres = await _persist();
     if (_draftId == null) {
+      if (pres == null || pres.status == 0) {
+        await _queueOffline();
+        return;
+      }
       setState(() {
         _submitting = false;
         _publishFailures = ['Draft could not be saved — check your connection'];
       });
       return;
     }
-    final res = await AuthState.instance.call('POST', '/v1/intel/$_draftId/publish');
+    final res = await AuthState.instance
+        .call('POST', '/v1/intel/$_draftId/publish', retry: true);
     if (!mounted) return;
     setState(() => _submitting = false);
+    if (!res.ok && res.status == 0) {
+      await _queueOffline();
+      return;
+    }
     if (res.ok) {
       // Backend confirmed — clear recovery state so nothing re-submits.
       _publishedRef = res.data?['publicRef'] as String?;
@@ -543,6 +557,23 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
         Plain.friendlyError(msg, fallback: "Couldn't publish — your draft is safe. Try again."),
       ]);
     }
+  }
+
+  /// Offline publish — queue locally. Honest state: "waiting to send",
+  /// never "published" until the backend confirms during a flush.
+  Future<void> _queueOffline() async {
+    final item = await Outbox.instance.enqueue(_draftBody(), [
+      for (final m in _media)
+        if (m.file?.bytes != null) (name: m.name, bytes: m.file!.bytes!),
+    ]);
+    await _clearLocal();
+    if (!mounted) return;
+    OiHaptics.select();
+    setState(() {
+      _submitting = false;
+      _queued = item;
+      _step = _steps.length - 1;
+    });
   }
 
   Future<bool> _confirmExit() async {
@@ -1123,7 +1154,69 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
           ],
         );
 
-      default: // Done — success only after backend confirmation
+      default: // Done — published only after backend confirmation
+        if (_queued != null) {
+          return ListenableBuilder(
+            listenable: Outbox.instance,
+            builder: (context, _) {
+              OutboxItem? live;
+              for (final i in Outbox.instance.items) {
+                if (i.id == _queued!.id) { live = i; break; }
+              }
+              if (live?.status == 'published') {
+                _publishedRef = live!.publicRef;
+                _queued = null;
+                // Rebuild into the published panel next frame.
+                WidgetsBinding.instance
+                    .addPostFrameCallback((_) => mounted ? setState(() {}) : null);
+              }
+              final status = live?.status ?? _queued!.status;
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.s8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.download_done, size: 56, color: Color(0xFF54D6C8)),
+                      const SizedBox(height: AppSpacing.s5),
+                      Text(
+                        status == 'failed'
+                            ? 'Saved — needs attention'
+                            : 'Saved on this device',
+                        style: AppTypography.titleScreen,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: AppSpacing.s3),
+                      Text(
+                        status == 'failed'
+                            ? 'Couldn’t send — you can retry when you’re back online.'
+                            : status == 'uploading'
+                                ? 'Uploading your report now…'
+                                : 'Your report is saved and waiting to send. '
+                                    'It will publish automatically when you’re back online.',
+                        textAlign: TextAlign.center,
+                        style: AppTypography.bodySmall
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                      if (_queued!.mediaNames.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.s3),
+                        Text(
+                          '${_queued!.mediaNames.length} attachment(s) queued',
+                          style: AppTypography.caption,
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.s6),
+                      OutlinedButton(
+                        onPressed: () => context.pop(),
+                        child: const Text('Back to feed'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
         return Center(
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.s8),

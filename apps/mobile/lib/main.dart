@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'app/api.dart';
+import 'app/net.dart';
+import 'app/offline.dart';
 import 'app/router.dart';
 import 'design_system/theme.dart';
 
@@ -18,6 +20,8 @@ const String kApiBaseUrl = String.fromEnvironment(
 
 void main() {
   AuthState.instance.load();
+  NetMonitor.instance.install();
+  installOutboxFlush(); // queued reports recover on launch + reconnect
   runApp(const OurIntelApp());
 }
 

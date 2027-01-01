@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../design_system/glass.dart';
 import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
+import 'net_banner.dart';
 import 'router.dart';
 
 /// Primary mobile navigation — a floating glass pill carrying all five
@@ -27,7 +28,12 @@ class AppShell extends StatelessWidget {
     final blur = GlassConfig.blurAllowed(context);
     return Scaffold(
       extendBody: true,
-      body: navigationShell,
+      body: Column(
+        children: [
+          const SafeArea(bottom: false, child: OiNetBar()),
+          Expanded(child: navigationShell),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         child: ClipRRect(

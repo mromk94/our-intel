@@ -1111,3 +1111,63 @@ same draft/media pipeline, friendlier surface.
 - friendlyError learned bearer/missing-token → sign-in message (both).
 - Verified: 170/170 tests, api+web tsc, next build (30 routes),
   flutter analyze, endpoints curl-verified, after/missions.png.
+
+## OUR INTEL 2.0 — PROMPT 09: Adaptive Network Engine + Offline Experience
+
+- **Web `lib/net.ts`** — NetMonitor classifies excellent/good/limited/
+  poor/offline/unknown from navigator.onLine + Network Information API
+  (effectiveType, saveData) + observed request latency (p75 over 90s
+  window) + failure rate (≥60% of ≥3 recent failures → offline, even if
+  "connected"). `withRetry`: exponential backoff 300→600→1200ms cap 4s,
+  ±40% jitter, 4xx never retried, per-attempt AbortController timeout
+  (6s constrained / 12s normal). `useNetwork()` → stable NetState
+  snapshot via useSyncExternalStore. `net.simulate(q|null)` = QA hook
+  for simulated 2G/poor/offline testing.
+- **Web `lib/api.ts`** — records every attempt into the monitor,
+  per-attempt timeout, GET/PUT/PATCH/DELETE retry automatically, POST
+  only when caller marks it safe (publish-by-draftId is; draft-create
+  isn't — a retried create would duplicate).
+- **Web `lib/offline.ts`** — timestamped localStorage cache (feed pages,
+  intel details, /users/me; `cacheAge` "may be out of date" labelling)
+  + Outbox: queued reports persist text in localStorage, media blobs in
+  IndexedDB (`oi-offline/blobs`). Flush on `online` event + 60s sweep +
+  launch: auth revalidated, media re-uploaded via sign→PUT→complete,
+  publish once; 4xx → failed (no retry), transport → stays queued.
+- **Composer (web)** — MediaItem keeps its File; publish network-failure
+  (status 0) → `outboxEnqueue(draftBody(), files)` → distinct "Saved on
+  this device / waiting to send" panel (NOT the published animation —
+  publicRef only renders after backend confirms during flush, promoting
+  the queued state live).
+- **`components/net-status.tsx`** — banner mounted in (app)/layout:
+  offline / weak / back-online messages + pending-outbox chip + Data
+  Saver note; friendly copy only, aria-live.
+- **Feed (web)** — first page cacheSet on reset; on failure → cacheGet
+  restore + "📥 saved reports … may be out of date" marker; discovery
+  strip skipped when constrained; gallery capped at 2 thumbs.
+- **Intel detail (web)** — report cached on view; offline shows cached
+  copy + stale marker.
+- **Settings (web)** — DataSaverRow switch (persisted oi-data-saver;
+  platform saveData also honored; caption shows "on automatically —
+  connection is weak" when constrained).
+- **Mobile `lib/app/net.dart`** — NetMonitor (ChangeNotifier):
+  connectivity_plus transport + same observed-latency/failure
+  classification, SharedPreferences `oi_data_saver`, `withRetry` (same
+  backoff contract). **`lib/app/offline.dart`** — SharedPreferences
+  cache + Outbox (ChangeNotifier): media bytes → files in app docs dir,
+  same sign→PUT→complete flush, idempotency key per item.
+- **Mobile `api.dart`** — `call()` records samples + `.timeout(net.
+  timeout)`; idempotent methods auto-retry, POST opt-in (`retry:true`
+  on publish). `headers` param for Idempotency-Key.
+- **Mobile UI** — `OiNetBar` in shell body (offline/weak/data-saver/
+  pending-copy), Data Saver SwitchListTile in settings, feed cache +
+  stale marker + discovery gated + images hidden on poor/offline,
+  intel detail cached copy, clips: no autoplay/prefetch when
+  constrained — tap poster to load (`_ensureController(force:true)`),
+  composer queues offline (report + media bytes) → honest "Saved on
+  this device" panel that live-promotes to published on flush
+  (ListenableBuilder on Outbox).
+- **New deps** — connectivity_plus ^6.1.4, path_provider ^2.1.5.
+- **Verified**: web tsc + next build clean (30 routes), flutter analyze
+  clean, dev restarted post-build, screenshot after/data-saver.png.
+  Simulated-condition testing: `net.simulate('poor'|'offline'|null)` in
+  the web console; Chrome DevTools throttling for end-to-end.

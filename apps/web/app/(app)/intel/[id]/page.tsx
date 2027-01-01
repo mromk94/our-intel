@@ -9,6 +9,7 @@ import { ScreenStub } from '../../../../components/screen-stub';
 import { Hint } from '../../../../components/plain-ux';
 import { api, getToken } from '../../../../lib/api';
 import { friendlyError } from '../../../../lib/plain';
+import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline';
 
 interface ReportDetail {
   id: string;
@@ -137,6 +138,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [followedArea, setFollowedArea] = useState(false);
+  const [staleAt, setStaleAt] = useState<number | null>(null);
   const signedIn = typeof window !== 'undefined' && !!getToken();
 
   useEffect(() => {
@@ -145,8 +147,18 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         api.get<ReportDetail>(`/v1/intel/${id}`),
         api.get<{ items: ApiComment[]; meta?: { nextCursor?: string | null } }>(`/v1/intel/${id}/comments`),
       ]);
-      if (r.ok && r.data) setReport(r.data);
-      else setError(friendlyError(r.error, "We couldn't find that report — it may have been removed."));
+      if (r.ok && r.data) {
+        setReport(r.data);
+        cacheSet(cacheKeys.intel(id), r.data); // recently-viewed cache — readable offline
+      } else {
+        const cached = cacheGet<ReportDetail>(cacheKeys.intel(id));
+        if (cached) {
+          setReport(cached.data);
+          setStaleAt(cached.savedAt);
+        } else {
+          setError(friendlyError(r.error, "We couldn't find that report — it may have been removed."));
+        }
+      }
       if (c.ok && c.data) {
         setComments(c.data.items);
         setCommentCursor(c.data.meta?.nextCursor ?? null);
@@ -248,6 +260,11 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
 
   return (
     <ScreenStub title="Report" purpose={`${report.publicRef} — full report, interactions and discussion.`}>
+      {staleAt && (
+        <p className="oi-netbar__stale" role="status">
+          📥 Saved copy from {cacheAge(staleAt)} — may be out of date.
+        </p>
+      )}
       <LocationHeader
         countryCode={report.country?.iso2 ?? 'UN'}
         country={report.country?.name ?? 'Unknown'}
