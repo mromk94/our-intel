@@ -4,11 +4,19 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
-  CommunityElection, ElectionStatus, JurisdictionLevel, User,
+  CommunityElection, ElectionStatus, JurisdictionLevel, User, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
+import { ELECTORAL } from '../../common/auth/staff-roles';
 import { GovernanceService, type Jurisdiction } from './governance.service';
+import { hasGovernancePermission, type GovernancePermission } from './governance.policy';
+
+/** The acting staff member — every electoral op re-checks its permission. */
+export interface ElectoralActor {
+  id: string;
+  role: UserRole;
+}
 
 export interface GeoNode {
   level: JurisdictionLevel;
@@ -47,6 +55,49 @@ export class ElectionsService {
     private readonly governance: GovernanceService,
     private readonly dispatch: NotificationDispatchService,
   ) {}
+
+  // ------------------------------------------------- authority gates
+
+  /**
+   * Service-level permission check — @Roles(ELECTORAL) covers the route;
+   * this is the granular per-action check so no op assumes the whole
+   * electoral mandate (separation of duties).
+   */
+  private requirePerm(actor: ElectoralActor, perm: GovernancePermission) {
+    if (!hasGovernancePermission(actor.role, 0, perm)) {
+      throw new ForbiddenException(`Requires governance permission: ${perm}`);
+    }
+  }
+
+  /**
+   * Second-reviewer rule — when `governance.secondReviewer.required` is on,
+   * sensitive operations need a countersignature from a DIFFERENT
+   * electoral-tier admin who also isn't the election's own manager.
+   * `excludeIds` carries the election's createdById so the person who ran
+   * an election can never review its result.
+   */
+  private async assertSecondReviewer(
+    actor: ElectoralActor,
+    reviewerId: string | undefined,
+    excludeIds: string[] = [],
+  ): Promise<void> {
+    const required = await this.configBool('governance.secondReviewer.required', false);
+    if (!required) return;
+    if (!reviewerId || reviewerId === actor.id) {
+      throw new ForbiddenException('This operation requires a second electoral reviewer');
+    }
+    if (excludeIds.includes(reviewerId)) {
+      throw new ForbiddenException('The reviewer must be independent of the election manager');
+    }
+    const rev = await this.prisma.user.findUnique({
+      where: { id: reviewerId },
+      select: { role: true, status: true },
+    });
+    if (!rev || rev.status !== 'ACTIVE' ||
+        (rev.role !== 'SUPER_ADMIN' && !ELECTORAL.includes(rev.role))) {
+      throw new ForbiddenException('The reviewer must hold electoral-tier authority');
+    }
+  }
 
   // ------------------------------------------------------------- reads
 
@@ -265,7 +316,9 @@ export class ElectionsService {
 
   // -------------------------------------------------------- admin ops
 
-  async schedule(adminId: string, input: ScheduleInput) {
+  async schedule(actor: ElectoralActor, input: ScheduleInput) {
+    this.requirePerm(actor, 'election.create');
+    const adminId = actor.id;
     const node = await this.validateNode(input);
     this.validateWindows(input);
     const election = await this.prisma.communityElection.create({
@@ -285,10 +338,20 @@ export class ElectionsService {
     return { election: this.publicElection(election) };
   }
 
-  async cancel(adminId: string, electionId: string, reason: string) {
+  async cancel(actor: ElectoralActor, electionId: string, reason: string, reviewerId?: string) {
     const election = await this.mustElection(electionId);
     if (['CERTIFIED', 'CANCELLED'].includes(election.status)) {
       throw new ConflictException(`Election is already ${election.status.toLowerCase()}`);
+    }
+    const adminId = actor.id;
+    // Open-phase cancellation is electoral work; cancelling a frozen tally
+    // or a challenged election is an exceptional (global-tier) intervention
+    // that also needs a countersignature when second-review is on.
+    if (['TALLYING', 'CHALLENGED'].includes(election.status)) {
+      this.requirePerm(actor, 'election.force_cancel');
+      await this.assertSecondReviewer(actor, reviewerId, [election.createdById]);
+    } else {
+      this.requirePerm(actor, 'election.cancel');
     }
     await this.prisma.$transaction(async (tx) => {
       await tx.communityElection.update({
@@ -300,13 +363,17 @@ export class ElectionsService {
         data: { status: 'REJECTED', decisionById: adminId, decisionNote: 'Election cancelled', decidedAt: new Date() },
       });
     });
-    await this.audit(adminId, 'governance.election_cancelled', electionId, { reason });
+    await this.audit(adminId, 'governance.election_cancelled', electionId, {
+      reason, reviewerId: reviewerId ?? null, phase: election.status,
+    });
     await this.notifyFollowers(election, 'Election cancelled',
       `The ${await this.nodeLabel(election)} sheriff election was cancelled.`, `gov:cancel:${electionId}`);
     return { cancelled: true };
   }
 
-  async disqualify(adminId: string, candidacyId: string, reason: string) {
+  async disqualify(actor: ElectoralActor, candidacyId: string, reason: string) {
+    this.requirePerm(actor, 'election.candidate');
+    const adminId = actor.id;
     const candidacy = await this.prisma.electionCandidacy.findUnique({
       where: { id: candidacyId },
       include: { election: { select: { id: true, status: true, level: true, countryId: true, adminAreaId: true, localityId: true } } },
@@ -333,7 +400,9 @@ export class ElectionsService {
   }
 
   /** TALLYING → CERTIFIED + commission mint — the only election path to a commission. */
-  async certify(adminId: string, electionId: string) {
+  async certify(actor: ElectoralActor, electionId: string, reviewerId?: string) {
+    this.requirePerm(actor, 'election.certify');
+    const adminId = actor.id;
     const election = await this.mustElection(electionId);
     if (election.status !== 'TALLYING') {
       throw new ConflictException('Only a tallied election can be certified');
@@ -370,6 +439,10 @@ export class ElectionsService {
       .slice(0, election.seats);
     if (!winners.length) throw new ConflictException('No eligible candidacies to certify');
 
+    // Separation of duties — the election's own manager never counts as
+    // its reviewer when second-review is configured.
+    await this.assertSecondReviewer(actor, reviewerId, [election.createdById]);
+
     const termDays = await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
     const now = new Date();
     const termEnds = new Date(now.getTime() + termDays * DAY_MS);
@@ -396,6 +469,7 @@ export class ElectionsService {
 
     await this.audit(adminId, 'governance.election_certified', electionId, {
       seats: election.seats, winners: winners.map((w) => ({ candidacyId: w.id, userId: w.userId, votes: w.votes })),
+      reviewerId: reviewerId ?? null,
     });
     const label = await this.nodeLabel(election);
     for (const w of winners) {
@@ -418,7 +492,9 @@ export class ElectionsService {
    * eligibility rules, same audit trail; used until the first elections
    * exist or to fill vacancies mid-term.
    */
-  async appoint(adminId: string, input: GeoNode & { userId: string; termDays?: number }) {
+  async appoint(actor: ElectoralActor, input: GeoNode & { userId: string; termDays?: number }) {
+    this.requirePerm(actor, 'commission.issue');
+    const adminId = actor.id;
     const node = await this.validateNode(input);
     const target = await this.prisma.user.findUnique({
       where: { id: input.userId },
@@ -461,11 +537,15 @@ export class ElectionsService {
   }
 
   async setCommissionStatus(
-    adminId: string, commissionId: string,
-    to: 'SUSPENDED' | 'REVOKED', reason: string,
+    actor: ElectoralActor, commissionId: string,
+    to: 'SUSPENDED' | 'REVOKED', reason: string, reviewerId?: string,
   ) {
+    this.requirePerm(actor, to === 'SUSPENDED' ? 'commission.suspend' : 'commission.revoke');
+    const adminId = actor.id;
     const commission = await this.prisma.sheriffCommission.findUnique({ where: { id: commissionId } });
     if (!commission) throw new NotFoundException('Commission not found');
+    // Revocation is permanent — countersigned when second-review is on.
+    if (to === 'REVOKED') await this.assertSecondReviewer(actor, reviewerId, [commission.appointedById]);
     if (!['ACTIVE', 'SUSPENDED'].includes(commission.status) || commission.status === to) {
       throw new ConflictException(`Commission cannot move from ${commission.status} to ${to}`);
     }
@@ -482,7 +562,7 @@ export class ElectionsService {
       },
     });
     await this.audit(adminId, `governance.commission_${to.toLowerCase()}`, commissionId, {
-      userId: commission.userId, reason,
+      userId: commission.userId, reason, reviewerId: reviewerId ?? null,
     });
     await this.dispatch.notify({
       userId: commission.userId, kind: 'GOVERNANCE',
@@ -494,15 +574,21 @@ export class ElectionsService {
   }
 
   async decideChallenge(
-    adminId: string, challengeId: string,
-    input: { upheld: boolean; note?: string },
+    actor: ElectoralActor, challengeId: string,
+    input: { upheld: boolean; note?: string; reviewerId?: string },
   ) {
+    this.requirePerm(actor, 'election.dispute');
+    const adminId = actor.id;
     const challenge = await this.prisma.electionChallenge.findUnique({
       where: { id: challengeId },
       include: { election: true },
     });
     if (!challenge) throw new NotFoundException('Challenge not found');
     if (challenge.status !== 'OPEN') throw new ConflictException('Challenge is already decided');
+    // Upholding a challenge voids the election — sensitive; countersigned.
+    if (input.upheld) {
+      await this.assertSecondReviewer(actor, input.reviewerId, [challenge.election.createdById]);
+    }
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
       await tx.electionChallenge.update({
@@ -520,7 +606,7 @@ export class ElectionsService {
       });
     });
     await this.audit(adminId, `governance.challenge_${input.upheld ? 'upheld' : 'rejected'}`,
-      challenge.electionId, { challengeId, note: input.note });
+      challenge.electionId, { challengeId, note: input.note, reviewerId: input.reviewerId ?? null });
     await this.dispatch.notify({
       userId: challenge.challengerId, kind: 'GOVERNANCE',
       title: `Challenge ${input.upheld ? 'upheld' : 'rejected'}`,
@@ -693,6 +779,11 @@ export class ElectionsService {
     const row = await this.prisma.platformConfig.findUnique({ where: { key }, select: { value: true } });
     const v = row?.value;
     return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  }
+
+  private async configBool(key: string, fallback: boolean): Promise<boolean> {
+    const row = await this.prisma.platformConfig.findUnique({ where: { key }, select: { value: true } });
+    return typeof row?.value === 'boolean' ? row.value : fallback;
   }
 
   private async nodeLabel(node: GeoNode): Promise<string> {

@@ -638,6 +638,31 @@ active commission (read-only). Mobile follows.
     Wider-commission COI bypass is structural: every invariant in
     `assertSheriffTargetable` is user-keyed, not node-keyed.
 
+**Phase 1e — electoral authority granularization (PROMPT 05)** ✅ landed
+6e. The `election.manage`/`commission.manage` composites were split into
+    granular permissions: `election.create|candidate|monitor|tally|
+    dispute|certify|cancel|force_cancel|recall` + `commission.issue|
+    suspend|revoke`. `election.force_cancel` is the global-tier
+    differentiator — PLATFORM/SUPER only; ELECTORAL_ADMIN can cancel an
+    open election but can never force-cancel a frozen TALLYING/CHALLENGED
+    tally (cancel() splits open vs post-freeze phases). Every admin op
+    now takes `actor: {id, role}` and asserts its own permission —
+    holding the role grants the tier, but each route still checks its
+    specific capability server-side.
+    Second-reviewer rule: `governance.secondReviewer.required`
+    (PlatformConfig bool, default off) makes `certify`,
+    `decideChallenge` and commission `REVOKE` require a countersigning
+    `reviewerId` — a different ACTIVE electoral-tier admin who must not
+    be the election's `createdById` / commission's `appointedById`
+    (the manager can never review their own result). The reviewer is
+    recorded in the audit metadata. Electoral self-grant remains closed:
+    `setUserRole` is PLATFORM-guarded at service level; ballots and
+    frozen tallies have no update path (results can't be silently
+    rewritten — certify refuses on snapshot↔recount drift).
+    Live-verified: revoke without reviewer → 403, self-reviewer → 403,
+    appointer-as-reviewer → 403, electoral+super countersign → REVOKED,
+    terminal-state transition → 409.
+
 **Phase 2 — sheriff operations**
 7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
    `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`

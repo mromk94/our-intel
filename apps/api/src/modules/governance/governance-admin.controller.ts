@@ -25,11 +25,18 @@ class ScheduleElectionDto {
 
 class ReasonDto {
   @IsString() @MaxLength(1000) reason!: string;
+  /** Independent electoral reviewer — required when second-review is on. */
+  @IsOptional() @IsString() reviewerId?: string;
 }
 
 class DecideChallengeDto {
   @IsBoolean() upheld!: boolean;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
+  @IsOptional() @IsString() reviewerId?: string;
+}
+
+class ReviewerDto {
+  @IsOptional() @IsString() reviewerId?: string;
 }
 
 class AppointDto {
@@ -109,7 +116,7 @@ export class GovernanceAdminController {
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Schedule a community election' })
   schedule(@CurrentUser() user: User, @Body() dto: ScheduleElectionDto) {
-    return this.elections.schedule(user.id, {
+    return this.elections.schedule({ id: user.id, role: user.role }, {
       level: dto.level, countryId: dto.countryId,
       adminAreaId: dto.adminAreaId, localityId: dto.localityId,
       seats: dto.seats,
@@ -124,28 +131,28 @@ export class GovernanceAdminController {
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Cancel an election before certification' })
   cancel(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
-    return this.elections.cancel(user.id, id, dto.reason);
+    return this.elections.cancel({ id: user.id, role: user.role }, id, dto.reason, dto.reviewerId);
   }
 
   @Post('elections/:id/certify')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Certify a frozen tally — mints sheriff commissions' })
-  certify(@CurrentUser() user: User, @Param('id') id: string) {
-    return this.elections.certify(user.id, id);
+  certify(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReviewerDto) {
+    return this.elections.certify({ id: user.id, role: user.role }, id, dto.reviewerId);
   }
 
   @Post('candidacies/:id/disqualify')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Disqualify a candidacy (reason required, audited)' })
   disqualify(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
-    return this.elections.disqualify(user.id, id, dto.reason);
+    return this.elections.disqualify({ id: user.id, role: user.role }, id, dto.reason);
   }
 
   @Post('challenges/:id/decide')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Decide an election challenge — uphold cancels the election' })
   decideChallenge(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: DecideChallengeDto) {
-    return this.elections.decideChallenge(user.id, id, { upheld: dto.upheld, note: dto.note });
+    return this.elections.decideChallenge({ id: user.id, role: user.role }, id, { upheld: dto.upheld, note: dto.note, reviewerId: dto.reviewerId });
   }
 
   @Get('challenges')
@@ -166,21 +173,21 @@ export class GovernanceAdminController {
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Direct appointment — bootstrap path (no election), audited' })
   appoint(@CurrentUser() user: User, @Body() dto: AppointDto) {
-    return this.elections.appoint(user.id, dto);
+    return this.elections.appoint({ id: user.id, role: user.role }, dto);
   }
 
   @Post('commissions/:id/suspend')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Suspend a commission — authority stops instantly' })
   suspend(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
-    return this.elections.setCommissionStatus(user.id, id, 'SUSPENDED', dto.reason);
+    return this.elections.setCommissionStatus({ id: user.id, role: user.role }, id, 'SUSPENDED', dto.reason, dto.reviewerId);
   }
 
   @Post('commissions/:id/revoke')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Revoke a commission — permanent, reason required' })
   revoke(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
-    return this.elections.setCommissionStatus(user.id, id, 'REVOKED', dto.reason);
+    return this.elections.setCommissionStatus({ id: user.id, role: user.role }, id, 'REVOKED', dto.reason, dto.reviewerId);
   }
 
   // ---- Civic Charter — constitutional tier: PLATFORM-gated, not ELECTORAL.

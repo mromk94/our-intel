@@ -6,6 +6,7 @@ import { GovernanceService } from './governance.service';
 
 const DAY = 864e5;
 const NOW = Date.now();
+const admin = { id: 'admin-1', role: 'ELECTORAL_ADMIN' as const };
 
 const election = (over: Partial<CommunityElection> = {}): CommunityElection => ({
   id: 'e1', level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
@@ -86,7 +87,7 @@ describe('ElectionsService — lifecycle', () => {
     it('creates the election and audits it', async () => {
       const { s, prisma } = svc();
       prisma.communityElection.create.mockResolvedValue(election({ status: 'SCHEDULED' }));
-      await s.schedule('admin-1', input());
+      await s.schedule(admin, input());
       expect(prisma.communityElection.create).toHaveBeenCalled();
       expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.election_scheduled');
     });
@@ -94,13 +95,13 @@ describe('ElectionsService — lifecycle', () => {
     it('rejects an area outside the country', async () => {
       const { s, prisma } = svc();
       prisma.administrativeArea.findUnique.mockResolvedValue({ countryId: 'gh' });
-      await expect(s.schedule('admin-1', input())).rejects.toThrow(BadRequestException);
+      await expect(s.schedule(admin, input())).rejects.toThrow(BadRequestException);
     });
 
     it('rejects inverted windows', async () => {
       const { s } = svc();
       const bad = { ...input(), votingCloseAt: new Date(NOW + 4 * DAY) }; // close < open
-      await expect(s.schedule('admin-1', bad)).rejects.toThrow(BadRequestException);
+      await expect(s.schedule(admin, bad)).rejects.toThrow(BadRequestException);
     });
   });
 
@@ -237,7 +238,7 @@ describe('ElectionsService — lifecycle', () => {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }) },
         communityElection: { update: jest.fn() },
       };
-      const out = await s.certify('admin-1', 'e1');
+      const out = await s.certify(admin, 'e1');
       expect(out.certified).toBe(true);
       expect(dispatch.notify).toHaveBeenCalled();
       const audit = prisma.auditLog.create.mock.calls[0][0].data;
@@ -247,7 +248,7 @@ describe('ElectionsService — lifecycle', () => {
     it('refuses non-tallied elections', async () => {
       const { s, prisma } = svc();
       prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'VOTING' }));
-      await expect(s.certify('admin-1', 'e1')).rejects.toThrow(ConflictException);
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(ConflictException);
     });
 
     it('blocks while a challenge is open', async () => {
@@ -255,7 +256,7 @@ describe('ElectionsService — lifecycle', () => {
       prisma.communityElection.findUnique.mockResolvedValue(
         election({ status: 'TALLYING', tallySnapshot: {} }));
       prisma.electionChallenge.findFirst.mockResolvedValue({ id: 'ch1' });
-      await expect(s.certify('admin-1', 'e1')).rejects.toThrow(ConflictException);
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(ConflictException);
     });
 
     it('blocks on snapshot/recount drift (tamper evidence)', async () => {
@@ -264,9 +265,134 @@ describe('ElectionsService — lifecycle', () => {
       prisma.electionBallot.groupBy.mockResolvedValue([
         { candidacyId: 'cand-1', _count: { _all: 9 } }, // drift!
       ]);
-      await expect(s.certify('admin-1', 'e1')).rejects.toThrow(ConflictException);
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(ConflictException);
       const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
       expect(actions).toContain('governance.certify_blocked');
+    });
+
+    it('requires the election.certify permission — MODERATOR can’t certify', async () => {
+      const { s, prisma } = svc();
+      setupTally(prisma);
+      await expect(s.certify({ id: 'm1', role: 'MODERATOR' }, 'e1')).rejects.toThrow(ForbiddenException);
+    });
+
+    describe('second reviewer (governance.secondReviewer.required)', () => {
+      const withReview = (prisma: ReturnType<typeof makePrisma>) => {
+        prisma.platformConfig.findUnique.mockImplementation((args: { where: { key: string } }) =>
+          Promise.resolve(args.where.key === 'governance.secondReviewer.required' ? { value: true } : null));
+      };
+
+      it('refuses certification without a countersignature', async () => {
+        const { s, prisma } = svc();
+        setupTally(prisma); withReview(prisma);
+        await expect(s.certify(admin, 'e1')).rejects.toThrow(/second electoral reviewer/);
+      });
+
+      it('refuses the election’s own manager as reviewer', async () => {
+        const { s, prisma } = svc();
+        setupTally(prisma); withReview(prisma);
+        await expect(s.certify({ id: 'admin-2', role: 'ELECTORAL_ADMIN' }, 'e1', 'admin-1'))
+          .rejects.toThrow(/independent of the election manager/);
+      });
+
+      it('refuses a non-electoral reviewer', async () => {
+        const { s, prisma } = svc();
+        setupTally(prisma); withReview(prisma);
+        prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'MODERATOR', status: 'ACTIVE' });
+        await expect(s.certify(admin, 'e1', 'rev-1')).rejects.toThrow(/electoral-tier/);
+      });
+
+      it('certifies with an independent electoral reviewer — audit records both', async () => {
+        const { s, prisma } = svc();
+        setupTally(prisma); withReview(prisma);
+        prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
+        prismaTx = {
+          sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }) },
+          communityElection: { update: jest.fn() },
+        };
+        const out = await s.certify(admin, 'e1', 'rev-1');
+        expect(out.certified).toBe(true);
+        const audit = prisma.auditLog.create.mock.calls[0][0].data;
+        expect(audit.metadata.reviewerId).toBe('rev-1');
+      });
+    });
+  });
+
+  describe('cancel — phase-split authority', () => {
+    const setupCancel = (prisma: ReturnType<typeof makePrisma>, status: CommunityElection['status']) => {
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status }));
+      prismaTx = {
+        communityElection: { update: jest.fn() },
+        electionChallenge: { updateMany: jest.fn() },
+      };
+    };
+
+    it('open-phase cancellation is electoral work', async () => {
+      const { s, prisma } = svc();
+      setupCancel(prisma, 'VOTING');
+      const out = await s.cancel(admin, 'e1', 'storm season');
+      expect(out.cancelled).toBe(true);
+    });
+
+    it('ELECTORAL_ADMIN cannot cancel a frozen tally — exceptional tier only', async () => {
+      const { s, prisma } = svc();
+      setupCancel(prisma, 'TALLYING');
+      await expect(s.cancel(admin, 'e1', 'x')).rejects.toThrow(ForbiddenException);
+    });
+
+    it('PLATFORM_ADMIN can force-cancel a frozen tally', async () => {
+      const { s, prisma } = svc();
+      setupCancel(prisma, 'TALLYING');
+      const out = await s.cancel({ id: 'pa-1', role: 'PLATFORM_ADMIN' }, 'e1', 'integrity investigation');
+      expect(out.cancelled).toBe(true);
+      expect(prisma.auditLog.create.mock.calls[0][0].data.metadata.phase).toBe('TALLYING');
+    });
+
+    it('already terminal elections refuse cancellation', async () => {
+      const { s, prisma } = svc();
+      setupCancel(prisma, 'CERTIFIED');
+      await expect(
+        s.cancel({ id: 'pa-1', role: 'PLATFORM_ADMIN' }, 'e1', 'x'),
+      ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('granular permission split', () => {
+    it('schedule requires election.create — MODERATOR is refused', async () => {
+      const { s } = svc();
+      await expect(
+        s.schedule({ id: 'm1', role: 'MODERATOR' }, {
+          level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state',
+          nominationsOpenAt: new Date(NOW + DAY), nominationsCloseAt: new Date(NOW + 5 * DAY),
+          votingOpenAt: new Date(NOW + 5 * DAY), votingCloseAt: new Date(NOW + 10 * DAY),
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('disqualify requires election.candidate — plain USER refused', async () => {
+      const { s } = svc();
+      await expect(s.disqualify({ id: 'u9', role: 'USER' }, 'cand-1', 'x')).rejects.toThrow(ForbiddenException);
+    });
+
+    it('revoke requires commission.revoke — countersigned when second-review is on', async () => {
+      const { s, prisma } = svc();
+      prisma.platformConfig.findUnique.mockImplementation((args: { where: { key: string } }) =>
+        Promise.resolve(args.where.key === 'governance.secondReviewer.required' ? { value: true } : null));
+      prisma.sheriffCommission.findUnique.mockResolvedValue({
+        id: 'c1', status: 'ACTIVE', appointedById: 'admin-1', userId: 'u-sheriff',
+      });
+      // no reviewer → refused
+      await expect(s.setCommissionStatus(admin, 'c1', 'REVOKED', 'abuse')).rejects.toThrow(/second electoral reviewer/);
+      // the appointer can't review their own appointment's removal
+      await expect(s.setCommissionStatus({ id: 'admin-2', role: 'ELECTORAL_ADMIN' }, 'c1', 'REVOKED', 'abuse', 'admin-1'))
+        .rejects.toThrow(/independent/);
+      // independent electoral reviewer → proceeds
+      prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
+      prisma.sheriffCommission.update.mockResolvedValue({ id: 'c1', status: 'REVOKED' });
+      const out = await s.setCommissionStatus({ id: 'admin-2', role: 'ELECTORAL_ADMIN' }, 'c1', 'REVOKED', 'abuse', 'rev-1');
+      expect(out.commission.status).toBe('REVOKED');
+      const audit = prisma.auditLog.create.mock.calls[0][0].data;
+      expect(audit.metadata.reviewerId).toBe('rev-1');
     });
   });
 
@@ -277,7 +403,7 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma } = svc();
       prisma.user.findUnique.mockResolvedValue({ id: 'u9', status: 'ACTIVE', role: 'USER' });
       prisma.sheriffCommission.create.mockResolvedValue({ id: 'comm-1' });
-      const out = await s.appoint('admin-1', input());
+      const out = await s.appoint(admin, input());
       const data = prisma.sheriffCommission.create.mock.calls[0][0].data;
       expect(data.electionId).toBeNull();
       expect(out.commission.id).toBe('comm-1');
@@ -286,14 +412,14 @@ describe('ElectionsService — lifecycle', () => {
     it('refuses staff accounts', async () => {
       const { s, prisma } = svc();
       prisma.user.findUnique.mockResolvedValue({ id: 'u9', status: 'ACTIVE', role: 'ANALYST' });
-      await expect(s.appoint('admin-1', input())).rejects.toThrow(BadRequestException);
+      await expect(s.appoint(admin, input())).rejects.toThrow(BadRequestException);
     });
 
     it('refuses overlapping active commissions on the node', async () => {
       const { s, prisma } = svc();
       prisma.user.findUnique.mockResolvedValue({ id: 'u9', status: 'ACTIVE', role: 'USER' });
       prisma.sheriffCommission.findFirst.mockResolvedValue({ id: 'comm-x' });
-      await expect(s.appoint('admin-1', input())).rejects.toThrow(ConflictException);
+      await expect(s.appoint(admin, input())).rejects.toThrow(ConflictException);
     });
   });
 
@@ -310,7 +436,7 @@ describe('ElectionsService — lifecycle', () => {
         communityElection: { update: jest.fn() },
       };
       prisma.electionChallenge.findUnique.mockResolvedValue(openChallenge());
-      await s.decideChallenge('admin-1', 'ch1', { upheld: true });
+      await s.decideChallenge(admin, 'ch1', { upheld: true });
       const upd = (prismaTx.communityElection as { update: jest.Mock }).update.mock.calls[0][0].data;
       expect(upd.status).toBe('CANCELLED');
     });
@@ -322,7 +448,7 @@ describe('ElectionsService — lifecycle', () => {
         communityElection: { update: jest.fn() },
       };
       prisma.electionChallenge.findUnique.mockResolvedValue(openChallenge());
-      await s.decideChallenge('admin-1', 'ch1', { upheld: false });
+      await s.decideChallenge(admin, 'ch1', { upheld: false });
       const upd = (prismaTx.communityElection as { update: jest.Mock }).update.mock.calls[0][0].data;
       expect(upd.status).toBe('TALLYING');
     });
@@ -333,7 +459,7 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma } = svc();
       prisma.sheriffCommission.findUnique = jest.fn().mockResolvedValue({ id: 'c1', status: 'ACTIVE', userId: 'u9' });
       prisma.sheriffCommission.update.mockResolvedValue({ id: 'c1', status: 'REVOKED' });
-      await s.setCommissionStatus('admin-1', 'c1', 'REVOKED', 'abuse of office');
+      await s.setCommissionStatus(admin, 'c1', 'REVOKED', 'abuse of office');
       const data = prisma.sheriffCommission.update.mock.calls[0][0].data;
       expect(data.revokeReason).toBe('abuse of office');
     });
@@ -341,7 +467,7 @@ describe('ElectionsService — lifecycle', () => {
     it('cannot suspend a non-active commission', async () => {
       const { s, prisma } = svc();
       prisma.sheriffCommission.findUnique = jest.fn().mockResolvedValue({ id: 'c1', status: 'REVOKED', userId: 'u9' });
-      await expect(s.setCommissionStatus('admin-1', 'c1', 'SUSPENDED', 'x')).rejects.toThrow(ConflictException);
+      await expect(s.setCommissionStatus(admin, 'c1', 'SUSPENDED', 'x')).rejects.toThrow(ConflictException);
     });
   });
 

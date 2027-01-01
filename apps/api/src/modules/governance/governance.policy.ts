@@ -11,8 +11,18 @@ import { ELECTORAL, MODERATION } from '../../common/auth/staff-roles';
  *
  *   governance.read      — inspect elections/commissions/charter state
  *   election.participate — nominate, vote, challenge (eligibility separate)
- *   election.manage      — schedule, cancel, certify, decide challenges
- *   commission.manage    — appoint, suspend, revoke sheriff commissions
+ *   election.create      — schedule + configure jurisdictions & windows
+ *   election.candidate   — eligibility review + disqualification
+ *   election.monitor     — election oversight viewing
+ *   election.tally       — recounts + result verification
+ *   election.dispute     — decide challenges/disputes
+ *   election.certify     — certify a frozen tally (mints commissions)
+ *   election.cancel      — cancel an open election
+ *   election.force_cancel— exceptional cancellation (global tier only)
+ *   election.recall      — administer recall/replacement elections
+ *   commission.issue     — certify-mint + direct appointment
+ *   commission.suspend   — halt a commission without revoking it
+ *   commission.revoke    — permanently strip a commission
  *   sheriff.moderate     — exercise a commission on a moderation case
  *   oversight.view       — commissions, challenges, sheriff-action audits
  *   appeal.review        — review appeals, including sheriff-action appeals
@@ -21,8 +31,18 @@ import { ELECTORAL, MODERATION } from '../../common/auth/staff-roles';
 export type GovernancePermission =
   | 'governance.read'
   | 'election.participate'
-  | 'election.manage'
-  | 'commission.manage'
+  | 'election.create'
+  | 'election.candidate'
+  | 'election.monitor'
+  | 'election.tally'
+  | 'election.dispute'
+  | 'election.certify'
+  | 'election.cancel'
+  | 'election.force_cancel'
+  | 'election.recall'
+  | 'commission.issue'
+  | 'commission.suspend'
+  | 'commission.revoke'
   | 'sheriff.moderate'
   | 'oversight.view'
   | 'appeal.review'
@@ -31,6 +51,13 @@ export type GovernancePermission =
 /** Every role may read governance state and participate in elections. */
 const EVERYONE: GovernancePermission[] = ['governance.read', 'election.participate'];
 
+/** Electoral administration — full election lifecycle except exceptional cancellation (global tier). */
+const ELECTORAL_PERMS: GovernancePermission[] = [
+  'election.create', 'election.candidate', 'election.monitor', 'election.tally',
+  'election.dispute', 'election.certify', 'election.cancel', 'election.recall',
+  'commission.issue', 'commission.suspend', 'commission.revoke',
+];
+
 /** Role → role-derived permissions. SUPER_ADMIN is resolved separately. */
 const ROLE_PERMISSIONS: Record<UserRole, GovernancePermission[]> = {
   USER: [...EVERYONE],
@@ -38,28 +65,27 @@ const ROLE_PERMISSIONS: Record<UserRole, GovernancePermission[]> = {
   SUPPORT_AGENT: [...EVERYONE],
   VERIFICATION_REVIEWER: [...EVERYONE],
   GEO_ADMIN: [...EVERYONE],
-  MODERATOR: [...EVERYONE, 'appeal.review', 'admin.override'],
-  TRUST_SAFETY_LEAD: [...EVERYONE, 'appeal.review', 'admin.override'],
+  MODERATOR: [...EVERYONE, 'appeal.review', 'admin.override', 'election.monitor'],
+  TRUST_SAFETY_LEAD: [...EVERYONE, 'appeal.review', 'admin.override', 'election.monitor'],
   ELECTORAL_ADMIN: [
     ...EVERYONE,
-    'election.manage',
-    'commission.manage',
+    ...ELECTORAL_PERMS,
     'oversight.view',
     'appeal.review',
     'admin.override',
   ],
   PLATFORM_ADMIN: [
     ...EVERYONE,
-    'election.manage',
-    'commission.manage',
+    ...ELECTORAL_PERMS,
+    'election.force_cancel',
     'oversight.view',
     'appeal.review',
     'admin.override',
   ],
   SUPER_ADMIN: [
     ...EVERYONE,
-    'election.manage',
-    'commission.manage',
+    ...ELECTORAL_PERMS,
+    'election.force_cancel',
     'oversight.view',
     'appeal.review',
     'admin.override',

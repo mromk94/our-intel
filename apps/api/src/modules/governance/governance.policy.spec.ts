@@ -7,7 +7,11 @@ import {
   type GovernancePermission,
 } from './governance.policy';
 
-const MANAGE: GovernancePermission[] = ['election.manage', 'commission.manage'];
+const MANAGE: GovernancePermission[] = [
+  'election.create', 'election.candidate', 'election.monitor', 'election.tally',
+  'election.dispute', 'election.certify', 'election.cancel', 'election.recall',
+  'commission.issue', 'commission.suspend', 'commission.revoke',
+];
 const OVERSIGHT: GovernancePermission[] = ['oversight.view', 'appeal.review', 'admin.override'];
 
 describe('governance.policy — permission catalog', () => {
@@ -32,10 +36,15 @@ describe('governance.policy — permission catalog', () => {
       expect(perms.has('sheriff.moderate')).toBe(false);
     });
 
+    it('cannot force-cancel a frozen tally — global tier only', () => {
+      expect(perms.has('election.force_cancel')).toBe(false);
+      expect(governancePermissionsFor('PLATFORM_ADMIN').has('election.force_cancel')).toBe(true);
+      expect(governancePermissionsFor('SUPER_ADMIN').has('election.force_cancel')).toBe(true);
+    });
+
     it('does not outrank its mandate vs moderation staff', () => {
       // ELECTORAL holds oversight but nothing content-staff — the catalog
       // carries no content permissions at all; role sets keep that boundary.
-      expect(perms.has('election.manage')).toBe(true);
       expect(governancePermissionsFor('ELECTORAL_ADMIN').size)
         .toBeLessThanOrEqual(governancePermissionsFor('PLATFORM_ADMIN').size);
     });
@@ -48,8 +57,9 @@ describe('governance.policy — permission catalog', () => {
         const perms = governancePermissionsFor(role);
         expect(perms.has('appeal.review')).toBe(true);
         expect(perms.has('admin.override')).toBe(true);
-        expect(perms.has('election.manage')).toBe(false);
-        expect(perms.has('commission.manage')).toBe(false);
+        expect(perms.has('election.create')).toBe(false);
+        expect(perms.has('election.certify')).toBe(false);
+        expect(perms.has('commission.revoke')).toBe(false);
       },
     );
   });
@@ -79,8 +89,8 @@ describe('governance.policy — permission catalog', () => {
     it('a commissioned sheriff still holds no electoral power', () => {
       const perms = governancePermissionsFor('USER', 1);
       expect(perms.has('sheriff.moderate')).toBe(true);
-      expect(perms.has('election.manage')).toBe(false);
-      expect(perms.has('commission.manage')).toBe(false);
+      expect(perms.has('election.create')).toBe(false);
+      expect(perms.has('commission.issue')).toBe(false);
       expect(perms.has('oversight.view')).toBe(false);
     });
   });
