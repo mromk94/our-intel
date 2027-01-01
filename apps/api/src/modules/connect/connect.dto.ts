@@ -33,7 +33,12 @@ export class ConnectAgentToUserDto {
   @ApiProperty() @IsUUID() agentId!: string;
   @ApiPropertyOptional({ default: 'standard' }) @IsOptional() @IsString() @MaxLength(40) permissionProfile?: string;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(40) scopes?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) preset?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(365) expiresInDays?: number;
+}
+
+export class ApplyPresetDto {
+  @ApiProperty() @IsString() @MaxLength(40) preset!: string;
 }
 
 export class PermissionItemDto {

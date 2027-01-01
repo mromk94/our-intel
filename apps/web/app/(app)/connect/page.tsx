@@ -9,7 +9,12 @@ import { api, getToken } from '../../../lib/api';
 
 interface ScopeDef {
   key: string; level: 'READ' | 'WRITE' | 'EXECUTE';
+  tier: 'AUTO' | 'APPROVAL' | 'RESTRICTED';
   approvalRequired: boolean; description: string;
+}
+interface Preset {
+  key: string; name: string; description: string;
+  custom: boolean; scopes: ScopeDef[];
 }
 interface Agent {
   id: string; clientId: string; name: string; description?: string | null;
@@ -67,6 +72,8 @@ const LEVEL_TONE: Record<string, string> = {
 export default function ConnectPage() {
   const { toast } = useToast();
   const [scopes, setScopes] = useState<ScopeDef[]>([]);
+  const [profiles, setProfiles] = useState<Preset[]>([]);
+  const [presetPick, setPresetPick] = useState('observer');
   const [connections, setConnections] = useState<Connection[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [directory, setDirectory] = useState<Agent[]>([]);
@@ -96,6 +103,7 @@ export default function ConnectPage() {
     };
     await Promise.all([
       safe(api.get<ScopeDef[]>('/v1/connect/scopes'), setScopes),
+      safe(api.get<Preset[]>('/v1/connect/profiles'), setProfiles),
       safe(api.get<Connection[]>('/v1/connect/connections'), setConnections),
       safe(api.get<Approval[]>('/v1/connect/approvals?status=PENDING'), setApprovals),
       safe(api.get<Agent[]>('/v1/connect/agents/directory'), setDirectory),
@@ -107,8 +115,10 @@ export default function ConnectPage() {
   useEffect(() => { void load(); }, [load]);
 
   const connect = async (agentId: string) => {
+    const preset = profiles.find((p) => p.key === presetPick);
     const r = await api.post('/v1/connect/connections', {
-      agentId, scopes: [...picked],
+      agentId,
+      ...(preset?.custom ? { scopes: [...picked] } : { preset: presetPick }),
       ...(Number(days) > 0 ? { expiresInDays: Number(days) } : {}),
     });
     if (r.ok) {
@@ -134,6 +144,12 @@ export default function ConnectPage() {
     const r = await api.post(`/v1/connect/approvals/${id}/decide`, { approve });
     if (r.ok) { toast(approve ? 'Approved' : 'Rejected'); void load(); }
     else toast(r.error ?? 'Decision failed');
+  };
+
+  const applyPreset = async (conn: Connection, preset: string) => {
+    const r = await api.post(`/v1/connect/connections/${conn.id}/preset`, { preset });
+    if (r.ok) { toast(`Preset applied — permissions can only widen, never loosen`); void load(); }
+    else toast(r.error ?? 'Preset failed');
   };
 
   const savePermissions = async (conn: Connection) => {
@@ -260,7 +276,8 @@ export default function ConnectPage() {
                       />
                       <span>
                         <b>{s.key}</b> — {s.description}
-                        {s.approvalRequired ? <em> (asks each time)</em> : null}
+                        {s.tier === 'RESTRICTED' ? <em> (always needs approval)</em>
+                          : s.approvalRequired ? <em> (asks each time)</em> : null}
                       </span>
                     </label>
                   ))}
@@ -282,6 +299,16 @@ export default function ConnectPage() {
                   }}>
                     Permissions
                   </Button>
+                  <select
+                    className="oi-select oi-conn__preset-sel"
+                    value=""
+                    onChange={(e) => { if (e.target.value) void applyPreset(c, e.target.value); }}
+                  >
+                    <option value="">Apply preset…</option>
+                    {profiles.filter((p) => !p.custom).map((p) => (
+                      <option key={p.key} value={p.key}>{p.name}</option>
+                    ))}
+                  </select>
                   <Button size="sm" variant="secondary" onClick={() => void disconnect(c.id)}>Disconnect</Button>
                 </>
               ) : null}
@@ -316,23 +343,47 @@ export default function ConnectPage() {
                   {a.description ? <p className="oi-caption oi-text-secondary">{a.description}</p> : null}
                   {connecting === a.id ? (
                     <div className="oi-conn__edit">
-                      {scopes.map((s) => (
-                        <label key={s.key} className="oi-conn__scope">
-                          <input
-                            type="checkbox"
-                            checked={picked.has(s.key)}
-                            onChange={(e) => {
-                              const next = new Set(picked);
-                              if (e.target.checked) next.add(s.key); else next.delete(s.key);
-                              setPicked(next);
-                            }}
-                          />
-                          <span>
-                            <b>{s.key}</b> — {s.description}
-                            {s.approvalRequired ? <em> (asks each time)</em> : null}
-                          </span>
-                        </label>
-                      ))}
+                      <label className="oi-conn__scope">
+                        <span style={{ minWidth: 90 }}>Profile</span>
+                        <select className="oi-select" value={presetPick}
+                          onChange={(e) => setPresetPick(e.target.value)}>
+                          {profiles.map((p) => (
+                            <option key={p.key} value={p.key}>{p.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="oi-caption oi-text-secondary" style={{ margin: 0 }}>
+                        {profiles.find((p) => p.key === presetPick)?.description}
+                      </p>
+                      {profiles.find((p) => p.key === presetPick)?.custom ? (
+                        scopes.map((s) => (
+                          <label key={s.key} className="oi-conn__scope">
+                            <input
+                              type="checkbox"
+                              checked={picked.has(s.key)}
+                              onChange={(e) => {
+                                const next = new Set(picked);
+                                if (e.target.checked) next.add(s.key); else next.delete(s.key);
+                                setPicked(next);
+                              }}
+                            />
+                            <span>
+                              <b>{s.key}</b> — {s.description}
+                              {s.tier === 'RESTRICTED' ? <em> (always needs approval)</em>
+                                : s.approvalRequired ? <em> (asks each time)</em> : null}
+                            </span>
+                          </label>
+                        ))
+                      ) : (
+                        <div className="oi-conn__chips">
+                          {profiles.find((p) => p.key === presetPick)?.scopes.map((s) => (
+                            <span key={s.key} className="oi-conn__chip" title={s.description}>
+                              <span style={{ color: LEVEL_TONE[s.level] }}>●</span> {s.key}
+                              {s.tier === 'RESTRICTED' ? ' · always asks' : s.approvalRequired ? ' · asks' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <label className="oi-conn__scope">
                         <span style={{ minWidth: 90 }}>Expires in</span>
                         <select className="oi-select" value={days} onChange={(e) => setDays(e.target.value)}>
@@ -343,7 +394,10 @@ export default function ConnectPage() {
                         </select>
                       </label>
                       <div className="oi-conn__row">
-                        <Button size="sm" onClick={() => void connect(a.id)} disabled={picked.size === 0}>Connect</Button>
+                        <Button size="sm" onClick={() => void connect(a.id)}
+                          disabled={Boolean(profiles.find((p) => p.key === presetPick)?.custom) && picked.size === 0}>
+                          Connect
+                        </Button>
                         <Button size="sm" variant="secondary" onClick={() => setConnecting(null)}>Cancel</Button>
                       </div>
                     </div>

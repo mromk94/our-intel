@@ -12,11 +12,11 @@ import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { ConnectOAuthService } from './oauth.service';
 import {
-  AgentStatusDto, ApprovalDecisionDto, AuthorizeDecideDto, AuthorizeQueryDto,
-  ConnectAgentToUserDto, CreateAgentDto, DeviceDecideDto, DeviceLookupDto,
-  RedirectUrisDto, UpdateAgentDto, UpdatePermissionsDto,
+  AgentStatusDto, ApplyPresetDto, ApprovalDecisionDto, AuthorizeDecideDto,
+  AuthorizeQueryDto, ConnectAgentToUserDto, CreateAgentDto, DeviceDecideDto,
+  DeviceLookupDto, RedirectUrisDto, UpdateAgentDto, UpdatePermissionsDto,
 } from './connect.dto';
-import { CONNECT_SCOPES } from './scope-registry';
+import { CONNECT_PRESETS, CONNECT_SCOPES, presetScopes, scopeDef } from './scope-registry';
 
 /**
  * The user-facing CONNECT surface — agent registry, connections,
@@ -139,9 +139,22 @@ export class ConnectController {
   // ---- permission catalogue ---------------------------------------------
 
   @Get('scopes')
-  @ApiOperation({ summary: 'The delegated-permission registry' })
+  @ApiOperation({ summary: 'The delegated-permission registry (canonical keys, risk tiers)' })
   scopes() {
-    return Object.entries(CONNECT_SCOPES).map(([key, def]) => ({ key, ...def }));
+    return Object.entries(CONNECT_SCOPES).map(([key, d]) => ({ key, ...d }));
+  }
+
+  @Get('profiles')
+  @ApiOperation({ summary: 'The five permission presets, resolved to scope detail' })
+  profiles() {
+    return CONNECT_PRESETS.map((p) => ({
+      key: p.key,
+      name: p.name,
+      description: p.description,
+      extends: p.extends ?? null,
+      custom: p.custom ?? false,
+      scopes: presetScopes(p.key).map((key) => ({ key, ...scopeDef(key)! })),
+    }));
   }
 
   // ---- connections -------------------------------------------------------
@@ -170,6 +183,22 @@ export class ConnectController {
     @Body() dto: UpdatePermissionsDto,
   ) {
     return this.connections.updatePermissions(user, id, dto.permissions);
+  }
+
+  @Post('connections/:id/preset')
+  @ApiOperation({ summary: 'Apply a permission preset — grant-only, never lowers floors' })
+  applyPreset(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ApplyPresetDto,
+  ) {
+    return this.connections.applyPreset(user, id, dto.preset);
+  }
+
+  @Post('connections/:id/revalidate')
+  @ApiOperation({ summary: 'Recompute the scope cache from permission rows; repairs drift' })
+  revalidate(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.connections.revalidate(user, id);
   }
 
   @Post('connections/:id/revoke')

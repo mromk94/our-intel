@@ -2573,3 +2573,4 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
   .oi-conn__conn { flex-direction: column; }
   .oi-conn__actions { flex-direction: row; }
 }
+.oi-conn__preset-sel { font-size: 12px; padding: 4px 8px; }

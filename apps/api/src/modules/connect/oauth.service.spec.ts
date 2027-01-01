@@ -283,7 +283,7 @@ describe('connect oauth — consent decision + code exchange', () => {
     const conn = prisma.connectConnection._rows[0];
     expect(conn.status).toBe('ACTIVE');
     expect(conn.permissionProfile).toBe('oauth');
-    expect(conn.authorizedScopes).toEqual(['intel:read', 'map:read']);
+    expect(conn.authorizedScopes).toEqual(['intel:read', 'locations:read']); // map:read canonicalizes
   });
 
   it('re-approving an already-connected agent reuses the live grant', async () => {

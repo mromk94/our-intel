@@ -119,6 +119,10 @@ function makePrisma() {
         const { connectionId, permissionKey } = where.connectionId_permissionKey;
         return permissions.find((p) => p.connectionId === connectionId && p.permissionKey === permissionKey) ?? null;
       },
+      findMany: async ({ where }: any) =>
+        permissions.filter((p) =>
+          p.connectionId === where.connectionId &&
+          (where.enabled === undefined || p.enabled === where.enabled)),
       deleteMany: async ({ where }: any) => {
         const keep = permissions.filter((p) => {
           if (p.connectionId !== where.connectionId) return true;
@@ -283,7 +287,7 @@ describe('connect — delegation grants', () => {
     await connections.revoke(USER, first.connection.id);
     const second = await connections.connect(USER, { agentId: agent.id, scopes: ['intel:read', 'map:read'] });
     expect(second.connection.id).toBe(first.connection.id); // same row revived
-    expect(second.connection.authorizedScopes).toEqual(['intel:read', 'map:read']);
+    expect(second.connection.authorizedScopes).toEqual(['intel:read', 'locations:read']); // map:read canonicalizes
   });
 
   it('permission updates are owner-only, registry-checked and audited', async () => {
@@ -303,7 +307,7 @@ describe('connect — delegation grants', () => {
     const updated = await connections.updatePermissions(USER, connection.id, [
       { key: 'intel:read' }, { key: 'intel:publish', approvalRequired: true },
     ]);
-    expect(updated.authorizedScopes).toEqual(['intel:read', 'intel:publish']);
+    expect(updated.authorizedScopes).toEqual(['intel:read', 'reports:create']); // intel:publish canonicalizes
     expect(await connections.approvalRequired(connection.id, 'intel:publish')).toBe(true);
     expect(prisma.auditLog._rows.some((a: any) => a.action === 'connect.permissions.updated')).toBe(true);
   });

@@ -433,3 +433,53 @@ The three grant flows + the user-facing connection surface (migration 55
   single-use/expiry/agent-binding, state echo, denied→access_denied,
   poll-rate + cap + expiry, pending-cap, secret mint/auth/revoke, family
   kill on refresh replay, grant reuse on both approve paths.
+
+---
+
+## Shipped — CONNECT-04 (permission profiles)
+
+Granular canonical scope taxonomy + five presets + a three-tier approval
+ladder. **No migration** — the registry is code-level; permission rows
+already persisted the needed fields.
+
+- **Canonical scopes** (`scope-registry.ts`) — `intel:read/search/research`,
+  `reports:read/create/update/corroborate/confirm-eyewitness/evidence`,
+  `comments:read/create`, `reactions:create`, `bookmarks:create`,
+  `collections:create/update`, `locations:read/follow`, `topics:follow`,
+  `routes:monitor`, `notifications:receive`, `tasks:create/manage`,
+  `profile:read`, `feed:read`, `webhooks:manage`. Naming corrected from the
+  brief: `reports.corrobate` → `reports:corroborate`,
+  `reports.confirm_eyewitness` → `reports:confirm-eyewitness`; dot notation
+  → colon, matching the existing registry.
+- **Aliases** — legacy CONNECT-02 keys (`intel:comment`, `intel:publish`,
+  `map:read`, `search:read`, `notifications:read`, `intel:evidence`,
+  `intel:draft`, `intel:corroborate`, `intel:validate`) resolve to canonical
+  keys at every boundary — `checkScope`/`approvalRequired` canonicalize
+  BOTH sides, so planted legacy rows still answer canonical checks. New
+  writes are always canonical; alias+canonical duplicates collide loudly.
+- **Risk tiers** — `AUTO` (reads/low-risk writes), `APPROVAL` (each call
+  raises a ConnectApproval), `RESTRICTED` (`reports:create`,
+  `reports:update`, `webhooks:manage` — approval can never be removed).
+  Floors are enforced at write time: `approvalRequired:false` on a floored
+  scope → 400. Users may only *raise* floors (any AUTO scope can be
+  promoted to per-call approval).
+- **Presets** — `observer` ⊂ `research_assistant` ⊂ `community_assistant`
+  and `reporting_assistant` (both extend research); `personal_intel_agent`
+  is the custom flag — it requires an explicit scope list.
+  `GET /v1/connect/profiles` resolves each preset to full scope detail.
+- **`applyPreset` is grant-only** — it enables the preset's scopes at
+  registry floors and never: disables scopes outside the preset, lowers a
+  user-raised approval, or touches a dead connection. Verified live:
+  observer→15-scope reporting upgrade; `reports:create` floor refusal;
+  raised `reactions:create` floor surviving an observer re-apply.
+- **`revalidate`** (`POST /v1/connect/connections/:id/revalidate`) —
+  permission rows are authoritative; recomputes `authorizedScopes`, repairs
+  drift, audits `connect.permissions.revalidated`, returns `{drifted}`.
+- **Frontend** — `/connect` connect-flow now picks a preset (resolved-scope
+  preview chips with tier marks; Personal = full custom checkboxes);
+  each live connection has an "Apply preset…" selector; permission editor
+  labels restricted floors "(always needs approval)".
+- **Specs** — `permissions.spec.ts` (10): preset unions/inheritance, floor
+  refusal + raising, alias canonicalization both directions, grant-only
+  preset semantics, owner-only/dead-connection refusal, drift repair,
+  disable/revoke denial.

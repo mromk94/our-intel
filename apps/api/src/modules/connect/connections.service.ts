@@ -7,7 +7,7 @@ import {
 import type { ConnectPermissionLevel, User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CredentialsService } from './credentials.service';
-import { CONNECT_SCOPES, isKnownScope, scopeDef } from './scope-registry';
+import { CONNECT_PRESETS, canonicalScope, canonicalScopes, isKnownScope, presetScopes, scopeDef } from './scope-registry';
 
 export interface PermissionInput {
   key: string;
@@ -43,12 +43,14 @@ export class ConnectionsService {
   async connect(user: User, input: {
     agentId: string;
     scopes?: string[];
+    preset?: string;
     permissionProfile?: string;
     expiresInDays?: number;
   }) {
     const connection = await this.establish(user, {
       agentId: input.agentId,
       scopes: input.scopes,
+      preset: input.preset,
       permissionProfile: input.permissionProfile,
       expiresInDays: input.expiresInDays,
     });
@@ -64,6 +66,7 @@ export class ConnectionsService {
   async establish(user: User, input: {
     agentId: string;
     scopes?: string[];
+    preset?: string;
     permissionProfile?: string;
     expiresInDays?: number;
     auditAction?: string;
@@ -72,7 +75,20 @@ export class ConnectionsService {
     if (!agent) throw new NotFoundException('Agent not found');
     if (agent.status !== 'ACTIVE') throw new BadRequestException('Agent is not connectable');
 
-    const scopes = input.scopes?.length ? input.scopes : ['profile:read'];
+    // A preset resolves to its inherited scope set; explicit scopes win.
+    let scopes: string[];
+    if (input.scopes?.length) {
+      scopes = canonicalScopes(input.scopes);
+    } else if (input.preset) {
+      const preset = CONNECT_PRESETS.find((p) => p.key === input.preset);
+      if (!preset) throw new BadRequestException(`Unknown permission preset: ${input.preset}`);
+      if (preset.custom) {
+        throw new BadRequestException('The personal agent preset requires an explicit scope list');
+      }
+      scopes = presetScopes(preset.key);
+    } else {
+      scopes = ['profile:read'];
+    }
     const unknown = scopes.filter((s) => !isKnownScope(s));
     if (unknown.length) {
       throw new BadRequestException(`Unknown permission keys: ${unknown.join(', ')}`);
@@ -102,7 +118,7 @@ export class ConnectionsService {
               connectedAt: now,
               expiresAt,
               revokedAt: null,
-              permissionProfile: input.permissionProfile ?? 'standard',
+              permissionProfile: input.preset ?? input.permissionProfile ?? 'custom',
               authorizedScopes: scopes,
             },
           })
@@ -113,7 +129,7 @@ export class ConnectionsService {
               status: 'ACTIVE',
               connectedAt: now,
               expiresAt,
-              permissionProfile: input.permissionProfile ?? 'standard',
+              permissionProfile: input.preset ?? input.permissionProfile ?? 'custom',
               authorizedScopes: scopes,
             },
           });
@@ -177,27 +193,36 @@ export class ConnectionsService {
       if (!isKnownScope(p.key)) {
         throw new BadRequestException(`Unknown permission key: ${p.key}`);
       }
+      // Approval floors are hard: APPROVAL/RESTRICTED scopes can never be
+      // relaxed below their registry tier — the user may only raise them.
+      if (p.approvalRequired === false && scopeDef(p.key)!.approvalRequired) {
+        throw new BadRequestException(
+          `${canonicalScope(p.key)} always requires approval — its floor cannot be lowered`,
+        );
+      }
     }
-    const keys = new Set(permissions.map((p) => p.key));
-    if (keys.size !== permissions.length) {
+    const canonical = permissions.map((p) => ({ ...p, key: canonicalScope(p.key) }));
+    const keys = new Set(canonical.map((p) => p.key));
+    if (keys.size !== canonical.length) {
       throw new BadRequestException('Duplicate permission keys');
     }
     const previous = conn.permissions;
     const updated = await this.prisma.$transaction(async (tx) => {
-      for (const p of permissions) {
+      for (const p of canonical) {
         const def = scopeDef(p.key)!;
+        const approval = def.approvalRequired || (p.approvalRequired ?? false);
         await tx.connectPermission.upsert({
           where: { connectionId_permissionKey: { connectionId, permissionKey: p.key } },
           create: {
             connectionId,
             permissionKey: p.key,
-            permissionLevel: p.level ?? def.level,
-            approvalRequired: p.approvalRequired ?? def.approvalRequired,
+            permissionLevel: def.level,
+            approvalRequired: approval,
             enabled: p.enabled ?? true,
           },
           update: {
-            permissionLevel: p.level ?? def.level,
-            approvalRequired: p.approvalRequired ?? def.approvalRequired,
+            permissionLevel: def.level,
+            approvalRequired: approval,
             enabled: p.enabled ?? true,
           },
         });
@@ -209,15 +234,85 @@ export class ConnectionsService {
       return tx.connectConnection.update({
         where: { id: connectionId },
         data: {
-          authorizedScopes: permissions.filter((p) => p.enabled !== false).map((p) => p.key),
+          authorizedScopes: canonical.filter((p) => p.enabled !== false).map((p) => p.key),
+          permissionProfile: 'custom',
         },
       });
     });
     await this.audit(user.id, 'connect.permissions.updated', connectionId, {
-      previous: previous.map((p) => ({ key: p.permissionKey, enabled: p.enabled })),
-      next: permissions,
+      previous: previous.map((p) => ({ key: p.permissionKey, enabled: p.enabled, approvalRequired: p.approvalRequired })),
+      next: canonical,
     });
     return updated;
+  }
+
+  /**
+   * Apply a named preset — grant-only semantics: the preset's scopes are
+   * enabled at their registry floors; scopes outside the preset are left
+   * exactly as the user configured them; a user-raised approval floor is
+   * never lowered by a preset.
+   */
+  async applyPreset(user: User, connectionId: string, presetKey: string) {
+    const preset = CONNECT_PRESETS.find((p) => p.key === presetKey);
+    if (!preset) throw new BadRequestException(`Unknown permission preset: ${presetKey}`);
+    if (preset.custom) {
+      throw new BadRequestException('The personal agent preset requires an explicit scope list');
+    }
+    const conn = await this.getOwned(user, connectionId);
+    if (conn.status !== 'ACTIVE') {
+      throw new BadRequestException('Only a live connection accepts presets');
+    }
+    const wanted = presetScopes(presetKey);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      for (const key of wanted) {
+        const d = scopeDef(key)!;
+        await tx.connectPermission.upsert({
+          where: { connectionId_permissionKey: { connectionId, permissionKey: key } },
+          create: {
+            connectionId, permissionKey: key,
+            permissionLevel: d.level, approvalRequired: d.approvalRequired, enabled: true,
+          },
+          // grant-only: enable + correct the level; approval floors stay
+          // at whatever the user raised them to (never lowered here).
+          update: { enabled: true, permissionLevel: d.level },
+        });
+      }
+      const rows = await tx.connectPermission.findMany({
+        where: { connectionId, enabled: true }, select: { permissionKey: true },
+      });
+      return tx.connectConnection.update({
+        where: { id: connectionId },
+        data: { authorizedScopes: canonicalScopes(rows.map((r) => r.permissionKey)), permissionProfile: presetKey },
+      });
+    });
+    await this.audit(user.id, 'connect.permissions.preset_applied', connectionId, {
+      preset: presetKey, grantedScopes: wanted,
+    });
+    return updated;
+  }
+
+  /**
+   * Revalidate — recompute the authorized-scope cache from the permission
+   * rows and repair drift. The rows are authoritative; the cache is a
+   * projection. Returns whether repair was needed.
+   */
+  async revalidate(user: User, connectionId: string) {
+    const conn = await this.getOwned(user, connectionId);
+    const next = canonicalScopes(
+      conn.permissions.filter((p) => p.enabled).map((p) => p.permissionKey),
+    );
+    const previous = canonicalScopes(conn.authorizedScopes);
+    const drifted = JSON.stringify([...next].sort()) !== JSON.stringify([...previous].sort());
+    if (drifted) {
+      await this.prisma.connectConnection.update({
+        where: { id: connectionId },
+        data: { authorizedScopes: next },
+      });
+      await this.audit(user.id, 'connect.permissions.revalidated', connectionId, {
+        previous, next,
+      });
+    }
+    return { drifted, authorizedScopes: next };
   }
 
   /**
@@ -231,16 +326,20 @@ export class ConnectionsService {
     });
     if (!conn || conn.status !== 'ACTIVE' || conn.revokedAt) return false;
     if (conn.expiresAt && conn.expiresAt <= new Date()) return false;
-    const perm = conn.permissions.find((p) => p.permissionKey === scope);
-    return Boolean(perm?.enabled && conn.authorizedScopes.includes(scope));
+    const want = canonicalScope(scope);
+    const perm = conn.permissions.find((p) => canonicalScope(p.permissionKey) === want);
+    const granted = conn.authorizedScopes.some((s) => canonicalScope(s) === want);
+    return Boolean(perm?.enabled && granted);
   }
 
   /** Whether an action needs per-call human approval on this connection. */
   async approvalRequired(connectionId: string, scope: string): Promise<boolean> {
-    const perm = await this.prisma.connectPermission.findUnique({
-      where: { connectionId_permissionKey: { connectionId, permissionKey: scope } },
+    const want = canonicalScope(scope);
+    const perm = await this.prisma.connectPermission.findMany({
+      where: { connectionId },
     });
-    return Boolean(perm?.enabled && perm.approvalRequired);
+    const row = perm.find((p) => canonicalScope(p.permissionKey) === want);
+    return Boolean(row?.enabled && row.approvalRequired);
   }
 
   /** Owner revocation — kills the grant and its credential family. */
