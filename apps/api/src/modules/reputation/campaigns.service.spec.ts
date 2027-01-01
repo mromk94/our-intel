@@ -102,6 +102,7 @@ function makePrisma(over: {
     locality: { findUnique: async () => null },
     outboxEvent: { create: async ({ data }: any) => { outbox.push(data); } },
     auditLog: { create: async ({ data }: any) => data },
+    reputationRule: { findUnique: async () => null },
     $transaction: async (fn: any) => fn(prisma),
     _entries: entries, _awards: awards, _outbox: outbox,
   };

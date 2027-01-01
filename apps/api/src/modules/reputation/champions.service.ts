@@ -31,6 +31,7 @@ import {
   type User,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { visibilityRule } from './reputation.service';
 
 type Tx = Prisma.TransactionClient;
 type TermWithTitle = ChampionTerm & { title: DistinctionTitle };
@@ -457,6 +458,9 @@ export class ChampionsService {
    * permanently visible; revoked terms are hidden (reason never public).
    */
   async board(scope: LeaderboardScope, scopeId: string) {
+    if (!(await visibilityRule(this.prisma)).champions) {
+      throw new NotFoundException('Champion walls are currently private');
+    }
     if (scope === 'GLOBAL') throw new BadRequestException('Titles are jurisdictional');
     await this.jurisdiction(this.prisma, scope, scopeId); // validates existence
     const terms = await this.prisma.championTerm.findMany({

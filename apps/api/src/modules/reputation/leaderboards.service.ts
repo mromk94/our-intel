@@ -18,6 +18,7 @@
 import {
   BadRequestException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   Prisma,
@@ -27,6 +28,7 @@ import {
   type User,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { leaderboardPeriodsRule, visibilityRule } from './reputation.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -135,6 +137,9 @@ export class LeaderboardsService {
     const started = Date.now();
     if (q.category === 'MONTHLY_CHAMPIONS' && q.period !== 'MONTHLY') {
       throw new BadRequestException('MONTHLY_CHAMPIONS only exists for the MONTHLY period');
+    }
+    if (!(await leaderboardPeriodsRule(this.prisma))[q.period]) {
+      throw new BadRequestException(`The ${q.period} period is disabled by configuration`);
     }
     const rule = await this.rankingRule();
     const window = this.windowFor(q.period, at);
@@ -368,6 +373,9 @@ export class LeaderboardsService {
    * identity, the score decomposition and the snapshot's freshness.
    */
   async board(q: BoardQuery) {
+    if (!(await visibilityRule(this.prisma)).boards) {
+      throw new NotFoundException('Leaderboards are currently private');
+    }
     if (q.scope !== 'GLOBAL' && !q.scopeId) {
       throw new BadRequestException(`${q.scope} boards require a scopeId`);
     }

@@ -68,6 +68,7 @@ const NAV: NavItem[] = [
   { href: '/analytics', label: 'Analytics', roles: STAFF },
   { href: '/notifications', label: 'Notifications', roles: STAFF },
   { href: '/security', label: 'Security logs', roles: STAFF },
+  { href: '/reputation', label: 'Reputation', roles: [...MODERATION, 'SUPPORT_AGENT', 'ANALYST'] },
   { href: '/access', label: 'Privileged access', roles: TRUST_SAFETY },
   { href: '/governance', label: 'Governance', roles: ELECTORAL },
   { href: '/charter', label: 'Civic Charter', roles: PLATFORM },

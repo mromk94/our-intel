@@ -660,6 +660,36 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > violations, appeals, config) — MODERATION read, TRUST_SAFETY write,
 > all audited. Web: `/integrity` standing page (level hero, deferred
 > rewards, review decisions, appeal composer) + rail nav.
+>
+> **P14 shipped** — the administration console inside `apps/admin`
+> (no second app). `ReputationService` gained the console read
+> surface: `overview()` (accounts, IP in circulation, 30d
+> contribution counts, open flags, holds, violations, appeals,
+> integrity-level distribution, recent runs), `adminTransactions()`
+> (paged cross-member point ledger, user/type filters),
+> `analytics()` (30d point movement, contributions by type, rank
+> distribution, flag/violation trends — real aggregates only),
+> `audit()` (the reputation-domain slice of the shared audit log —
+> `reputation.`/`integrity.`/`campaign.`/`heritage.` prefixes, paged
+> + action/actor filters). Configuration surfaces: `reputation:
+> visibility` rule (boards/champions/campaigns gates — actually
+> enforced in `leaderboards.board`, `champions.board`, `campaigns
+> .list/detail/archive` → 404 when private; PLATFORM-tier writes
+> only) and `leaderboard:periods` rule (per-period enable flags —
+> `compute()` refuses disabled periods; TRUST_SAFETY writes). Both
+> audited with previous→next. Point corrections tightened to
+> PLATFORM_ADMIN only — capability separation: read-only analytics
+> (MODERATION+ANALYST+SUPPORT), reward/badge/campaign/fraud config
+> (TRUST_SAFETY), point correction + system-wide settings
+> (PLATFORM). Admin app: `/reputation` console with 13 sections on a
+> sticky section rail — overview, rules, transactions, ranks,
+> badges (artwork variants + audited manual awards), champions,
+> leaderboards (period toggles + compute + runs), campaigns
+> (lifecycle transitions), heritage (mission/localization/review),
+> fraud & integrity (scan/assess/signals/holds/violation confirm),
+> appeals, analytics, audit — writes rendered only for roles that
+> can perform them. Sheriffs and Community Champions gain no admin
+> access (recognition ≠ authority holds).
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -676,7 +706,7 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **11** ✅ | Civic Heritage Programme: 6 configurable programmes, reviewed country localizations + neutral fallback + motif denylist, safety-noted missions with immutable completions, collective milestones (qualifying rows only), audited spotlights, `/heritage` discovery page. | 02,06 |
 | **12** ✅ | Civic seasons & campaigns: 7 configurable types, guarded lifecycle (DRAFT→SCHEDULED→ACTIVE→PAUSED/COMPLETED/CANCELLED), qualifying-event scoring ×multiplier, eligibility + integrity gates, winners archive + campaign badges, started/milestone/awarded/completed notifications, `/campaigns` page. | 02,06 |
 | **12+** ✅ | Integrity engine: 6 configurable detectors → deduped advisory flags, weighted risk rollup (CLEAR→RESTRICTED) + deferred-award holds with auto-release, human-confirmed violations with compensating reversals + trust/rank recalc, appeal loop restoring via compensating entries, admin review surface + `/integrity` member page. | 02,04 |
-| **13** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,12 |
+| **13** ✅ | Admin console in `apps/admin`: overview/transactions/audit/analytics/visibility read surface, `leaderboard:periods` config, enforced public-visibility gates, PLATFORM-tier corrections + settings, `/reputation` 13-section console. | 04,12 |
 | **14** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
 | **15** | Security audit + production gate + monitoring + deployment doc | all |
 

@@ -140,6 +140,7 @@ function makePrisma(over: {
     },
     outboxEvent: { create: jest.fn(async ({ data }: any) => outbox.push(data)) },
     auditLog: { create: jest.fn(async ({ data }: any) => audits.push(data)) },
+    reputationRule: { findUnique: jest.fn(async () => null) },
   };
   return {
     tx, terms, outbox, audits,

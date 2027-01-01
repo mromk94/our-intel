@@ -22,6 +22,7 @@ import { ChampionsService } from './champions.service';
 import { HeritageService } from './heritage.service';
 import { LeaderboardsService } from './leaderboards.service';
 import { RanksService, type RankCriteria } from './ranks.service';
+import { ReputationService } from './reputation.service';
 import { RewardsService } from './rewards.service';
 
 /**
@@ -42,7 +43,88 @@ export class ReputationAdminController {
     private readonly heritage: HeritageService,
     private readonly campaigns: CampaignsService,
     private readonly integrity: IntegrityService,
+    private readonly reputation: ReputationService,
   ) {}
+
+  // ---- console overview / analytics / audit -------------------------------
+
+  @Get('overview')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Headline reputation-economy metrics for the console overview' })
+  overview() {
+    return this.reputation.overview();
+  }
+
+  @Get('transactions')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Paged point-ledger browser across all members' })
+  adminTransactions(
+    @Query('userId') userId?: string,
+    @Query('type') type?: string,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+  ) {
+    return this.reputation.adminTransactions({
+      userId, type,
+      page: page ? parseInt(page, 10) : undefined,
+      take: take ? parseInt(take, 10) : undefined,
+    });
+  }
+
+  @Get('audit')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Reputation-domain audit history — actor, action, target, prev/next' })
+  audit(
+    @Query('action') action?: string,
+    @Query('actorId') actorId?: string,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+  ) {
+    return this.reputation.audit({
+      action, actorId,
+      page: page ? parseInt(page, 10) : undefined,
+      take: take ? parseInt(take, 10) : undefined,
+    });
+  }
+
+  @Get('analytics')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Aggregate performance — 30d trends from real data only' })
+  analytics() {
+    return this.reputation.analytics();
+  }
+
+  // ---- system-wide configuration ------------------------------------------
+
+  @Get('visibility')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Public visibility gates — boards / champions / campaigns' })
+  visibility() {
+    return this.reputation.visibility();
+  }
+
+  @Put('visibility')
+  @Roles('PLATFORM_ADMIN', 'SUPER_ADMIN')
+  @ApiOperation({
+    summary: 'Set public visibility gates — system-wide settings, PLATFORM-tier only (audited)',
+  })
+  updateVisibility(@CurrentUser() admin: User, @Body() patch: Record<string, unknown>) {
+    return this.reputation.updateVisibility(admin, patch ?? {});
+  }
+
+  @Get('leaderboard-periods')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Which leaderboard periods are enabled for compute' })
+  leaderboardPeriods() {
+    return this.reputation.leaderboardPeriods();
+  }
+
+  @Put('leaderboard-periods')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Enable/disable leaderboard periods (audited)' })
+  updateLeaderboardPeriods(@CurrentUser() admin: User, @Body() patch: Record<string, unknown>) {
+    return this.reputation.updateLeaderboardPeriods(admin, patch ?? {});
+  }
 
   @Get('rules')
   @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
@@ -85,7 +167,7 @@ export class ReputationAdminController {
   }
 
   @Post('corrections')
-  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @Roles('PLATFORM_ADMIN', 'SUPER_ADMIN')
   @ApiOperation({ summary: 'Manual balance correction — an audited ADMIN_CORRECTION ledger entry' })
   correct(
     @CurrentUser() admin: User,

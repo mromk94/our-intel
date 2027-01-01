@@ -22,6 +22,7 @@ import {
 import { Prisma, type Campaign, type ContributionType, type User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BadgesService } from './badges.service';
+import { visibilityRule } from './reputation.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -77,6 +78,9 @@ export class CampaignsService {
 
   /** Discovery — visible campaigns, soonest-ending first. */
   async list(userId: string, status?: string) {
+    if (!(await visibilityRule(this.prisma)).campaigns) {
+      throw new NotFoundException('Campaigns are currently private');
+    }
     const rows = await this.prisma.campaign.findMany({
       where: {
         visibility: 'PUBLIC',
@@ -103,6 +107,9 @@ export class CampaignsService {
 
   /** Detail — standings + own position + winners when closed. */
   async detail(userId: string, key: string) {
+    if (!(await visibilityRule(this.prisma)).campaigns) {
+      throw new NotFoundException('Campaigns are currently private');
+    }
     const c = await this.prisma.campaign.findUnique({
       where: { key },
       include: {
@@ -150,6 +157,9 @@ export class CampaignsService {
 
   /** Winners archive — completed campaigns keep their results forever. */
   async archive() {
+    if (!(await visibilityRule(this.prisma)).campaigns) {
+      throw new NotFoundException('Campaigns are currently private');
+    }
     const rows = await this.prisma.campaign.findMany({
       where: { status: 'COMPLETED' },
       orderBy: { endsAt: 'desc' }, take: 50,

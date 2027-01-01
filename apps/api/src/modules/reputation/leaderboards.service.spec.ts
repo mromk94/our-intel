@@ -178,6 +178,22 @@ describe('LeaderboardsService', () => {
     expect(svc.windowFor('ALL_TIME', at).start.getUTCFullYear()).toBe(2020);
   });
 
+  it('refuses compute for a period disabled by leaderboard:periods config', async () => {
+    const prisma = makePrisma({});
+    (prisma.reputationRule.findUnique as jest.Mock).mockImplementation(
+      async ({ where }: any) =>
+        where.key === 'leaderboard:periods' ? { value: { DAILY: false } } : null,
+    );
+    const svc = new LeaderboardsService(prisma as never);
+    await expect(
+      svc.compute({ category: 'OVERALL', period: 'DAILY', scope: 'GLOBAL' }, at),
+    ).rejects.toThrow('disabled');
+    // monthly stays enabled — reaches the normal path (no contributions → empty)
+    await expect(
+      svc.compute({ category: 'OVERALL', period: 'MONTHLY', scope: 'GLOBAL' }, at),
+    ).resolves.toBeDefined();
+  });
+
   it('OVERALL ranks by windowed points — not raw volume', async () => {
     const prisma = makePrisma({
       contributions: [

@@ -697,7 +697,7 @@ export default function GovernancePage() {
         <p className="oi-caption oi-text-tertiary" style={{ marginTop: 0 }}>
           Global-admin voids. Each row is the complete intervention record: initiating
           administrator, reason, charter policy reference, and previous/new state.
-          The election's own history is never rewritten.
+          The election&rsquo;s own history is never rewritten.
         </p>
         {!overrides ? <span className="oi-spin" /> : overrides.length === 0 ? <Empty>No overrides on record.</Empty> : (
           <Table head={['Ref', 'Election', 'Admin', 'Policy', 'Change', 'Reason', 'When']}>
@@ -856,8 +856,8 @@ export default function GovernancePage() {
 
       <Modal open={!!certify} onClose={() => setCertify(null)} title={`Certify — ${certify?.name ?? 'election'}`}>
         <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
-          Certifies the frozen tally and mints the winners' commissions. If second-review is
-          configured, an independent electoral reviewer's user id is required.
+          Certifies the frozen tally and mints the winners&rsquo; commissions. If second-review is
+          configured, an independent electoral reviewer&rsquo;s user id is required.
         </p>
         <Input placeholder="reviewerId (when second-review is on)" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
@@ -1050,7 +1050,7 @@ export default function GovernancePage() {
         <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
           Exceptional global-admin intervention: voids this election
           {overrideT?.status === 'CERTIFIED' ? ' and revokes every commission it minted' : ''}.
-          The election's record — certified result, tally, ballots — is never
+          The election&rsquo;s record — certified result, tally, ballots — is never
           rewritten; the override is recorded with your identity, this reason,
           and the charter provision authorizing it.
         </p>
