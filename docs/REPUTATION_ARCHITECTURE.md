@@ -521,6 +521,25 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > emit `reputation.badge_awarded` → REPUTATION notification. Admin
 > surface: badges CRUD + award + preview + awards history + revoke +
 > expire sweep — all audited.
+>
+> **P07 shipped** (migration 47 `20270204000000_civic_leaderboards` —
+> `LeaderboardEntry` snapshots + `LeaderboardRun` journal; account
+> `leaderboardOptOut`/`leaderboardIdentity` prefs). `LeaderboardsService`
+> computes versioned (`v1`) boards over contribution jurisdiction
+> snapshots — membership is server-derived, never client geo input.
+> Scopes GLOBAL/COUNTRY/ADMIN_AREA/LOCALITY × periods DAILY→ALL_TIME ×
+> 7 categories (OVERALL, MOST_VALIDATED, TOP_VALIDATORS,
+> COMMUNITY_IMPACT, RISING, MONTHLY_CHAMPIONS, ALL_TIME). Ranking =
+> windowed qualifying points (quality-weighted ×1.5) — never raw
+> volume; integrity gate excludes `leaderboardEligible=false`; opt-out
+> excluded at compute AND read. Tie-breakers configurable via
+> `leaderboard:algorithm` rule (qualifying → earliest → handle).
+> Reads serve snapshots; open windows lazily refresh after 15min;
+> closed windows are final — `snapshotAt` advertises freshness.
+> Identity masking: HANDLE | ALIAS (displayName) | ANONYMOUS — boards
+> never carry coordinates/reports. Routes: `GET /reputation/
+> leaderboards/:category` (paginated), `…/me` position, prefs
+> GET/PUT; admin compute + runs journal.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -529,7 +548,7 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **04** ✅ | Trust & quality engine — versioned decayed-evidence scoring, configurable labels, explainability + review path, no-authority invariant. | — |
 | **05** ✅ | Civic ranks: seeded 6-rank catalogue, multi-criteria evaluation + promotion, immutable `RankHolding` history, award outbox → notification, admin create/edit/preview/impact/revoke. | 02 |
 | **06** ✅ | Badges: 8-category catalogue, shared standing-criteria engine, immutable `BadgeAward` history (ACTIVE→HISTORICAL/EXPIRED/REVOKED), title supersession preserving former holders, audited manual grants (no self-award), private revocation reasons, holders wall, award outbox → notification. | 02 |
-| **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |
+| **07** ✅ | Leaderboards: snapshot engine (geo scopes × periods × 7 categories), versioned ranking + configurable tie-breakers, integrity + opt-out gates, identity masking, paginated reads + position lookup, admin compute/journal. | 02 |
 | **06** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
 | **07** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
 | **08** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,07 |

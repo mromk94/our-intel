@@ -9,13 +9,14 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Prisma, ReputationFlagStatus, User } from '@prisma/client';
+import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, Prisma, ReputationFlagStatus, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { MODERATION, TRUST_SAFETY } from '../../common/auth/staff-roles';
 import type { RewardRule } from '../../common/ledger';
 import type { StandingCriteria } from '../../common/standing';
 import { BadgesService } from './badges.service';
+import { LeaderboardsService } from './leaderboards.service';
 import { RanksService, type RankCriteria } from './ranks.service';
 import { RewardsService } from './rewards.service';
 
@@ -32,6 +33,7 @@ export class ReputationAdminController {
     private readonly rewards: RewardsService,
     private readonly ranks: RanksService,
     private readonly badges: BadgesService,
+    private readonly leaderboards: LeaderboardsService,
   ) {}
 
   @Get('rules')
@@ -233,5 +235,24 @@ export class ReputationAdminController {
   @ApiOperation({ summary: 'Expiry sweep — ACTIVE awards past their window → EXPIRED' })
   expireAwards() {
     return this.badges.expireSweep();
+  }
+
+  // ---- leaderboards -------------------------------------------------------------
+
+  @Post('leaderboards/compute')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Force-materialize a board snapshot now (ops + scheduled job entry point)' })
+  computeBoard(@Body() dto: {
+    category: LeaderboardCategory; period: LeaderboardPeriod;
+    scope: LeaderboardScope; scopeId?: string;
+  }) {
+    return this.leaderboards.compute(dto);
+  }
+
+  @Get('leaderboards/runs')
+  @Roles(...MODERATION, 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Computation journal — when each board was materialized, entries written, duration' })
+  boardRuns(@Query('limit') limit?: string) {
+    return this.leaderboards.runs(limit ? parseInt(limit, 10) : 50);
   }
 }

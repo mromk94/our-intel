@@ -1,8 +1,9 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { User } from '@prisma/client';
+import type { LeaderboardCategory, LeaderboardPeriod, LeaderboardScope, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { BadgesService } from './badges.service';
+import { LeaderboardsService } from './leaderboards.service';
 import { ReputationService } from './reputation.service';
 import { RanksService } from './ranks.service';
 import { TrustService } from './trust.service';
@@ -16,6 +17,7 @@ export class ReputationController {
     private readonly trust: TrustService,
     private readonly ranks: RanksService,
     private readonly badges: BadgesService,
+    private readonly leaderboards: LeaderboardsService,
   ) {}
 
   @Get('me')
@@ -104,5 +106,59 @@ export class ReputationController {
   })
   badgeHolders(@Param('key') key: string) {
     return this.badges.holders(key);
+  }
+
+  // ---- leaderboards ------------------------------------------------------------
+
+  @Get('leaderboards/:category')
+  @ApiOperation({
+    summary:
+      'A leaderboard snapshot — paginated, scoped by geography, filtered ' +
+      'by period. Served from computed snapshots (snapshotAt shows freshness)',
+  })
+  board(
+    @Param('category') category: LeaderboardCategory,
+    @Query('period') period: LeaderboardPeriod = 'MONTHLY',
+    @Query('scope') scope: LeaderboardScope = 'GLOBAL',
+    @Query('scopeId') scopeId?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.leaderboards.board({
+      category, period, scope, scopeId,
+      page: page ? parseInt(page, 10) : 1,
+      pageSize: pageSize ? parseInt(pageSize, 10) : 25,
+    });
+  }
+
+  @Get('leaderboards/:category/me')
+  @ApiOperation({ summary: 'Your position on a board — even mid-table' })
+  myPosition(
+    @CurrentUser() user: User,
+    @Param('category') category: LeaderboardCategory,
+    @Query('period') period: LeaderboardPeriod = 'MONTHLY',
+    @Query('scope') scope: LeaderboardScope = 'GLOBAL',
+    @Query('scopeId') scopeId?: string,
+  ) {
+    return this.leaderboards.position(user.id, { category, period, scope, scopeId });
+  }
+
+  @Get('me/leaderboard-prefs')
+  @ApiOperation({ summary: 'Your public-ranking privacy prefs' })
+  leaderboardPrefs(@CurrentUser() user: User) {
+    return this.leaderboards.getPrefs(user.id);
+  }
+
+  @Put('me/leaderboard-prefs')
+  @ApiOperation({
+    summary:
+      'Public-ranking privacy — opt out entirely, or appear under ' +
+      'HANDLE | ALIAS | ANONYMOUS identity',
+  })
+  setLeaderboardPrefs(
+    @CurrentUser() user: User,
+    @Body() dto: { optOut?: boolean; identity?: string },
+  ) {
+    return this.leaderboards.setPrefs(user.id, dto ?? {});
   }
 }

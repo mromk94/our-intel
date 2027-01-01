@@ -494,6 +494,7 @@ model User {
   badgeAwardsIssued   BadgeAward[]        @relation("badge_award_issuer")
   badgeAwardsRevoked  BadgeAward[]        @relation("badge_award_revoker")
   badgesUpdated       Badge[]             @relation("badge_updated_by")
+  leaderboardEntries  LeaderboardEntry[]
 
   @@index([status])
   @@map("users")
@@ -2155,6 +2156,92 @@ model BadgeAward {
   @@map("badge_awards")
 }
 
+/// Leaderboard geography — resolved from contribution jurisdiction
+/// snapshots, never client-supplied locations.
+enum LeaderboardScope {
+  GLOBAL
+  COUNTRY
+  ADMIN_AREA
+  LOCALITY
+}
+
+/// What the board ranks — orthogonal to period and scope.
+enum LeaderboardCategory {
+  /// Weighted contribution score (default board).
+  OVERALL
+  /// Most independently validated contributions.
+  MOST_VALIDATED
+  /// Most accurate validators (confirmed validations).
+  TOP_VALIDATORS
+  /// Community-type contribution volume.
+  COMMUNITY_IMPACT
+  /// New contributors emerging this window.
+  RISING
+  /// Per-month top contributors (monthly windows only).
+  MONTHLY_CHAMPIONS
+  /// All-time standing (period ignored).
+  ALL_TIME
+}
+
+enum LeaderboardPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+  ALL_TIME
+}
+
+/// Cached leaderboard rows — computed snapshots, never live queries.
+/// A closed window's rows are final; an open window refreshes on demand.
+model LeaderboardEntry {
+  id          String             @id @default(uuid()) @db.Uuid
+  category    LeaderboardCategory
+  period      LeaderboardPeriod
+  /// Window this snapshot covers — closed windows are immutable.
+  windowStart DateTime           @map("window_start") @db.Timestamptz
+  windowEnd   DateTime           @map("window_end") @db.Timestamptz
+  scope       LeaderboardScope
+  /// The geography row this board is confined to — null for GLOBAL.
+  scopeId     String?            @map("scope_id") @db.Uuid
+  userId      String             @map("user_id") @db.Uuid
+  /// The algorithm's final ordering key.
+  score       Float
+  rank        Int
+  /// Explainability columns — what fed the score.
+  periodPoints Int               @map("period_points")
+  qualifyingCount Int            @map("qualifying_count")
+  /// The algorithm version that produced this row.
+  algorithm   String             @default("v1")
+  computedAt  DateTime           @default(now()) @map("computed_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([category, period, windowStart, scope, scopeId, userId])
+  @@index([category, period, windowStart, scope, scopeId, rank])
+  @@index([userId, category, period])
+  @@map("leaderboard_entries")
+}
+
+/// Computation journal — when each board was last materialized, by
+/// which algorithm, and how long it took (ops observability).
+model LeaderboardRun {
+  id          String   @id @default(uuid()) @db.Uuid
+  category    LeaderboardCategory
+  period      LeaderboardPeriod
+  windowStart DateTime @map("window_start") @db.Timestamptz
+  windowEnd   DateTime @map("window_end") @db.Timestamptz
+  scope       LeaderboardScope
+  scopeId     String?  @map("scope_id") @db.Uuid
+  algorithm   String   @default("v1")
+  entriesWritten Int   @map("entries_written")
+  durationMs  Int      @map("duration_ms")
+  computedAt  DateTime @default(now()) @map("computed_at") @db.Timestamptz
+
+  @@index([category, period, scope, computedAt])
+  @@map("leaderboard_runs")
+}
+
 /// Materialized balance + standing projection — derived, rebuildable, and
 /// NEVER the source of truth: the point/contribution ledgers are.
 /// `version` guards concurrent recompute (optimistic concurrency).
@@ -2178,6 +2265,10 @@ model ReputationAccount {
   /// Consecutive-UTC-day contribution streak.
   currentStreak         Int       @default(0) @map("current_streak")
   lastContributionAt    DateTime? @map("last_contribution_at") @db.Timestamptz
+  /// Public-ranking prefs: opt out entirely, or appear under a privacy
+  /// identity — HANDLE | ALIAS (profile displayName) | ANONYMOUS.
+  leaderboardOptOut     Boolean   @default(false) @map("leaderboard_opt_out")
+  leaderboardIdentity   String    @default("HANDLE") @map("leaderboard_identity")
   version               Int       @default(0)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
