@@ -3,6 +3,7 @@
 /** Minimal API client — bearer session token kept in localStorage. */
 
 import { net, withRetry } from './net';
+import { metrics } from './metrics';
 
 const BASE =
   (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_API_URL) ||
@@ -37,6 +38,19 @@ export interface CallOptions {
   attempts?: number;
 }
 
+/** Telemetry name for a request — ids normalized so cardinality stays bounded. */
+function metricName(method: string, path: string): string {
+  const p = path
+    .split('?')[0]
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{8,}/gi, ':id')
+    .replace(/[0-9a-f]{20,}/gi, ':id')
+    .replace(/\/\d+/g, '/:n');
+  return `${method} ${p}`.slice(0, 96);
+}
+
+/** Concurrent identical GETs share one in-flight request. */
+const inflight = new Map<string, Promise<ApiResult<unknown>>>();
+
 async function attempt<T>(
   method: string,
   path: string,
@@ -58,7 +72,9 @@ async function attempt<T>(
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    net.record(performance.now() - started, res.ok);
+    const ms = performance.now() - started;
+    net.record(ms, res.ok);
+    metrics.api(metricName(method, path), ms, res.ok);
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       return {
@@ -69,7 +85,9 @@ async function attempt<T>(
     }
     return { ok: true, status: res.status, data: json?.data ?? json };
   } catch {
-    net.record(performance.now() - started, false);
+    const ms = performance.now() - started;
+    net.record(ms, false);
+    metrics.api(metricName(method, path), ms, false);
     return { ok: false, status: 0, error: 'Network error — API unreachable' };
   }
 }
@@ -81,6 +99,17 @@ async function call<T>(
   auth = true,
   opts: CallOptions = {},
 ): Promise<ApiResult<T>> {
+  // Request dedup — concurrent identical GETs (e.g. feed refresh + discovery
+  // strip both firing on mount) share a single in-flight promise. Skipped when
+  // callers pass custom headers, which change the request's identity.
+  const dedupe = method === 'GET' && !opts.headers;
+  const key = `${method}|${path}`;
+  if (dedupe) {
+    const pending = inflight.get(key);
+    if (pending) return pending as Promise<ApiResult<T>>;
+  }
+
+  const run = async (): Promise<ApiResult<T>> => {
   // Idempotent methods retry by default; POST only when the caller marks it
   // safe (e.g. publish by draftId). Permanent 4xx errors never retry.
   const shouldRetry = opts.retry ?? (method !== 'POST');
@@ -97,6 +126,11 @@ async function call<T>(
     (signal) => attempt<T>(method, path, body, auth, opts, signal),
     { attempts: opts.attempts ?? 3 },
   );
+  };
+
+  const promise = run().finally(() => { if (dedupe) inflight.delete(key); });
+  if (dedupe) inflight.set(key, promise as Promise<ApiResult<unknown>>);
+  return promise;
 }
 
 export const api = {

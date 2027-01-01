@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button, EmptyState, IconButton, IntelCard } from '@our-intel/ui';
+import { Button, EmptyState, IconButton, IntelCard, SkeletonCard } from '@our-intel/ui';
 import type { IntelCardVariant } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
@@ -18,6 +18,7 @@ import { onEvent } from '../../lib/realtime';
 import { useNetwork } from '../../lib/net';
 import { usePerf } from '../../lib/perf';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../lib/offline';
+import { metrics } from '../../lib/metrics';
 
 interface FeedCard {
   id: string;
@@ -196,21 +197,40 @@ export default function HomePage() {
   }, [sort]);
 
   // Feed-state restore — items + cursor + scroll position survive nav.
+  // Progressive startup: any usable copy renders instantly, then fresh data
+  // replaces it in the background (stale marker self-clears on success).
   useLayoutEffect(() => {
     try {
       const raw = sessionStorage.getItem(feedCacheKey(segment, sort));
-      if (!raw) return;
-      const snap = JSON.parse(raw) as { at: number; items: FeedCard[]; cursor: string | null; scrollY: number };
-      if (Date.now() - snap.at < FEED_CACHE_MS && snap.items.length) {
+      const snap = raw
+        ? (JSON.parse(raw) as { at: number; items: FeedCard[]; cursor: string | null; scrollY: number })
+        : null;
+      if (snap && Date.now() - snap.at < FEED_CACHE_MS && snap.items.length) {
         setItems(snap.items);
         setCursor(snap.cursor);
         requestAnimationFrame(() => window.scrollTo(0, snap.scrollY));
         return;
       }
     } catch { /* fresh load */ }
+    // No fresh session snapshot — paint the persistent cache (may be from a
+    // previous session) while the network request runs.
+    const cached = cacheGet<{ items: FeedCard[]; cursor: string | null }>(cacheKeys.feed(segment, sort));
+    if (cached && cached.data.items.length) {
+      setItems(cached.data.items);
+      setStaleAt(cached.savedAt);
+    }
     void load(segment, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segment, sort]);
+
+  // Telemetry — first meaningful content, whether from cache or network.
+  const firstItemsMarked = useRef(false);
+  useEffect(() => {
+    if (!firstItemsMarked.current && items.length > 0) {
+      firstItemsMarked.current = true;
+      metrics.mark('first-feed-items');
+    }
+  }, [items.length]);
 
   // Persist on scroll (debounced) + unmount.
   useEffect(() => {
@@ -417,7 +437,12 @@ export default function HomePage() {
         <EmptyState icon="⚠" title="Feed unavailable" body={error}
           action={{ label: 'Retry', onPress: () => void load(segment, true) }} />
       )}
-      {refreshing && <p className="oi-caption">Refreshing…</p>}
+      {refreshing && items.length > 0 && <p className="oi-caption">Refreshing…</p>}
+      {refreshing && items.length === 0 && !error && (
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }} aria-hidden>
+          <SkeletonCard /><SkeletonCard /><SkeletonCard />
+        </div>
+      )}
       {staleAt && (
         <p className="oi-netbar__stale" role="status">
           📥 Showing saved reports from {cacheAge(staleAt)} — may be out of date.
@@ -461,7 +486,9 @@ export default function HomePage() {
           ) : undefined;
 
           return (
-            <div key={c.id}>
+            // content-visibility skips layout+paint for offscreen cards; the
+            // intrinsic-size estimate keeps the scrollbar stable.
+            <div key={c.id} className="oi-feed-slot">
               <IntelCard
                 variant={cardVariant(c)}
                 intel={{

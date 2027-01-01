@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
 import 'app/api.dart';
+import 'app/metrics.dart';
 import 'app/net.dart';
 import 'app/offline.dart';
 import 'app/perf.dart';
@@ -21,11 +23,19 @@ const String kApiBaseUrl = String.fromEnvironment(
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Progressive startup — everything below is fire-and-forget: the shell
+  // renders immediately; auth/session restore, network sampling, perf
+  // detection and the offline outbox warm up in parallel.
+  Metrics.instance.install();
   AuthState.instance.load();
   NetMonitor.instance.install();
   PerfMonitor.instance.install(); // device capability → perf profile
   installOutboxFlush(); // queued reports recover on launch + reconnect
   runApp(const OurIntelApp());
+  // First-frame telemetry — cold-start-to-paint measured at the frame boundary.
+  SchedulerBinding.instance.addPostFrameCallback((_) {
+    Metrics.instance.mark('first-frame');
+  });
 }
 
 class OurIntelApp extends StatelessWidget {

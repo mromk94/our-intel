@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/api.dart';
+import '../app/metrics.dart';
 import '../app/net.dart';
 import '../app/offline.dart';
 import '../app/perf.dart';
@@ -273,6 +274,7 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
   bool _refreshing = true;
   String? _error;
   int? _staleAt;
+  bool _firstItemsMarked = false;
 
   String get _cacheKey => 'feed-${widget.segment}-${widget.latest}';
 
@@ -287,7 +289,26 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
         _load(more: true);
       }
     });
-    _load();
+    _restoreThenLoad();
+  }
+
+  /// Progressive startup — paint the last-saved feed instantly (marked stale),
+  /// then refresh from the network in the background.
+  Future<void> _restoreThenLoad() async {
+    final cached = await cacheGet(_cacheKey);
+    final cachedItems = (cached?.data as Map?)?['items'] as List?;
+    if (cached != null && cachedItems != null && cachedItems.isNotEmpty && mounted) {
+      _items
+        ..clear()
+        ..addAll(cachedItems.cast<Map<String, dynamic>>());
+      _staleAt = cached.savedAt;
+      setState(() {});
+      if (!_firstItemsMarked) {
+        _firstItemsMarked = true;
+        Metrics.instance.mark('first-feed-items');
+      }
+    }
+    await _load();
   }
 
   @override
@@ -338,6 +359,10 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
     final seen = _items.map((i) => i['id']).toSet();
     _items.addAll(next.where((i) => seen.add(i['id'])));
     setState(() {});
+    if (!_firstItemsMarked && _items.isNotEmpty) {
+      _firstItemsMarked = true;
+      Metrics.instance.mark('first-feed-items');
+    }
   }
 
   Future<void> _act(Map<String, dynamic> card, String action) async {
@@ -409,6 +434,15 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
         body: _error!,
         actionLabel: 'Retry',
         onAction: _load,
+      );
+    }
+    if (_refreshing && _items.isEmpty) {
+      // First cold load — shape-matched skeletons, never a bare spinner.
+      return ListView.separated(
+        padding: const EdgeInsets.all(AppSpacing.s5),
+        itemCount: 3,
+        separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.s4),
+        itemBuilder: (_, __) => const _FeedCardSkeleton(),
       );
     }
     if (!_refreshing && _items.isEmpty) {
@@ -571,6 +605,52 @@ class _Action extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Cold-load placeholder — mirrors a report card's shape (avatar row, title,
+/// body lines, action row) so the layout doesn't shift when content lands.
+class _FeedCardSkeleton extends StatelessWidget {
+  const _FeedCardSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.s4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(AppRadius.lg.toDouble()),
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            OiSkeleton(width: 36, height: 36, circle: true),
+            SizedBox(width: AppSpacing.s3),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              OiSkeleton(width: 120, height: 12),
+              SizedBox(height: 6),
+              OiSkeleton(width: 80, height: 10),
+            ]),
+          ]),
+          SizedBox(height: AppSpacing.s4),
+          OiSkeleton(width: double.infinity, height: 14),
+          SizedBox(height: 8),
+          OiSkeleton(width: 240, height: 14),
+          SizedBox(height: 8),
+          OiSkeleton(width: 160, height: 12),
+          SizedBox(height: AppSpacing.s4),
+          Row(children: [
+            OiSkeleton(width: 60, height: 12),
+            SizedBox(width: AppSpacing.s5),
+            OiSkeleton(width: 60, height: 12),
+            SizedBox(width: AppSpacing.s5),
+            OiSkeleton(width: 60, height: 12),
+          ]),
+        ],
       ),
     );
   }

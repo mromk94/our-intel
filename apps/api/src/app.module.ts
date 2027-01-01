@@ -41,6 +41,7 @@ import { ReputationModule } from './modules/reputation/reputation.module';
 import { MediaModule } from './modules/media/media.module';
 import { InteractionsModule } from './modules/interactions/interactions.module';
 import { CommunityModule } from './modules/community/community.module';
+import { TelemetryModule } from './modules/telemetry/telemetry.module';
 
 @Module({
   imports: [
@@ -117,6 +118,7 @@ import { CommunityModule } from './modules/community/community.module';
     MediaModule,
     InteractionsModule,
     CommunityModule,
+    TelemetryModule,
   ],
   controllers: [AppController],
   providers: [

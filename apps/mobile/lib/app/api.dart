@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'metrics.dart';
 import 'net.dart';
 
 /// API base — the dev server binds :3001 with the `api` global prefix.
@@ -57,8 +58,9 @@ class AuthState extends ChangeNotifier {
       if (body != null) req.body = jsonEncode(body);
       final res = await http.Response.fromStream(await req.send())
           .timeout(monitor.timeout);
-      monitor.record(DateTime.now().millisecondsSinceEpoch - started,
-          res.statusCode < 500);
+      final ms = DateTime.now().millisecondsSinceEpoch - started;
+      monitor.record(ms, res.statusCode < 500);
+      Metrics.instance.api(metricName(method, path), ms, res.statusCode < 400);
       final json = jsonDecode(res.body) as Map<String, dynamic>?;
       if (res.statusCode >= 400) {
         final err = (json?['error'] as Map?)?['message'] ?? 'HTTP ${res.statusCode}';
@@ -66,7 +68,9 @@ class AuthState extends ChangeNotifier {
       }
       return ApiResult(true, res.statusCode, json?['data'], null);
     } catch (e) {
-      monitor.record(DateTime.now().millisecondsSinceEpoch - started, false);
+      final ms = DateTime.now().millisecondsSinceEpoch - started;
+      monitor.record(ms, false);
+      Metrics.instance.api(metricName(method, path), ms, false);
       return ApiResult(false, 0, null, 'Network error: $e');
     }
   }

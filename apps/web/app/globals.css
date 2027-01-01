@@ -1110,3 +1110,11 @@ body {
   .oi-qa { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
   .oi-qa__menu { bottom: calc(100% + 10px); }
 }
+
+/* ── Prompt 12 — rendering performance ─────────────────────────────
+   Offscreen feed cards skip layout+paint entirely; the intrinsic-size
+   estimate holds scroll height so the bar doesn't jump as they render. */
+.oi-feed-slot {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
