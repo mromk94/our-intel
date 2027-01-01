@@ -24,7 +24,7 @@ interface Overview {
 interface QueueItem {
   case: {
     id: string; targetType: string; targetId: string; reason: string;
-    status: string; priority: number; createdAt: string;
+    status: string; priority: number; createdAt: string; source?: string;
     reporter?: { handle: string } | null;
   };
   commission: { id: string; level: string; isCaretaker: boolean };
@@ -94,6 +94,15 @@ const REASONS = [
   { value: 'OTHER', label: 'Other / community disputes' },
 ];
 
+const SOURCE_FILTERS = [
+  { value: '', label: 'All sources' },
+  { value: 'REPORT', label: 'Community reports' },
+  { value: 'OBSERVATION', label: 'Sheriff observations' },
+  { value: 'DISPUTE', label: 'Community disputes' },
+  { value: 'REFERRAL', label: 'Staff referrals' },
+  { value: 'AUTOMATION', label: 'Automated detections' },
+];
+
 const TARGET_FILTERS = [
   { value: '', label: 'All targets' },
   { value: 'REPORT', label: 'Reported intel' },
@@ -148,7 +157,12 @@ export default function SheriffCommandPage() {
   const [reason, setReason] = useState('');
   const [statusF, setStatusF] = useState('');
   const [targetF, setTargetF] = useState('');
+  const [sourceF, setSourceF] = useState('');
   const [queue, setQueue] = useState<QueueItem[] | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [openForm, setOpenForm] = useState({
+    targetType: 'REPORT', targetId: '', reason: 'SPAM', source: 'OBSERVATION', detail: '',
+  });
 
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -184,11 +198,12 @@ export default function SheriffCommandPage() {
     if (reason) q.set('reason', reason);
     if (statusF) q.set('status', statusF);
     if (targetF) q.set('targetType', targetF);
+    if (sourceF) q.set('source', sourceF);
     void api.get<{ items: QueueItem[] }>(`/v1/governance/sheriff/queue?${q}`).then((r) => {
       if (r.ok && r.data) setQueue(r.data.items);
       else if (r.error) toast(r.error, 'error');
     });
-  }, [reason, statusF, targetF, toast]);
+  }, [reason, statusF, targetF, sourceF, toast]);
 
   const loadAppeals = useCallback(() => {
     void api.get<{ items: AppealItem[] }>('/v1/governance/sheriff/appeals').then((r) => {
@@ -241,6 +256,26 @@ export default function SheriffCommandPage() {
     if (!r.ok) return toast(r.error ?? 'Action refused', 'error');
     toast('Action recorded — it is in the public oversight ledger', 'success');
     setActOn(null); setDetail(null); setForm({ kind: 'NOTE', reason: '' });
+    setQueue(null); loadQueue(); loadOverview();
+  };
+
+  const doOpenCase = async () => {
+    const r = await api.post<{ case: { id: string }; deduplicated: boolean }>(
+      '/v1/governance/sheriff/cases', {
+        targetType: openForm.targetType, targetId: openForm.targetId.trim(),
+        reason: openForm.reason, source: openForm.source,
+        detail: openForm.detail.trim() || undefined,
+      },
+    );
+    if (!r.ok) return toast(r.error ?? 'Case refused', 'error');
+    toast(
+      r.data?.deduplicated
+        ? 'Filing attached — an open case already covers this target'
+        : 'Case opened under your commission',
+      'success',
+    );
+    setOpening(false);
+    setOpenForm({ targetType: 'REPORT', targetId: '', reason: 'SPAM', source: 'OBSERVATION', detail: '' });
     setQueue(null); loadQueue(); loadOverview();
   };
 
@@ -343,13 +378,17 @@ export default function SheriffCommandPage() {
       {/* ================================= QUEUE ================================== */}
       {overview && tab === 'Queue' && (
         <div style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <Select value={reason} onChange={(e) => setReason(e.target.value)}
               options={REASONS.map((r) => ({ value: r.value, label: r.label }))} />
             <Select value={statusF} onChange={(e) => setStatusF(e.target.value)}
               options={STATUS_FILTERS.map((s) => ({ value: s.value, label: s.label }))} />
             <Select value={targetF} onChange={(e) => setTargetF(e.target.value)}
               options={TARGET_FILTERS.map((t) => ({ value: t.value, label: t.label }))} />
+            <Select value={sourceF} onChange={(e) => setSourceF(e.target.value)}
+              options={SOURCE_FILTERS.map((s) => ({ value: s.value, label: s.label }))} />
+            <Button size="sm" style={{ marginLeft: 'auto' }}
+              onClick={() => setOpening(true)}>Open case</Button>
           </div>
           {!queue ? <p className="oi-meta">Loading…</p> : queue.length === 0 ? (
             <EmptyState title="Queue clear" body="No matching cases in your jurisdiction." />
@@ -363,6 +402,11 @@ export default function SheriffCommandPage() {
                 }}>
                   <span className="oi-badge">{reasonLabel(q.case.reason)}</span>
                   <span className="oi-badge" style={{ color: 'var(--oi-text-tertiary)' }}>{q.case.status.toLowerCase()}</span>
+                  {q.case.source && q.case.source !== 'REPORT' ? (
+                    <span className="oi-badge" style={{ color: 'var(--oi-text-tertiary)' }}>
+                      {q.case.source.toLowerCase()}
+                    </span>
+                  ) : null}
                   <span className="oi-meta">
                     {q.case.targetType.toLowerCase()} · filed by @{q.case.reporter?.handle ?? 'system'} · {fmt(q.case.createdAt)}
                   </span>
@@ -645,6 +689,51 @@ export default function SheriffCommandPage() {
             ) : null}
           </div>
         )}
+      </Modal>
+
+      {/* ============================== open case ============================== */}
+      <Modal
+        open={opening} onClose={() => setOpening(false)} title="Open a case"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setOpening(false)}>Cancel</Button>
+            <Button disabled={!openForm.targetId.trim()} onClick={() => void doOpenCase()}>Open case</Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Select
+            value={openForm.source}
+            onChange={(e) => setOpenForm({ ...openForm, source: e.target.value })}
+            options={[
+              { value: 'OBSERVATION', label: 'My observation — something on my beat' },
+              { value: 'DISPUTE', label: 'Community dispute — taken on for arbitration' },
+            ]}
+          />
+          <Select
+            value={openForm.targetType}
+            onChange={(e) => setOpenForm({ ...openForm, targetType: e.target.value })}
+            options={TARGET_FILTERS.filter((t) => t.value).map((t) => ({ value: t.value, label: t.label }))}
+          />
+          <Input
+            placeholder="Target id — the report, comment, account, or incident id"
+            value={openForm.targetId} onChange={(e) => setOpenForm({ ...openForm, targetId: e.target.value })}
+          />
+          <Select
+            value={openForm.reason}
+            onChange={(e) => setOpenForm({ ...openForm, reason: e.target.value })}
+            options={REASONS.filter((r) => r.value).map((r) => ({ value: r.value, label: r.label }))}
+          />
+          <textarea
+            className="oi-input" placeholder="Grounds — what you observed or were asked to arbitrate"
+            style={{ minHeight: 80, resize: 'vertical' }}
+            value={openForm.detail} onChange={(e) => setOpenForm({ ...openForm, detail: e.target.value })}
+          />
+          <p className="oi-meta">
+            The target must sit inside your commission’s jurisdiction — checked server-side at
+            open time. If a live case already covers it, your filing attaches instead of duplicating.
+          </p>
+        </div>
       </Modal>
 
       {/* ================================ act ==================================== */}

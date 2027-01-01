@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import type { ContentReportReason, ModerationCaseStatus, RestrictionKind, TargetType, User } from '@prisma/client';
+import type { ContentReportReason, ModerationCaseSource, ModerationCaseStatus, RestrictionKind, TargetType, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -22,12 +22,21 @@ class QueueQuery {
   @IsOptional() @IsString() reason?: ContentReportReason;
   @IsOptional() @IsString() status?: ModerationCaseStatus;
   @IsOptional() @IsString() targetType?: TargetType;
+  @IsOptional() @IsString() source?: ModerationCaseSource;
 }
 
 class AnnounceDto {
   @IsString() @IsNotEmpty() @MaxLength(2000) body!: string;
   @IsOptional() @IsString() commissionId?: string;
   @IsOptional() @IsInt() @Min(1) @Max(30) expiresInDays?: number;
+}
+
+class OpenCaseDto {
+  @IsString() @IsNotEmpty() targetType!: TargetType;
+  @IsString() @IsNotEmpty() targetId!: string;
+  @IsString() @IsNotEmpty() reason!: ContentReportReason;
+  @IsOptional() @IsIn(['OBSERVATION', 'DISPUTE']) source?: 'OBSERVATION' | 'DISPUTE';
+  @IsOptional() @IsString() @MaxLength(1000) detail?: string;
 }
 
 class SheriffActDto {
@@ -81,7 +90,7 @@ export class GovernanceController {
   @ApiOperation({ summary: 'Moderation cases routed to the caller’s commission jurisdiction' })
   queue(@CurrentUser() user: User, @Query() q: QueueQuery) {
     return this.sheriff.queue(user.id, {
-      take: q.take, reason: q.reason, status: q.status, targetType: q.targetType,
+      take: q.take, reason: q.reason, status: q.status, targetType: q.targetType, source: q.source,
     });
   }
 
@@ -111,6 +120,13 @@ export class GovernanceController {
   @ApiOperation({ summary: 'Publish a community announcement — labelled as community Sheriff, never corporate' })
   announce(@CurrentUser() user: User, @Body() dto: AnnounceDto) {
     return this.sheriff.announce(user.id, dto);
+  }
+
+  @Post('sheriff/cases')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Open a case ex officio — sheriff observations and community disputes, jurisdiction-checked' })
+  openCase(@CurrentUser() user: User, @Body() dto: OpenCaseDto) {
+    return this.sheriff.openCase(user.id, dto);
   }
 
   @Post('sheriff/cases/:id/act')

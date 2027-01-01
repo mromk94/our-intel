@@ -262,3 +262,20 @@ describe('GovernanceService — sheriff foundation', () => {
     });
   });
 });
+
+describe('GovernanceService — assertNoConflict (PROMPT 13)', () => {
+  const makePrisma = () => ({
+    moderationCase: { findUnique: jest.fn() },
+  });
+  const svc = (prisma: unknown) => new GovernanceService(prisma as never);
+
+  it('a sheriff’s own REPORT case is a conflict; their OBSERVATION case is not', async () => {
+    const prisma = makePrisma();
+    prisma.moderationCase.findUnique.mockResolvedValue({ reporterId: 'sheriff-1', source: 'REPORT' });
+    await expect(svc(prisma).assertNoConflict(commission(), 'case-1')).rejects.toThrow(/Conflict of interest/);
+    prisma.moderationCase.findUnique.mockResolvedValue({ reporterId: 'sheriff-1', source: 'OBSERVATION' });
+    await expect(svc(prisma).assertNoConflict(commission(), 'case-1')).resolves.toBeUndefined();
+    prisma.moderationCase.findUnique.mockResolvedValue({ reporterId: 'sheriff-1', source: 'DISPUTE' });
+    await expect(svc(prisma).assertNoConflict(commission(), 'case-1')).resolves.toBeUndefined();
+  });
+});

@@ -142,6 +142,22 @@ enum ModerationCaseStatus {
   DISMISSED
 }
 
+/// How a moderation case entered the queue — drives sheriff COI rules:
+/// a sheriff who *filed a report* cannot judge it, but a sheriff's own
+/// official observation or dispute-arbitration case is not a conflict.
+enum ModerationCaseSource {
+  /// Community member filed a ContentReport — the default path.
+  REPORT
+  /// Staff referred a case down to community moderation.
+  REFERRAL
+  /// A commissioned sheriff opened the case ex officio.
+  OBSERVATION
+  /// Community dispute opened for sheriff arbitration.
+  DISPUTE
+  /// Automated detection (spam classifiers, integrity signals).
+  AUTOMATION
+}
+
 enum ModerationActionKind {
   NOTE
   WARNING
@@ -1541,6 +1557,7 @@ model ModerationCase {
   targetId   String               @map("target_id") @db.Uuid
   reporterId String?              @map("reporter_id") @db.Uuid
   reason     ContentReportReason
+  source     ModerationCaseSource @default(REPORT)
   status     ModerationCaseStatus @default(OPEN)
   priority   Int                  @default(0)
   createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz

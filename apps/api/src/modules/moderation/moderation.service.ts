@@ -1,12 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { ContentReportReason, ModerationActionKind, ModerationCaseStatus, Prisma, RestrictionKind, TargetType } from '@prisma/client';
+import type { ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseSource, ModerationCaseStatus, Prisma, RestrictionKind, TargetType } from '@prisma/client';
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { VerificationService } from '../verification/verification.service';
 
 /** Reasons that jump the moderation queue and open a verification review. */
-const ESCALATED_REASONS: Partial<Record<ContentReportReason, number>> = {
+export const ESCALATED_REASONS: Partial<Record<ContentReportReason, number>> = {
   PRIVACY: 20,
   VIOLENCE: 15,
 };
@@ -30,16 +30,7 @@ export class ModerationService {
       const row = await tx.contentReport.create({
         data: { reporterId, targetType: dto.targetType, targetId: dto.targetId, reason: dto.reason, detail: dto.detail },
       });
-      const openCase = await tx.moderationCase.findFirst({
-        where: { targetType: dto.targetType, targetId: dto.targetId, status: { in: ['OPEN', 'TRIAGED'] } },
-      });
-      if (!openCase) {
-        await tx.moderationCase.create({
-          data: { targetType: dto.targetType, targetId: dto.targetId, reporterId, reason: dto.reason, priority },
-        });
-      } else if (priority > openCase.priority) {
-        await tx.moderationCase.update({ where: { id: openCase.id }, data: { priority } });
-      }
+      await this.openCase(reporterId, dto, 'REPORT', tx);
       return row;
     });
     if (priority > 0 && dto.targetType === 'REPORT') {
@@ -50,6 +41,40 @@ export class ModerationService {
       );
     }
     return report;
+  }
+
+  /**
+   * The single case-intake primitive — every moderation case enters here:
+   * community reports (REPORT), staff referrals (REFERRAL), sheriff
+   * ex-officio openings (OBSERVATION/DISPUTE), and detection jobs
+   * (AUTOMATION). Dedupes on (targetType, targetId) among OPEN/TRIAGED
+   * cases — a second intake attaches to the live file and bumps priority
+   * instead of forking a parallel case. Composable via txClient.
+   */
+  async openCase(
+    reporterId: string | null,
+    dto: { targetType: TargetType; targetId: string; reason: ContentReportReason },
+    source: ModerationCaseSource = 'REPORT',
+    txClient?: Prisma.TransactionClient,
+  ): Promise<{ kase: ModerationCase; deduplicated: boolean }> {
+    const tx = txClient ?? this.prisma;
+    const priority = ESCALATED_REASONS[dto.reason] ?? 0;
+    const existing = await tx.moderationCase.findFirst({
+      where: { targetType: dto.targetType, targetId: dto.targetId, status: { in: ['OPEN', 'TRIAGED'] } },
+    });
+    if (existing) {
+      const kase = priority > existing.priority
+        ? await tx.moderationCase.update({ where: { id: existing.id }, data: { priority } })
+        : existing;
+      return { kase, deduplicated: true };
+    }
+    const kase = await tx.moderationCase.create({
+      data: {
+        targetType: dto.targetType, targetId: dto.targetId,
+        reporterId, reason: dto.reason, source, priority,
+      },
+    });
+    return { kase, deduplicated: false };
   }
 
   async cases(q: CursorQueryDto & { status?: string }) {

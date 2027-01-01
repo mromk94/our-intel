@@ -188,9 +188,12 @@ export class GovernanceService {
   async assertNoConflict(commission: Pick<SheriffCommission, 'userId'>, caseId: string): Promise<void> {
     const kase = await this.prisma.moderationCase.findUnique({
       where: { id: caseId },
-      select: { reporterId: true },
+      select: { reporterId: true, source: true },
     });
-    if (kase?.reporterId && kase.reporterId === commission.userId) {
+    // A sheriff cannot judge their own grievance — but cases the sheriff
+    // opened ex officio (observation/dispute) are official acts, not
+    // personal reports, and carry no conflict.
+    if (kase?.reporterId === commission.userId && (!kase.source || kase.source === 'REPORT')) {
       throw new ForbiddenException('Conflict of interest — the sheriff filed this case');
     }
   }

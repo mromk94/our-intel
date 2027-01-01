@@ -23,7 +23,7 @@ const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission =>
 const modCase = (over: Partial<ModerationCase> = {}): ModerationCase => ({
   id: 'case-1', targetType: 'REPORT', targetId: 'report-1',
   reporterId: 'filer-1', reason: 'SPAM' as ModerationCase['reason'],
-  status: 'OPEN', priority: 0,
+  status: 'OPEN', priority: 0, source: 'REPORT',
   createdAt: new Date(), resolvedAt: null, ...over,
 });
 
@@ -40,7 +40,8 @@ const routed = (over = {}) => ({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const makePrisma = () => {
   const p: any = {
-    moderationCase: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) },
+    moderationCase: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), count: jest.fn().mockResolvedValue(0) },
+    contentReport: { create: jest.fn() },
     sheriffCommission: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
     sheriffAction: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
     intelReport: { findUnique: jest.fn() },
@@ -68,9 +69,14 @@ const govMock = () => ({
 });
 const jurMock = () => ({
   routeCase: jest.fn(),
+  snapshot: jest.fn(),
+  applicableCommissions: jest.fn().mockResolvedValue([]),
   resolveUser: jest.fn().mockResolvedValue({ countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos', landmarkId: null }),
 });
-const modMock = () => ({ takeAction: jest.fn().mockResolvedValue({ id: 'act-1' }) });
+const modMock = () => ({
+  takeAction: jest.fn().mockResolvedValue({ id: 'act-1' }),
+  openCase: jest.fn(),
+});
 const dispMock = () => ({ notify: jest.fn().mockResolvedValue(null) });
 
 const svc = () => {
@@ -113,6 +119,30 @@ describe('SheriffService — queue', () => {
     jur.routeCase.mockResolvedValue(routed());
     const out = await s.queue('sheriff-1');
     expect(out.items[0].conflict).toBe(true);
+  });
+
+  it('a sheriff’s own OBSERVATION case is not a conflict — official act, not grievance', async () => {
+    const { s, prisma, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.moderationCase.findMany.mockResolvedValue([
+      modCase({ reporterId: 'sheriff-1', source: 'OBSERVATION' }),
+    ]);
+    jur.routeCase.mockResolvedValue(routed());
+    const out = await s.queue('sheriff-1');
+    expect(out.items[0].conflict).toBe(false);
+  });
+
+  it('passes reason/status/targetType/source filters to the store', async () => {
+    const { s, prisma, gov } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    await s.queue('sheriff-1', {
+      reason: 'SPAM', status: 'TRIAGED', targetType: 'USER', source: 'AUTOMATION',
+    });
+    expect(prisma.moderationCase.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        reason: 'SPAM', status: 'TRIAGED', targetType: 'USER', source: 'AUTOMATION',
+      }),
+    }));
   });
 
   it('skips unrouted cases', async () => {
@@ -215,6 +245,83 @@ describe('SheriffService — act', () => {
     expect(mod.takeAction).toHaveBeenCalledWith(
       'sheriff-1', 'case-1', expect.objectContaining({ kind: 'VISIBILITY_RESTRICTION' }), expect.anything(),
     );
+  });
+});
+
+describe('SheriffService — openCase (PROMPT 13)', () => {
+  const snap = (over = {}) => ({
+    targetType: 'REPORT', targetId: 'report-1',
+    chain: { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos', landmarkId: null },
+    node: { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' },
+    resolvedVia: 'stored' as const, missing: [], resolvedAt: new Date(),
+    ...over,
+  });
+  const input = { targetType: 'REPORT' as const, targetId: 'report-1', reason: 'SPAM' as const };
+
+  it('requires an active commission', async () => {
+    const { s, gov } = svc();
+    gov.activeCommissions.mockResolvedValue([]);
+    await expect(s.openCase('u1', input)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('404s a target that resolves no jurisdiction (missing or nationless)', async () => {
+    const { s, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    jur.snapshot.mockResolvedValue(snap({ node: null, chain: { countryId: null } }));
+    await expect(s.openCase('sheriff-1', input)).rejects.toThrow(NotFoundException);
+  });
+
+  it('refuses a target outside every own commission (fresh check, not queue state)', async () => {
+    const { s, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    jur.snapshot.mockResolvedValue(snap());
+    jur.applicableCommissions.mockResolvedValue([{ commission: commission({ id: 'other', userId: 'x' }) }]);
+    await expect(s.openCase('sheriff-1', input)).rejects.toThrow(/covers this target/);
+  });
+
+  it('mints an OBSERVATION case with the ContentReport filing + jurisdiction audit', async () => {
+    const { s, prisma, gov, jur, mod } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    jur.snapshot.mockResolvedValue(snap());
+    jur.applicableCommissions.mockResolvedValue([{ commission: commission() }]);
+    mod.openCase.mockResolvedValue({ kase: modCase({ source: 'OBSERVATION' }), deduplicated: false });
+
+    const out = await s.openCase('sheriff-1', { ...input, detail: 'repeat spammer observed on beat' });
+
+    expect(mod.openCase).toHaveBeenCalledWith(
+      'sheriff-1', expect.objectContaining(input), 'OBSERVATION', expect.anything(),
+    );
+    expect(prisma.contentReport.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ reporterId: 'sheriff-1', detail: 'repeat spammer observed on beat' }),
+    }));
+    expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        action: 'governance.case_opened',
+        metadata: expect.objectContaining({ source: 'OBSERVATION', deduplicated: false }),
+      }),
+    }));
+    expect(out.commission.id).toBe('comm-1');
+    expect(out.deduplicated).toBe(false);
+  });
+
+  it('dedupes — an open case on the same target is attached to, not forked', async () => {
+    const { s, prisma, gov, jur, mod } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    jur.snapshot.mockResolvedValue(snap());
+    jur.applicableCommissions.mockResolvedValue([{ commission: commission() }]);
+    mod.openCase.mockResolvedValue({ kase: modCase({ id: 'case-9', source: 'REPORT' }), deduplicated: true });
+    const out = await s.openCase('sheriff-1', { ...input, source: 'DISPUTE' });
+    expect(out.case.id).toBe('case-9');
+    expect(out.deduplicated).toBe(true);
+  });
+
+  it('limits sheriff minting to OBSERVATION/DISPUTE — other sources have their own pipelines', async () => {
+    const { s, gov } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    await expect(s.openCase('sheriff-1', { ...input, source: 'REFERRAL' as never }))
+      .rejects.toThrow(/OBSERVATION or DISPUTE/);
+    await expect(s.openCase('sheriff-1', { ...input, source: 'AUTOMATION' as never }))
+      .rejects.toThrow(/OBSERVATION or DISPUTE/);
   });
 });
 

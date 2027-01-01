@@ -849,6 +849,32 @@ active commission (read-only). Mobile follows.
     Audited (`governance.announcement_posted`); optional ≤30d expiry;
     multi-commission holders must name the issuing office.
 
+**Phase 3d — sheriff case management (PROMPT 13)** ✅ landed
+10a. `ModerationCaseSource` on `ModerationCase` (`REPORT` default /
+    `REFERRAL` / `OBSERVATION` / `DISPUTE` / `AUTOMATION`) stamps how a
+    case entered the queue. `ModerationService.openCase` is the single
+    intake primitive — dedupes on (targetType, targetId) among
+    OPEN/TRIAGED, bumps priority on escalated-reason intakes — used by
+    `fileReport` (REPORT), the sheriff path, and available to staff
+    referrals and detection jobs.
+10b. `POST /v1/governance/sheriff/cases` — sheriff-initiated case
+    opening (OBSERVATION/DISPUTE only; other sources keep their own
+    pipelines). Fresh checks at open time: ACTIVE commission →
+    `jurisdiction.snapshot` resolves the target's geo (missing → 404)
+    → `applicableCommissions` must contain one of the caller's
+    commissions (uncovered → 403). The filing rides the same
+    ContentReport rail, dedupe attaches rather than forks, and
+    `governance.case_opened` audits source + jurisdiction node.
+10c. COI refinement — `assertNoConflict` and the queue's conflict flag
+    fire only on `source=REPORT` cases the sheriff filed personally;
+    a sheriff's own ex-officio OBSERVATION/DISPUTE case stays
+    actionable (official act, not grievance). All action-time
+    invariants (`assertSheriffTargetable`) apply unchanged to
+    sheriff-opened cases — verified live: act on a staff-authored
+    target 403s correctly.
+10d. Web queue gains a source filter, source chips, and an
+    "Open case" modal (observation/dispute, target + reason + grounds).
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

@@ -3,14 +3,14 @@ import {
   Injectable, NotFoundException,
 } from '@nestjs/common';
 import type {
-  ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseStatus,
-  Prisma, RestrictionKind, SheriffCommission, TargetType, UserRole,
+  ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseSource,
+  ModerationCaseStatus, Prisma, RestrictionKind, SheriffCommission, TargetType, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ModerationService } from '../moderation/moderation.service';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { GovernanceService, type SheriffTarget } from './governance.service';
-import { JurisdictionService, type JurisdictionSnapshot } from './jurisdiction.service';
+import { JurisdictionService, type JurisdictionChain, type JurisdictionSnapshot } from './jurisdiction.service';
 import {
   SHERIFF_ACTION_KINDS, SHERIFF_OVERSIGHT, SHERIFF_REQUIRED_POLICIES,
   type SheriffActionKind,
@@ -56,6 +56,7 @@ export class SheriffService {
     reason?: ContentReportReason;
     status?: ModerationCaseStatus;
     targetType?: TargetType;
+    source?: ModerationCaseSource;
   } = {}) {
     const mine = await this.governance.activeCommissions(userId);
     if (!mine.length) throw new ForbiddenException('No active commission');
@@ -66,6 +67,7 @@ export class SheriffService {
         status: opts.status ? opts.status : { in: ['OPEN', 'TRIAGED'] },
         ...(opts.reason ? { reason: opts.reason } : {}),
         ...(opts.targetType ? { targetType: opts.targetType } : {}),
+        ...(opts.source ? { source: opts.source } : {}),
       },
       orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
       take: take * 3, // over-fetch — unrouted cases are filtered out
@@ -94,7 +96,9 @@ export class SheriffService {
         commission: covering,
         snapshot: route.snapshot,
         primaryCommissionId: route.primary?.id ?? null,
-        conflict: kase.reporterId === userId, // visible but not actionable
+        // COI only for community reports the sheriff filed personally —
+        // their own ex-officio observations/disputes are actionable.
+        conflict: kase.reporterId === userId && (!kase.source || kase.source === 'REPORT'),
       });
     }
     return { items, commissions: mine.map((c) => ({ id: c.id, level: c.level })) };
@@ -395,6 +399,80 @@ export class SheriffService {
         caretaker: c.isCaretaker ?? false,
       },
     };
+  }
+
+  // ------------------------------------------------------- case intake
+
+  /**
+   * Sheriff-initiated case opening — the ex-officio intake for sources
+   * that never arrive as community reports: the sheriff's own
+   * OBSERVATIONs and community DISPUTEs taken on for arbitration.
+   * (REFERRAL and AUTOMATION cases are written by staff pipelines and
+   * detection jobs through the same ModerationService.openCase primitive —
+   * the console mints only these two.)
+   *
+   * Guards, in order — fresh checks at open time, never queue-time state:
+   *   1. caller holds an ACTIVE, in-term commission
+   *   2. the target resolves a jurisdiction (missing targets 404)
+   *   3. one of the caller's commissions covers that jurisdiction
+   * The filing rides the same ContentReport + ModerationCase rails as a
+   * community report — dedupe attaches to a live file rather than forking
+   * a parallel case, and the stamp is OBSERVATION/DISPUTE so the COI rule
+   * (sheriffs can't judge their own REPORTs) doesn't misfire.
+   */
+  async openCase(userId: string, input: {
+    targetType: TargetType;
+    targetId: string;
+    reason: ContentReportReason;
+    source?: 'OBSERVATION' | 'DISPUTE';
+    detail?: string;
+  }) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const source = input.source ?? 'OBSERVATION';
+    if (source !== 'OBSERVATION' && source !== 'DISPUTE') {
+      throw new BadRequestException('Sheriffs open cases as OBSERVATION or DISPUTE');
+    }
+
+    const snapshot = await this.jurisdiction.snapshot(input.targetType, input.targetId);
+    if (!snapshot.chain.countryId || !snapshot.node) {
+      throw new NotFoundException('Target not found or outside any resolvable jurisdiction');
+    }
+    const assignments = await this.jurisdiction.applicableCommissions(
+      snapshot.chain as JurisdictionChain & { countryId: string },
+    );
+    const mineIds = new Set(mine.map((c) => c.id));
+    const covering = assignments.map((a) => a.commission).find((c) => mineIds.has(c.id));
+    if (!covering) {
+      throw new ForbiddenException('No active commission covers this target’s jurisdiction');
+    }
+
+    const { kase, deduplicated } = await this.prisma.$transaction(async (tx) => {
+      // The sheriff's filing is a ContentReport like any member's — the
+      // evidence trail stays uniform regardless of who spoke first.
+      await tx.contentReport.create({
+        data: {
+          reporterId: userId, targetType: input.targetType, targetId: input.targetId,
+          reason: input.reason, detail: input.detail,
+        },
+      });
+      return this.moderation.openCase(userId, input, source, tx);
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: userId,
+        action: 'governance.case_opened',
+        targetType: 'COMMISSION',
+        targetId: covering.id,
+        metadata: {
+          caseId: kase.id, source, deduplicated,
+          targetType: input.targetType, targetId: input.targetId,
+          node: snapshot.node as unknown as Prisma.InputJsonValue,
+          resolvedVia: snapshot.resolvedVia,
+        },
+      },
+    });
+    return { case: kase, commission: covering, deduplicated };
   }
 
   // ------------------------------------------------------------- act
