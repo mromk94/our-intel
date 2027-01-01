@@ -7,14 +7,18 @@ import { Badge, Btn, Card, Empty, Input, Modal, Select, Table, Td } from '../../
 
 interface Election {
   id: string; level: string; status: string; seats: number;
+  kind: string;
   name: string | null; description: string | null;
   country: string | null; countryIso: string | null;
   adminArea: string | null; locality: string | null;
   nominationsOpenAt: string; nominationsCloseAt: string;
   votingOpenAt: string; votingCloseAt: string;
   certifiedAt: string | null; cancelledReason: string | null;
+  resultRef: string | null;
   votingMethod: string; minParticipation: number; tieBreak: string;
   termDays: number | null; challengeWindowHours: number;
+  voterRules: { minAccountAgeDays?: number; allowCreatorVote?: boolean } | null;
+  candidateRules: { minAccountAgeDays?: number } | null;
   publishedAt: string | null; createdAt: string;
 }
 
@@ -63,17 +67,47 @@ interface Complaint {
   } | null;
 }
 
+interface Petition {
+  id: string; petitionRef: string; level: string; status: string; reason: string;
+  threshold: number; signatureCount: number;
+  opensAt: string; closesAt: string; qualifiedAt: string | null;
+  commission?: { commissionRef: string | null; level: string; user?: { handle: string } | null } | null;
+  election?: { id: string; status: string } | null;
+}
+
+interface OverrideRow {
+  id: string; overrideRef: string; action: string; reason: string; policyRef: string;
+  previousState: { status?: string; resultRef?: string | null; commissions?: { id: string; status: string }[] };
+  newState: { status?: string; revokedCommissionIds?: string[] };
+  createdAt: string;
+  admin: { handle: string };
+  election?: { id: string; name: string | null; level: string; status: string; kind: string; resultRef: string | null } | null;
+}
+
+interface AuditEntry {
+  id: string; action: string; targetType: string | null; targetId: string | null;
+  metadata: Record<string, unknown> | null; createdAt: string;
+  actor: { handle: string } | null;
+}
+
+interface StaffUser {
+  id: string; handle: string; role: string; status: string;
+  profile?: { displayName: string | null } | null;
+}
+
 const TONE: Record<string, 'ok' | 'warn' | 'danger' | 'info'> = {
   SCHEDULED: 'info', NOMINATIONS: 'warn', VOTING: 'warn', TALLYING: 'warn',
-  CHALLENGED: 'danger', CERTIFIED: 'ok', CANCELLED: 'danger',
+  CHALLENGED: 'danger', CERTIFIED: 'ok', CANCELLED: 'danger', OVERRIDDEN: 'danger',
   OPEN: 'warn', UPHELD: 'danger', REJECTED: 'ok',
   ACTIVE: 'ok', SUSPENDED: 'warn', REVOKED: 'danger', EXPIRED: 'info', RESIGNED: 'info',
   ACCEPTED: 'ok', NOMINATED: 'info', WITHDRAWN: 'warn', DISQUALIFIED: 'danger',
   FILED: 'warn', UNDER_REVIEW: 'info', AWAITING_RESPONSE: 'info',
   SUBSTANTIATED: 'danger', DISMISSED: 'ok', ESCALATED: 'danger',
+  COLLECTING: 'warn', QUALIFIED: 'info', LAPSED: 'info', COMPLETED: 'ok',
+  RECALL: 'danger', REGULAR: 'info',
 };
 
-const E_STATUS = ['', 'SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED', 'CERTIFIED', 'CANCELLED'];
+const E_STATUS = ['', 'SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED', 'CERTIFIED', 'CANCELLED', 'OVERRIDDEN'];
 const C_STATUS = ['', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'RESIGNED'];
 const K_STATUS = ['', 'FILED', 'UNDER_REVIEW', 'AWAITING_RESPONSE', 'SUBSTANTIATED', 'DISMISSED', 'ESCALATED'];
 
@@ -147,6 +181,16 @@ export default function GovernancePage() {
   const [caretakerOpen, setCaretakerOpen] = useState(false);
   const [caretaker, setCaretaker] = useState({ userId: '', level: 'COUNTRY', countryId: '', adminAreaId: '', localityId: '', justification: '', termDays: '' });
   const [reverseT, setReverseT] = useState<SheriffAction | null>(null);
+  const [petitions, setPetitions] = useState<Petition[] | null>(null);
+  const [pStatus, setPStatus] = useState('');
+  const [overrides, setOverrides] = useState<OverrideRow[] | null>(null);
+  const [overrideT, setOverrideT] = useState<Election | null>(null);
+  const [overrideForm, setOverrideForm] = useState({ reason: '', policyRef: '' });
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [auditAction, setAuditAction] = useState('');
+  const [electoralAdmins, setElectoralAdmins] = useState<StaffUser[] | null>(null);
+  const [eaTarget, setEaTarget] = useState<{ user: StaffUser; op: 'revoke' | 'suspend' | 'activate' } | null>(null);
+  const [eaAppoint, setEaAppoint] = useState('');
 
   const loadElections = useCallback(() => {
     api.get<{ items: Election[] }>(`/v1/governance/elections${eStatus ? `?status=${eStatus}` : ''}`).then((r) => {
@@ -173,12 +217,40 @@ export default function GovernancePage() {
       if (r.ok && Array.isArray(r.data)) setComplaints(r.data); else setComplaints([]);
     });
   }, [kStatus]);
+  const loadPetitions = useCallback(() => {
+    if (!allowed) return;
+    api.get<{ items: Petition[] }>(`/v1/governance/admin/petitions${pStatus ? `?status=${pStatus}` : ''}`).then((r) => {
+      if (r.ok && r.data) setPetitions(r.data.items); else setPetitions([]);
+    });
+  }, [allowed, pStatus]);
+  const loadOverrides = useCallback(() => {
+    if (!allowed) return;
+    api.get<OverrideRow[]>('/v1/governance/admin/overrides').then((r) => {
+      if (r.ok && Array.isArray(r.data)) setOverrides(r.data); else setOverrides([]);
+    });
+  }, [allowed]);
+  const loadAudit = useCallback(() => {
+    if (!allowed) return;
+    api.get<{ items: AuditEntry[] }>(`/v1/governance/admin/audit?take=60${auditAction ? `&action=${encodeURIComponent(auditAction)}` : ''}`).then((r) => {
+      if (r.ok && r.data) setAudit(r.data.items); else setAudit([]);
+    });
+  }, [allowed, auditAction]);
+  const loadElectoralAdmins = useCallback(() => {
+    if (!platform) return;
+    api.get<{ items: StaffUser[] }>('/v1/admin/users?role=ELECTORAL_ADMIN&take=50').then((r) => {
+      if (r.ok && r.data) setElectoralAdmins(r.data.items); else setElectoralAdmins([]);
+    });
+  }, [platform]);
 
   useEffect(loadElections, [loadElections]);
   useEffect(loadChallenges, [loadChallenges]);
   useEffect(loadCommissions, [loadCommissions]);
   useEffect(loadLedger, [loadLedger]);
   useEffect(loadComplaints, [loadComplaints]);
+  useEffect(loadPetitions, [loadPetitions]);
+  useEffect(loadOverrides, [loadOverrides]);
+  useEffect(loadAudit, [loadAudit]);
+  useEffect(loadElectoralAdmins, [loadElectoralAdmins]);
 
   const loadCands = async (e: Election) => {
     if (expanded === e.id) { setExpanded(null); return; }
@@ -330,9 +402,41 @@ export default function GovernancePage() {
     loadCommissions();
   };
 
+  const doOverride = async () => {
+    if (!overrideT) return;
+    const r = await api.post(`/v1/governance/admin/elections/${overrideT.id}/override`, {
+      reason: overrideForm.reason, policyRef: overrideForm.policyRef,
+    });
+    if (!r.ok) return fail(r.error);
+    const ref = (r.data as { overrideRef?: string })?.overrideRef;
+    setOverrideT(null); setOverrideForm({ reason: '', policyRef: '' });
+    setMsg(`Election voided — override ${ref ?? ''} recorded; minted commissions revoked`);
+    loadElections(); loadOverrides(); loadCommissions(); loadAudit();
+  };
+
+  const doElectoralAdmin = async () => {
+    if (!eaTarget) return;
+    const u = eaTarget.user;
+    const r = eaTarget.op === 'revoke'
+      ? await api.patch(`/v1/admin/users/${u.id}/role`, { role: 'USER' })
+      : await api.patch(`/v1/admin/users/${u.id}/status`, { status: eaTarget.op === 'suspend' ? 'SUSPENDED' : 'ACTIVE' });
+    if (!r.ok) return fail(r.error);
+    setEaTarget(null); loadElectoralAdmins();
+    setMsg(eaTarget.op === 'revoke' ? `@${u.handle}'s electoral authority revoked` : `@${u.handle} ${eaTarget.op === 'suspend' ? 'suspended' : 'reinstated'}`);
+  };
+
+  const doAppointElectoral = async () => {
+    const id = eaAppoint.trim();
+    if (!id) return;
+    const r = await api.patch(`/v1/admin/users/${id}/role`, { role: 'ELECTORAL_ADMIN' });
+    if (!r.ok) return fail(r.error);
+    setEaAppoint(''); loadElectoralAdmins();
+    setMsg('Electoral administrator appointed');
+  };
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <h1 style={{ fontSize: 20, margin: 0 }}>Community Governance</h1>
+      <h1 style={{ fontSize: 20, margin: 0 }}>Electoral Command — Community Governance</h1>
       {!allowed ? <p className="oi-caption oi-text-tertiary">Read-only — electoral administration requires the ELECTORAL role set.</p> : null}
       {err ? <p style={{ color: 'var(--oi-danger)', fontSize: 13 }}>{err}</p> : null}
       {msg ? <p style={{ color: 'var(--oi-success)', fontSize: 13 }}>{msg}</p> : null}
@@ -348,11 +452,13 @@ export default function GovernancePage() {
           ))}
         </div>
         {!elections ? <span className="oi-spin" /> : elections.length === 0 ? <Empty>No elections in this state.</Empty> : (
-          <Table head={['Name', 'Level', 'Jurisdiction', 'Status', 'Seats', 'Published', 'Voting closes', 'Actions']}>
+          <Table head={['Name', 'Kind', 'Level', 'Jurisdiction', 'Status', 'Seats', 'Published', 'Voting closes', 'Actions']}>
             {elections.map((e) => (
               <Fragment key={e.id}>
                 <tr>
-                  <Td>{e.name ?? <span className="oi-text-tertiary">untitled</span>}</Td>
+                  <Td>{e.name ?? <span className="oi-text-tertiary">untitled</span>}
+                    {e.resultRef ? <div className="oi-text-tertiary" style={{ fontSize: 10 }}>{e.resultRef}</div> : null}</Td>
+                  <Td><Badge tone={TONE[e.kind] ?? 'info'}>{e.kind}</Badge></Td>
                   <Td><Badge tone="info">{e.level}</Badge></Td>
                   <Td>{node(e)}</Td>
                   <Td><Badge tone={TONE[e.status]}>{e.status}</Badge></Td>
@@ -362,7 +468,7 @@ export default function GovernancePage() {
                   <Td>
                     {allowed ? (
                       <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <Btn sm kind="ghost" onClick={() => void loadCands(e)}>{expanded === e.id ? 'Hide' : 'Cands'}</Btn>
+                        <Btn sm kind="ghost" onClick={() => void loadCands(e)}>{expanded === e.id ? 'Hide' : 'Detail'}</Btn>
                         {e.status === 'SCHEDULED' && !e.publishedAt ? <Btn sm kind="primary" onClick={() => void publishElection(e)}>Publish</Btn> : null}
                         {e.status === 'SCHEDULED' ? <Btn sm onClick={() => {
                           setAmend(e);
@@ -372,14 +478,20 @@ export default function GovernancePage() {
                             challengeWindowHours: String(e.challengeWindowHours), tieBreak: e.tieBreak,
                           });
                         }}>Amend</Btn> : null}
+                        {['VOTING', 'NOMINATIONS'].includes(e.status) ? (
+                          <Btn sm kind="ghost" onClick={() => void runVerify(e)}>Monitor</Btn>
+                        ) : null}
                         {e.status === 'TALLYING' ? (
                           <>
                             <Btn sm kind="ghost" onClick={() => void runVerify(e)}>Verify</Btn>
                             <Btn sm kind="primary" onClick={() => { setCertify(e); setReviewer(''); }}>Certify</Btn>
                           </>
                         ) : null}
-                        {!['CERTIFIED', 'CANCELLED'].includes(e.status) ? (
+                        {!['CERTIFIED', 'CANCELLED', 'OVERRIDDEN'].includes(e.status) ? (
                           <Btn sm kind="ghost" onClick={() => { setCancelT(e); setReason(''); setReviewer(''); }}>Cancel</Btn>
+                        ) : null}
+                        {platform && !['CANCELLED', 'OVERRIDDEN'].includes(e.status) ? (
+                          <Btn sm kind="danger" onClick={() => { setOverrideT(e); setOverrideForm({ reason: '', policyRef: '' }); }}>Override</Btn>
                         ) : null}
                       </span>
                     ) : null}
@@ -387,8 +499,16 @@ export default function GovernancePage() {
                 </tr>
                 {expanded === e.id ? (
                   <tr>
-                    <td colSpan={8} style={{ padding: '8px 12px', background: 'var(--oi-bg-secondary)' }}>
-                      {(cands[e.id] ?? []).length === 0 ? <Empty>No candidacies.</Empty> : (
+                    <td colSpan={9} style={{ padding: '8px 12px', background: 'var(--oi-bg-secondary)' }}>
+                      <div className="oi-caption oi-text-secondary" style={{ marginBottom: 8 }}>
+                        Nominations {fmt(e.nominationsOpenAt)} → {fmt(e.nominationsCloseAt)} ·
+                        Voting {fmt(e.votingOpenAt)} → {fmt(e.votingCloseAt)} ·
+                        {' '}{e.votingMethod} · quorum {e.minParticipation} · term {e.termDays ?? 'global'}d
+                        {e.voterRules || e.candidateRules ? (
+                          <span> · voter rules {JSON.stringify(e.voterRules)} · candidate rules {JSON.stringify(e.candidateRules)}</span>
+                        ) : null}
+                      </div>
+                      {(cands[e.id] ?? []).length === 0 ? <Empty>{e.kind === 'RECALL' ? 'Recall election — the confidential RECALL/RETAIN ballot has no candidacies.' : 'No candidacies.'}</Empty> : (
                         <Table head={['Candidate', 'Status', 'Ballots', 'Statement', 'Actions']}>
                           {(cands[e.id] ?? []).map((c) => (
                             <tr key={c.id}>
@@ -543,6 +663,126 @@ export default function GovernancePage() {
           </Table>
         )}
       </Card>
+
+      {/* ============================== recall petitions ============================== */}
+      {allowed ? (
+      <Card title="Recall petitions — community signature drives">
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+          {['', 'COLLECTING', 'QUALIFIED', 'COMPLETED', 'LAPSED'].map((s) => (
+            <Btn key={s || 'all'} sm kind={pStatus === s ? 'primary' : 'ghost'} onClick={() => setPStatus(s)}>{s || 'All'}</Btn>
+          ))}
+        </div>
+        {!petitions ? <span className="oi-spin" /> : petitions.length === 0 ? <Empty>No recall petitions.</Empty> : (
+          <Table head={['Ref', 'Sheriff', 'Commission', 'Signatures', 'Closes', 'Status', 'Election']}>
+            {petitions.map((p) => (
+              <tr key={p.id}>
+                <Td mono style={{ fontSize: 11 }}>{p.petitionRef}</Td>
+                <Td>@{p.commission?.user?.handle ?? '—'}</Td>
+                <Td><Badge tone="info">{p.level}</Badge>
+                  <div className="oi-text-tertiary" style={{ fontSize: 10 }}>{p.commission?.commissionRef ?? ''}</div></Td>
+                <Td mono>{p.signatureCount} / {p.threshold}</Td>
+                <Td mono>{fmtD(p.closesAt)}</Td>
+                <Td><Badge tone={TONE[p.status]}>{p.status}</Badge></Td>
+                <Td mono style={{ fontSize: 11 }}>{p.election ? `${p.election.id.slice(0, 8)} (${p.election.status})` : '—'}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+      ) : null}
+
+      {/* ============================== overrides ============================== */}
+      {allowed ? (
+      <Card title="Election overrides — exceptional interventions">
+        <p className="oi-caption oi-text-tertiary" style={{ marginTop: 0 }}>
+          Global-admin voids. Each row is the complete intervention record: initiating
+          administrator, reason, charter policy reference, and previous/new state.
+          The election's own history is never rewritten.
+        </p>
+        {!overrides ? <span className="oi-spin" /> : overrides.length === 0 ? <Empty>No overrides on record.</Empty> : (
+          <Table head={['Ref', 'Election', 'Admin', 'Policy', 'Change', 'Reason', 'When']}>
+            {overrides.map((o) => (
+              <tr key={o.id}>
+                <Td mono style={{ fontSize: 11 }}>{o.overrideRef}</Td>
+                <Td>
+                  {o.election?.name ?? <span className="oi-text-tertiary">{o.election?.id?.slice(0, 8) ?? '—'}</span>}
+                  <div className="oi-text-tertiary" style={{ fontSize: 10 }}>{o.election?.resultRef ?? ''}</div>
+                </Td>
+                <Td>@{o.admin.handle}</Td>
+                <Td mono style={{ fontSize: 11 }}>{o.policyRef}</Td>
+                <Td>
+                  <Badge tone="warn">{o.previousState.status ?? '—'}</Badge>
+                  {' → '}
+                  <Badge tone="danger">{o.newState.status ?? '—'}</Badge>
+                  {(o.newState.revokedCommissionIds?.length ?? 0) > 0 ? (
+                    <div className="oi-text-tertiary" style={{ fontSize: 10 }}>
+                      {o.newState.revokedCommissionIds!.length} commission(s) revoked
+                    </div>
+                  ) : null}
+                </Td>
+                <Td style={{ maxWidth: 240 }}>{o.reason}</Td>
+                <Td mono>{fmt(o.createdAt)}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+      ) : null}
+
+      {/* ============================== electoral administration ============================== */}
+      {platform ? (
+      <Card title="Electoral administration — appointment & accountability">
+        <p className="oi-caption oi-text-tertiary" style={{ marginTop: 0 }}>
+          Electoral admins run elections and nothing else — their role set excludes
+          every other admin module. Appoint, suspend a compromised account, or
+          revoke the mandate entirely. Role changes ride the platform audit trail.
+        </p>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <Input placeholder="userId to appoint as ELECTORAL_ADMIN" value={eaAppoint} onChange={(e) => setEaAppoint(e.target.value)} style={{ flex: 1 }} />
+          <Btn kind="primary" onClick={() => void doAppointElectoral()} disabled={!eaAppoint.trim()}>Appoint</Btn>
+        </div>
+        {!electoralAdmins ? <span className="oi-spin" /> : electoralAdmins.length === 0 ? <Empty>No electoral administrators.</Empty> : (
+          <Table head={['Administrator', 'Status', 'Actions']}>
+            {electoralAdmins.map((u) => (
+              <tr key={u.id}>
+                <Td>@{u.handle}{u.profile?.displayName ? <span className="oi-text-tertiary"> — {u.profile.displayName}</span> : null}
+                  <div className="oi-text-tertiary" style={{ fontSize: 10 }}>{u.id}</div></Td>
+                <Td><Badge tone={TONE[u.status] ?? 'info'}>{u.status}</Badge></Td>
+                <Td>
+                  <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {u.status === 'ACTIVE' ? (
+                      <Btn sm onClick={() => setEaTarget({ user: u, op: 'suspend' })}>Suspend</Btn>
+                    ) : (
+                      <Btn sm kind="primary" onClick={() => setEaTarget({ user: u, op: 'activate' })}>Reinstate</Btn>
+                    )}
+                    <Btn sm kind="ghost" onClick={() => setEaTarget({ user: u, op: 'revoke' })}>Revoke role</Btn>
+                  </span>
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+      ) : null}
+
+      {/* ============================== electoral audit ============================== */}
+      {allowed ? (
+      <Card title="Electoral audit history"
+        right={<Input placeholder="filter action (e.g. governance.election_)" value={auditAction} onChange={(e) => setAuditAction(e.target.value)} style={{ width: 260 }} />}>
+        {!audit ? <span className="oi-spin" /> : audit.length === 0 ? <Empty>No governance audit entries.</Empty> : (
+          <Table head={['When', 'Actor', 'Action', 'Target']}>
+            {audit.map((a) => (
+              <tr key={a.id}>
+                <Td mono>{fmt(a.createdAt)}</Td>
+                <Td>@{a.actor?.handle ?? 'system'}</Td>
+                <Td mono style={{ fontSize: 11 }}>{a.action}</Td>
+                <Td mono style={{ fontSize: 11 }}>{a.targetType ? `${a.targetType} ` : ''}{a.targetId?.slice(0, 8) ?? '—'}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+      ) : null}
 
       {/* ============================== modals ============================== */}
       <Modal open={schedOpen} onClose={() => setSchedOpen(false)} title="Schedule election — created as an unpublished draft">
@@ -803,6 +1043,45 @@ export default function GovernancePage() {
             <Btn onClick={() => setReviewT(null)}>Back</Btn>
             <Btn kind="primary" onClick={() => void doReviewSuspension()}>Confirm review</Btn>
           </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!overrideT} onClose={() => setOverrideT(null)} title={`Override — ${overrideT?.name ?? 'election'}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Exceptional global-admin intervention: voids this election
+          {overrideT?.status === 'CERTIFIED' ? ' and revokes every commission it minted' : ''}.
+          The election's record — certified result, tally, ballots — is never
+          rewritten; the override is recorded with your identity, this reason,
+          and the charter provision authorizing it.
+        </p>
+        <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+          <Input placeholder="Charter policy reference (required — e.g. art.xii.sec.4)" required
+            value={overrideForm.policyRef} onChange={(e) => setOverrideForm({ ...overrideForm, policyRef: e.target.value })} />
+          <textarea placeholder="Reason (required — becomes part of the permanent override record)"
+            style={textarea} required value={overrideForm.reason}
+            onChange={(e) => setOverrideForm({ ...overrideForm, reason: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setOverrideT(null)}>Back</Btn>
+            <Btn kind="danger" onClick={() => void doOverride()}
+              disabled={!overrideForm.reason.trim() || !overrideForm.policyRef.trim()}>
+              Void election
+            </Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!eaTarget} onClose={() => setEaTarget(null)}
+        title={`${eaTarget?.op === 'revoke' ? 'Revoke electoral mandate' : eaTarget?.op === 'suspend' ? 'Suspend account' : 'Reinstate account'} — @${eaTarget?.user.handle}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          {eaTarget?.op === 'revoke'
+            ? 'Demotes the account to USER — the electoral mandate ends immediately.'
+            : eaTarget?.op === 'suspend'
+              ? 'Suspends the account — a compromised electoral admin loses all access instantly.'
+              : 'Restores the suspended account to ACTIVE.'}
+        </p>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={() => setEaTarget(null)}>Back</Btn>
+          <Btn kind={eaTarget?.op === 'activate' ? 'primary' : 'danger'} onClick={() => void doElectoralAdmin()}>Confirm</Btn>
         </div>
       </Modal>
     </div>

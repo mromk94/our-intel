@@ -458,6 +458,7 @@ model User {
   challengesFiled        ElectionChallenge[] @relation("challenge_challenger")
   challengesDecided      ElectionChallenge[] @relation("challenge_decider")
   electionsPublished     CommunityElection[] @relation("election_publisher")
+  electionOverrides      ElectionOverride[] @relation("override_admin")
   commissions            SheriffCommission[] @relation("commission_holder")
   commissionsAppointed   SheriffCommission[] @relation("commission_appointer")
   commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
@@ -2067,6 +2068,9 @@ enum ElectionStatus {
   CERTIFIED
   CHALLENGED
   CANCELLED
+  /// Voided by a global-admin override — the election record itself is
+  /// never rewritten; the ElectionOverride row carries the intervention.
+  OVERRIDDEN
 }
 
 /// Voting method — ballots are single-choice rows today; APPROVAL is a
@@ -2247,10 +2251,42 @@ model CommunityElection {
   /// Caretaker commissions this election was scheduled to succeed.
   caretakerSuccessions SheriffCommission[] @relation("caretaker_followup")
   recallPetition RecallPetition? @relation(fields: [recallPetitionId], references: [id], onDelete: SetNull)
+  overrides      ElectionOverride[]
 
   @@index([status, votingCloseAt])
   @@index([countryId, adminAreaId, localityId])
   @@map("community_elections")
+}
+
+/// An exceptional global-admin intervention on an election (PROMPT 18).
+/// The election's own record is never rewritten — certifiedAt, resultRef,
+/// tally and ballots stay intact; this row is the complete override
+/// record: who, why (reason + charter policy reference), what changed
+/// (previous/new state snapshots), and when.
+model ElectionOverride {
+  id           String   @id @default(uuid()) @db.Uuid
+  /// Official override reference — OI-V-{8hex}.
+  overrideRef  String   @unique @map("override_ref")
+  electionId   String   @map("election_id") @db.Uuid
+  /// The initiating global administrator.
+  adminId      String   @map("admin_id") @db.Uuid
+  /// The intervention taken (VOID today — the design slot is open).
+  action       String   @db.VarChar(40)
+  reason       String   @db.VarChar(2000)
+  /// Charter policy/article the intervention is authorized under.
+  policyRef    String   @map("policy_ref") @db.VarChar(200)
+  /// Frozen snapshots — previousState holds status/certification/
+  /// affected commissions; newState holds the override outcome.
+  previousState Json    @map("previous_state") @db.JsonB
+  newState      Json    @map("new_state") @db.JsonB
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection @relation(fields: [electionId], references: [id])
+  admin    User              @relation("override_admin", fields: [adminId], references: [id])
+
+  @@index([electionId])
+  @@index([adminId, createdAt])
+  @@map("election_overrides")
 }
 
 model ElectionCandidacy {

@@ -156,6 +156,24 @@ class ReviewSuspensionDto {
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
 }
 
+class OverrideDto {
+  @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
+  /** Charter policy/article the intervention is authorized under. */
+  @IsString() @IsNotEmpty() @MaxLength(200) policyRef!: string;
+}
+
+class PetitionsQuery {
+  @IsOptional() @IsIn(['COLLECTING', 'QUALIFIED', 'LAPSED', 'COMPLETED'])
+  status?: 'COLLECTING' | 'QUALIFIED' | 'LAPSED' | 'COMPLETED';
+  @IsOptional() @IsString() commissionId?: string;
+}
+
+class GovernanceAuditQuery {
+  @IsOptional() @IsString() @MaxLength(120) action?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
+  @IsOptional() @IsString() cursor?: string;
+}
+
 /**
  * Electoral administration — every route is ELECTORAL-gated. This is the
  * ONLY write path to elections and commissions; sheriffs never reach it.
@@ -245,6 +263,36 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Decide an election challenge — uphold cancels the election' })
   decideChallenge(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: DecideChallengeDto) {
     return this.elections.decideChallenge({ id: user.id, role: user.role }, id, { upheld: dto.upheld, note: dto.note, reviewerId: dto.reviewerId });
+  }
+
+  @Post('elections/:id/override')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Exceptional override — Global Admin only; voids the election, record preserved' })
+  override(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: OverrideDto) {
+    return this.elections.override({ id: user.id, role: user.role }, id, {
+      reason: dto.reason, policyRef: dto.policyRef,
+    });
+  }
+
+  @Get('overrides')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Override register — every exceptional intervention, with full state snapshots' })
+  overrides(@Query('electionId') electionId?: string) {
+    return this.elections.listOverrides(electionId);
+  }
+
+  @Get('petitions')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Recall petition register — oversight view (counts, never signer identities)' })
+  petitions(@Query() q: PetitionsQuery) {
+    return this.accountability.listPetitions({ status: q.status, commissionId: q.commissionId });
+  }
+
+  @Get('audit')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Electoral audit history — the governance.* audit slice' })
+  audit(@Query() q: GovernanceAuditQuery) {
+    return this.elections.governanceAudit({ action: q.action, take: q.take, cursor: q.cursor });
   }
 
   @Get('challenges')

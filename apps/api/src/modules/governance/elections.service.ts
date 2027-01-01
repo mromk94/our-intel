@@ -765,7 +765,7 @@ export class ElectionsService {
 
   async cancel(actor: ElectoralActor, electionId: string, reason: string, reviewerId?: string) {
     const election = await this.mustElection(electionId);
-    if (['CERTIFIED', 'CANCELLED'].includes(election.status)) {
+    if (['CERTIFIED', 'CANCELLED', 'OVERRIDDEN'].includes(election.status)) {
       throw new ConflictException(`Election is already ${election.status.toLowerCase()}`);
     }
     const adminId = actor.id;
@@ -794,6 +794,138 @@ export class ElectionsService {
     await this.notifyFollowers(election, 'Election cancelled',
       `The ${await this.nodeLabel(election)} sheriff election was cancelled.`, `gov:cancel:${electionId}`);
     return { cancelled: true };
+  }
+
+  /**
+   * Exceptional override — GLOBAL ADMIN only (`election.override` is never
+   * in the ELECTORAL catalog). Voids an election at any non-final phase,
+   * including CERTIFIED: minted commissions are revoked through the normal
+   * end-of-commission machinery (handback + succession alarm).
+   *
+   * The historical record is never rewritten — status, certifiedAt,
+   * resultRef, tally snapshot and every ballot stay intact. The
+   * ElectionOverride row is the complete intervention record: initiating
+   * administrator, reason, charter policy reference, previous and new
+   * state snapshots, timestamp — plus the `governance.election_overridden`
+   * audit entry.
+   */
+  async override(actor: ElectoralActor, electionId: string, input: { reason: string; policyRef: string }) {
+    this.requirePerm(actor, 'election.override');
+    const adminId = actor.id;
+    const election = await this.prisma.communityElection.findUnique({
+      where: { id: electionId },
+      include: {
+        commissions: { select: { id: true, status: true, userId: true, level: true, countryId: true, adminAreaId: true, localityId: true, termEndsAt: true } },
+      },
+    });
+    if (!election) throw new NotFoundException('Election not found');
+    if (['CANCELLED', 'OVERRIDDEN'].includes(election.status)) {
+      throw new ConflictException(`Election is already ${election.status.toLowerCase()}`);
+    }
+
+    const affected = election.commissions.filter((c) => ['ACTIVE', 'SUSPENDED'].includes(c.status));
+    const previousState = {
+      status: election.status,
+      certifiedAt: election.certifiedAt, resultRef: election.resultRef,
+      commissions: election.commissions.map((c) => ({ id: c.id, status: c.status })),
+    };
+    const overrideRef = `OI-V-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const newState = {
+      status: 'OVERRIDDEN',
+      revokedCommissionIds: affected.map((c) => c.id),
+    };
+
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.communityElection.update({
+        where: { id: electionId },
+        data: { status: 'OVERRIDDEN' },
+      });
+      await tx.electionChallenge.updateMany({
+        where: { electionId, status: 'OPEN' },
+        data: { status: 'REJECTED', decisionById: adminId, decisionNote: 'Election voided by override', decidedAt: new Date() },
+      });
+      return tx.electionOverride.create({
+        data: {
+          overrideRef, electionId, adminId, action: 'VOID',
+          reason: input.reason, policyRef: input.policyRef,
+          previousState, newState,
+        },
+      });
+    });
+
+    // Commissions minted by this election end through the standard
+    // machinery — same handback, holder notice and succession alarm as a
+    // revocation, never a silent delete.
+    for (const c of affected) {
+      await this.prisma.sheriffCommission.update({
+        where: { id: c.id },
+        data: { status: 'REVOKED', revokedAt: new Date(), revokedById: adminId, revokeReason: `Election voided by override ${overrideRef}` },
+      });
+      await this.finishCommissionEnd(adminId, c as SheriffCommission, 'REVOKED', {
+        reason: `Election voided by override ${overrideRef}: ${input.reason}`,
+      });
+    }
+
+    await this.audit(adminId, 'governance.election_overridden', electionId, {
+      overrideRef, action: 'VOID', reason: input.reason, policyRef: input.policyRef,
+      previousStatus: election.status, revokedCommissionIds: newState.revokedCommissionIds,
+    });
+    await this.notifyFollowers(election, 'Election voided',
+      `The ${await this.nodeLabel(election)} election (${overrideRef}) was voided by an exceptional administrative intervention under charter provision ${input.policyRef}.`,
+      `gov:override:${electionId}`);
+    await this.notifyElectoralAdmins(
+      'Election override — exceptional intervention',
+      `${overrideRef}: an election was voided by global administration (${input.policyRef}). Review the override record.`,
+      `gov:override-alarm:${row.id}`);
+    return { overridden: true, overrideRef, previousStatus: election.status, revokedCommissionIds: newState.revokedCommissionIds };
+  }
+
+  /** Override register — the public intervention ledger (electoral-readable). */
+  async listOverrides(electionId?: string) {
+    const items = await this.prisma.electionOverride.findMany({
+      where: electionId ? { electionId } : {},
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        admin: { select: { handle: true } },
+        election: { select: { id: true, name: true, level: true, status: true, kind: true, resultRef: true } },
+      },
+    });
+    return items.map((o) => ({
+      id: o.id, overrideRef: o.overrideRef, action: o.action,
+      reason: o.reason, policyRef: o.policyRef,
+      previousState: o.previousState, newState: o.newState, createdAt: o.createdAt,
+      admin: { handle: o.admin.handle },
+      election: o.election,
+    }));
+  }
+
+  /**
+   * Electoral audit history — the governance.* slice of the platform audit
+   * log. ELECTORAL-tier readable: admins see the trail of their own
+   * mandate without needing the platform-wide audit surface.
+   */
+  async governanceAudit(query: { action?: string; take?: number; cursor?: string }) {
+    const take = Math.min(query.take ?? 50, 100);
+    const items = await this.prisma.auditLog.findMany({
+      where: {
+        action: query.action
+          ? { startsWith: query.action }
+          : { startsWith: 'governance.' },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: take + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      include: { actor: { select: { handle: true } } },
+    });
+    return {
+      items: items.slice(0, take).map((a) => ({
+        id: a.id, action: a.action, targetType: a.targetType, targetId: a.targetId,
+        metadata: a.metadata, createdAt: a.createdAt,
+        actor: a.actor ? { handle: a.actor.handle } : null,
+      })),
+      nextCursor: items.length > take ? items[take - 1].id : null,
+    };
   }
 
   async disqualify(actor: ElectoralActor, candidacyId: string, reason: string) {

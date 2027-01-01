@@ -1017,6 +1017,40 @@ active commission (read-only). Mobile follows.
     `.oi-page-head__brand`, which yields to the shell mobile topbar
     below 1024px; previously the brand rendered twice stacked.
 
+**Phase 3i — Electoral Command & overrides (PROMPT 18)** ✅ landed
+15a. The admin Governance page is now the Electoral Command surface:
+    kind badges (REGULAR/RECALL), live Monitor during VOTING, expanded
+    per-election windows + voter/candidate rules (voter eligibility),
+    resultRef column, the recall-petition register (ELECTORAL), the
+    override register, electoral-admin management (PLATFORM), and the
+    governance.* audit history — all ELECTORAL-gated routes.
+15b. Route protection is real now: the admin shell gates each pathname
+    against its NAV role set, so a signed-in staffer can't visit an
+    out-of-scope surface by URL; a role-locked root redirects to the
+    operator's first permitted section (ELECTORAL lands on /governance).
+15c. `election.override` is a new PLATFORM+SUPER-only permission —
+    ELECTORAL_ADMIN can never void an election (service-level
+    requirePerm, not just the route guard).
+15d. `POST governance/admin/elections/:id/override` (PLATFORM) voids an
+    election at any phase incl. CERTIFIED — minted commissions revoke
+    through finishCommissionEnd (handback + succession alarm), open
+    challenges close rejected. The election record is never rewritten:
+    status → OVERRIDDEN but certifiedAt/resultRef/tally/ballots stay.
+15e. `ElectionOverride` is the intervention record — OI-V-XXXXXXXX ref,
+    initiating admin, reason, charter policyRef (required), previous
+    and new state snapshots, timestamp — plus the
+    `governance.election_overridden` audit + follower/electoral alarms.
+    `GET overrides` and `GET audit` are ELECTORAL-readable for
+    transparency without global powers.
+15f. Electoral-admin lifecycle rides existing rails — appointment/
+    revocation via admin/users/:id/role (PLATFORM), compromised-account
+    suspension via admin/users/:id/status; the Command page manages the
+    ELECTORAL_ADMIN roster directly.
+15g. Access matrix verified live: USER 403 everywhere incl. sheriffs;
+    ELECTORAL 200 on command reads but 403 on override/charter/users;
+    PLATFORM overrides SCHEDULED→OVERRIDDEN and CERTIFIED→OVERRIDDEN
+    (resultRef preserved) — OI-V-1A92A0E8, OI-V-BDE2CF85 on dev.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

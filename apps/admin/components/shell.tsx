@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import {
   ELECTORAL, GEOGRAPHY, MODERATION, PLATFORM, STAFF, TRUST_SAFETY, VERIFICATION,
   useAuth, type StaffRole,
@@ -101,6 +101,12 @@ function SignIn() {
   );
 }
 
+function RedirectTo({ href }: { href: string }) {
+  const router = useRouter();
+  useEffect(() => { router.replace(href); }, [router, href]);
+  return <main style={{ padding: 48, textAlign: 'center' }}><span className="oi-spin" /></main>;
+}
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const { me, loading, can, signOut } = useAuth();
   const pathname = usePathname();
@@ -128,6 +134,31 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   const items = NAV.filter((n) => can(n.roles));
   const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+
+  // Route protection — nav filtering alone isn't enough: a signed-in staffer
+  // could still type an out-of-scope URL (e.g. an ELECTORAL_ADMIN visiting
+  // /moderation). Gate on the NAV role sets directly; the API re-checks every
+  // operation regardless.
+  const route = NAV.find((n) => n.href === '/' ? pathname === '/' : pathname.startsWith(n.href));
+  if (route && !can(route.roles)) {
+    // Landing on a blocked root (e.g. an ELECTORAL_ADMIN signing in) sends
+    // the operator straight to their first permitted section.
+    if (pathname === '/' && items.length) {
+      return <RedirectTo href={items[0].href} />;
+    }
+    return (
+      <main style={{ maxWidth: 420, margin: '15vh auto', padding: '0 20px' }}>
+        <div className="oi-card" style={{ padding: 24 }}>
+          <h1 style={{ fontSize: 20 }}>Restricted surface</h1>
+          <p className="oi-text-secondary" style={{ fontSize: 14 }}>
+            @{me.handle} ({me.role}) has no access to this section. Electoral
+            administrators reach the Governance command surface only.
+          </p>
+          <Btn onClick={signOut}>Sign out</Btn>
+        </div>
+      </main>
+    );
+  }
   const linkStyle = (href: string) => ({
     padding: '8px 10px', borderRadius: 'var(--oi-radius-md)', fontSize: 13.5,
     color: isActive(href) ? 'var(--oi-text-on-accent)' : 'var(--oi-text-secondary)',

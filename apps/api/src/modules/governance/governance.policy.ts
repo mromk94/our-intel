@@ -20,6 +20,7 @@ import { ELECTORAL, MODERATION } from '../../common/auth/staff-roles';
  *   election.cancel      — cancel an open election
  *   election.force_cancel— exceptional cancellation (global tier only)
  *   election.recall      — administer recall/replacement elections
+ *   election.override    — exceptional global-admin intervention (void)
  *   commission.issue     — certify-mint + direct appointment
  *   commission.suspend   — halt a commission without revoking it
  *   commission.revoke    — permanently strip a commission
@@ -40,6 +41,7 @@ export type GovernancePermission =
   | 'election.cancel'
   | 'election.force_cancel'
   | 'election.recall'
+  | 'election.override'
   | 'commission.issue'
   | 'commission.suspend'
   | 'commission.revoke'
@@ -78,6 +80,7 @@ const ROLE_PERMISSIONS: Record<UserRole, GovernancePermission[]> = {
     ...EVERYONE,
     ...ELECTORAL_PERMS,
     'election.force_cancel',
+    'election.override',
     'oversight.view',
     'appeal.review',
     'admin.override',
@@ -86,6 +89,7 @@ const ROLE_PERMISSIONS: Record<UserRole, GovernancePermission[]> = {
     ...EVERYONE,
     ...ELECTORAL_PERMS,
     'election.force_cancel',
+    'election.override',
     'oversight.view',
     'appeal.review',
     'admin.override',

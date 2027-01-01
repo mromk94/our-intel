@@ -66,7 +66,11 @@ const makePrisma = () => {
   moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
   communityAnnouncement: { findMany: jest.fn().mockResolvedValue([]) },
   recallPetition: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-  auditLog: { create: jest.fn() },
+  electionOverride: {
+    findMany: jest.fn().mockResolvedValue([]),
+    create: jest.fn().mockImplementation((d: { data: Record<string, unknown> }) => Promise.resolve({ id: 'ov-1', ...d.data })),
+  },
+  auditLog: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(Object.fromEntries(
       [...Object.keys(p), ...Object.keys(prismaTx)].map((key) => {
@@ -1127,6 +1131,111 @@ describe('ElectionsService — lifecycle', () => {
       recallTallyReady(s, prisma, { RECALL: 5, RETAIN: 5 });
       const out = await s.certify(admin, 'e1') as { recalled: boolean };
       expect(out.recalled).toBe(false);
+    });
+  });
+
+  describe('PROMPT 18 — election overrides (global tier only)', () => {
+    const globalAdmin = { id: 'g-1', role: 'PLATFORM_ADMIN' as const };
+    const certifiedWithCommission = () => ({
+      ...election({ status: 'CERTIFIED', certifiedAt: new Date(NOW - DAY), resultRef: 'OI-RR-1' }),
+      commissions: [
+        { id: 'c1', status: 'ACTIVE', userId: 'u-winner', level: 'ADMIN_AREA',
+          countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
+          termEndsAt: new Date(NOW + 30 * DAY) },
+      ],
+    });
+
+    it('global admin voids a certified election — override recorded, history intact, commission revoked', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(certifiedWithCommission());
+      const out = await s.override(globalAdmin, 'e1', { reason: 'certified on fabricated rolls', policyRef: 'art.xii.sec.4' }) as {
+        overridden: boolean; overrideRef: string; previousStatus: string; revokedCommissionIds: string[];
+      };
+      expect(out.overridden).toBe(true);
+      expect(out.overrideRef).toMatch(/^OI-V-/);
+      expect(out.previousStatus).toBe('CERTIFIED');
+      expect(out.revokedCommissionIds).toEqual(['c1']);
+
+      // The election record is never rewritten — status flips to
+      // OVERRIDDEN; certifiedAt / resultRef / tally are left untouched.
+      const upd = prisma.communityElection.update.mock.calls[0][0];
+      expect(upd.data.status).toBe('OVERRIDDEN');
+      expect(upd.data).not.toHaveProperty('certifiedAt');
+      expect(upd.data).not.toHaveProperty('resultRef');
+      expect(upd.data).not.toHaveProperty('tallySnapshot');
+
+      // The override row is the complete intervention record.
+      const row = prisma.electionOverride.create.mock.calls[0][0].data;
+      expect(row.overrideRef).toBe(out.overrideRef);
+      expect(row.adminId).toBe('g-1');
+      expect(row.reason).toBe('certified on fabricated rolls');
+      expect(row.policyRef).toBe('art.xii.sec.4');
+      expect(row.previousState.status).toBe('CERTIFIED');
+      expect(row.previousState.resultRef).toBe('OI-RR-1');
+      expect(row.newState.status).toBe('OVERRIDDEN');
+      expect(row.newState.revokedCommissionIds).toEqual(['c1']);
+
+      // Minted commissions end through the normal ritual — never a silent delete.
+      expect(prisma.sheriffCommission.update.mock.calls[0][0].data.status).toBe('REVOKED');
+      const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
+      expect(actions).toContain('governance.election_overridden');
+      expect(actions).toContain('governance.commission_ended');
+    });
+
+    it('an open-phase election can be voided too — open challenges close as rejected', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue({
+        ...election({ status: 'VOTING' }), commissions: [],
+      });
+      await s.override(globalAdmin, 'e1', { reason: 'integrity failure', policyRef: 'art.xii.sec.4' });
+      expect(prisma.electionChallenge.updateMany.mock.calls[0][0].data.status).toBe('REJECTED');
+    });
+
+    it('ELECTORAL_ADMIN cannot override — exceptional tier only (service-level check)', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(certifiedWithCommission());
+      await expect(s.override(admin, 'e1', { reason: 'x', policyRef: 'art.xii' }))
+        .rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('ordinary users (incl. commission-holding sheriffs) cannot override', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(certifiedWithCommission());
+      await expect(s.override({ id: 'u-1', role: 'USER' }, 'e1', { reason: 'x', policyRef: 'p' }))
+        .rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('a terminal election cannot be overridden again', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue({ ...election({ status: 'OVERRIDDEN' }), commissions: [] });
+      await expect(s.override(globalAdmin, 'e1', { reason: 'x', policyRef: 'p' }))
+        .rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('the override register lists interventions with admin + election context', async () => {
+      const { s, prisma } = svc();
+      prisma.electionOverride.findMany.mockResolvedValue([{
+        id: 'ov-1', overrideRef: 'OI-V-AB12CD34', action: 'VOID',
+        reason: 'r', policyRef: 'art.xii', previousState: { status: 'CERTIFIED' },
+        newState: { status: 'OVERRIDDEN' }, createdAt: new Date(),
+        admin: { handle: 'super' }, election: { id: 'e1', name: 'x', level: 'COUNTRY', status: 'OVERRIDDEN', kind: 'REGULAR', resultRef: 'OI-RR-1' },
+      }]);
+      const out = await s.listOverrides();
+      expect(out[0].overrideRef).toBe('OI-V-AB12CD34');
+      expect(out[0].admin.handle).toBe('super');
+      expect(out[0].election.status).toBe('OVERRIDDEN');
+    });
+
+    it('governanceAudit scopes the platform audit log to the governance.* slice', async () => {
+      const { s, prisma } = svc();
+      prisma.auditLog.findMany.mockResolvedValue([{
+        id: 'a1', action: 'governance.election_overridden', targetType: 'ELECTION',
+        targetId: 'e1', metadata: {}, createdAt: new Date(), actor: { handle: 'super' },
+      }]);
+      const out = await s.governanceAudit({});
+      expect(prisma.auditLog.findMany.mock.calls[0][0].where.action).toEqual({ startsWith: 'governance.' });
+      expect(out.items[0].actor?.handle).toBe('super');
     });
   });
 });
