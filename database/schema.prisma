@@ -515,6 +515,15 @@ model User {
   rewardHolds           RewardHold[]          @relation("hold_subject")
   holdsDecided          RewardHold[]          @relation("hold_decider")
 
+  // OUR INTEL CONNECT — external-agent identity + delegation.
+  connectAgentsDeveloped  ConnectAgent[]     @relation("connect_agent_developer")
+  connectAgentsStatused   ConnectAgent[]     @relation("connect_agent_status_by")
+  connectConnections      ConnectConnection[]
+  connectActivities       ConnectActivity[]
+  connectTasks            ConnectTask[]
+  connectApprovals        ConnectApproval[]  @relation("connect_approval_user")
+  connectApprovalsDecided ConnectApproval[]  @relation("connect_approval_decider")
+
   @@index([status])
   @@map("users")
 }
@@ -3800,4 +3809,256 @@ model CampaignAward {
   @@unique([campaignId, userId])
   @@index([campaignId, rank])
   @@map("campaign_awards")
+}
+
+// ===========================================================================
+// OUR INTEL CONNECT — delegated external-agent access
+// ===========================================================================
+// An agent is an identity in its own right — it never becomes the user.
+// Authority flows: ConnectAgent → ConnectConnection (the grant, one per
+// user/agent pair) → ConnectPermission rows (the scope set, owner-managed
+// only) → ConnectCredential (hashed bearer tokens — plaintext is shown
+// exactly once at issue, like OrgApiKey/user_sessions).
+
+enum ConnectAgentStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum ConnectAgentType {
+  ASSISTANT
+  AUTOMATION
+  INTEGRATION
+}
+
+enum ConnectConnectionStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REVOKED
+  EXPIRED
+}
+
+enum ConnectCredentialType {
+  ACCESS_TOKEN
+  REFRESH_TOKEN
+  DEVICE_CODE
+}
+
+enum ConnectPermissionLevel {
+  READ
+  WRITE
+  EXECUTE
+}
+
+enum ConnectApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ConnectTaskStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ConnectActivityStatus {
+  SUCCEEDED
+  DENIED
+  FAILED
+}
+
+/// A registered external agent identity — owned by a developer user.
+/// `clientId` is the public identifier agents present later (OAuth/MCP);
+/// it is never a secret.
+model ConnectAgent {
+  id          String             @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  /// Which agent ecosystem it belongs to — 'claude', 'gpt', 'custom', …
+  provider    String             @default("custom")
+  agentType   ConnectAgentType   @default(ASSISTANT) @map("agent_type")
+  /// Public identifier — 'agt_' prefixed, unique, safe to log.
+  clientId    String             @unique @map("client_id")
+  developerId String             @map("developer_id") @db.Uuid
+  status      ConnectAgentStatus @default(ACTIVE)
+  /// Suspension/revocation bookkeeping.
+  statusReason String?           @map("status_reason")
+  statusById   String?           @map("status_by_id") @db.Uuid
+  suspendedAt  DateTime?         @map("suspended_at") @db.Timestamptz
+  revokedAt    DateTime?         @map("revoked_at") @db.Timestamptz
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  developer   User                @relation("connect_agent_developer", fields: [developerId], references: [id], onDelete: Cascade)
+  statusBy    User?               @relation("connect_agent_status_by", fields: [statusById], references: [id], onDelete: SetNull)
+  connections ConnectConnection[]
+  activities  ConnectActivity[]
+  tasks       ConnectTask[]
+  approvals   ConnectApproval[]
+
+  @@index([developerId])
+  @@index([status])
+  @@map("connect_agents")
+}
+
+/// The delegation grant — one live connection per (user, agent) pair.
+/// authorized_scopes is the guard's fast path, derived from the enabled
+/// ConnectPermission rows — the rows are authoritative, this is a cache.
+model ConnectConnection {
+  id               String                   @id @default(uuid()) @db.Uuid
+  userId           String                   @map("user_id") @db.Uuid
+  agentId          String                   @map("agent_id") @db.Uuid
+  status           ConnectConnectionStatus  @default(PENDING)
+  /// Named profile shortcut ('standard','reader','automation') — the
+  /// concrete scopes live on permission rows; the profile is a label.
+  permissionProfile String                  @default("standard") @map("permission_profile")
+  authorizedScopes String[]                 @map("authorized_scopes")
+  connectedAt      DateTime?                @map("connected_at") @db.Timestamptz
+  expiresAt        DateTime?                @map("expires_at") @db.Timestamptz
+  revokedAt        DateTime?                @map("revoked_at") @db.Timestamptz
+  lastActivityAt   DateTime?                @map("last_activity_at") @db.Timestamptz
+  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime                 @updatedAt @map("updated_at") @db.Timestamptz
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent       ConnectAgent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  credentials ConnectCredential[]
+  permissions ConnectPermission[]
+  activities  ConnectActivity[]
+  tasks       ConnectTask[]
+  approvals   ConnectApproval[]
+
+  @@unique([userId, agentId])
+  @@index([agentId])
+  @@index([status])
+  @@map("connect_connections")
+}
+
+/// A hashed delegated bearer credential — sha256 only, like user_sessions.
+/// ACCESS_TOKEN authenticates agent requests; REFRESH_TOKEN rotates pairs
+/// (reuse of a rotated refresh revokes the family — session doctrine);
+/// DEVICE_CODE backs the RFC 8628 flow.
+model ConnectCredential {
+  id             String                 @id @default(uuid()) @db.Uuid
+  connectionId   String                 @map("connection_id") @db.Uuid
+  credentialHash String                 @unique @map("credential_hash") @db.Char(64)
+  credentialType ConnectCredentialType  @map("credential_type")
+  /// Refresh rotation link — reuse detection mirrors user_sessions.
+  replacedById   String?                @map("replaced_by_id") @db.Uuid
+  lastUsedAt     DateTime?              @map("last_used_at") @db.Timestamptz
+  expiresAt      DateTime               @map("expires_at") @db.Timestamptz
+  revokedAt      DateTime?              @map("revoked_at") @db.Timestamptz
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz
+
+  connection ConnectConnection   @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId])
+  @@index([expiresAt])
+  @@map("connect_credentials")
+}
+
+/// One granted capability on a connection — created/updated only by the
+/// owning user (agents can never write this table). enabled=false keeps
+/// the row for audit while removing the scope.
+model ConnectPermission {
+  id               String                  @id @default(uuid()) @db.Uuid
+  connectionId     String                  @map("connection_id") @db.Uuid
+  permissionKey    String                  @map("permission_key")
+  permissionLevel  ConnectPermissionLevel  @default(READ) @map("permission_level")
+  /// EXECUTE-class actions can additionally require per-call approval.
+  approvalRequired Boolean                 @default(false) @map("approval_required")
+  enabled          Boolean                 @default(true)
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime                @updatedAt @map("updated_at") @db.Timestamptz
+
+  connection ConnectConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, permissionKey])
+  @@map("connect_permissions")
+}
+
+/// The agent activity ledger — every agent request that resolves to an
+/// action lands here (denied attempts too). Lean rows, no bodies.
+model ConnectActivity {
+  id              String                 @id @default(uuid()) @db.Uuid
+  userId          String                 @map("user_id") @db.Uuid
+  agentId         String                 @map("agent_id") @db.Uuid
+  connectionId    String?                @map("connection_id") @db.Uuid
+  action          String
+  resourceType    String?                @map("resource_type")
+  resourceId      String?                @map("resource_id") @db.Uuid
+  executionStatus ConnectActivityStatus  @map("execution_status")
+  metadata        Json?                  @db.JsonB
+  ip              String?
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([agentId, createdAt])
+  @@index([connectionId, createdAt])
+  @@map("connect_activities")
+}
+
+/// A unit of delegated background work — scheduled by/for the agent,
+/// owned by the user. Execution hooks land with the orchestration prompt.
+model ConnectTask {
+  id           String            @id @default(uuid()) @db.Uuid
+  userId       String            @map("user_id") @db.Uuid
+  agentId      String            @map("agent_id") @db.Uuid
+  connectionId String?           @map("connection_id") @db.Uuid
+  taskType     String            @map("task_type")
+  taskPayload  Json              @map("task_payload") @db.JsonB
+  status       ConnectTaskStatus @default(QUEUED)
+  attempts     Int               @default(0)
+  scheduledAt  DateTime          @map("scheduled_at") @db.Timestamptz
+  runAt        DateTime?         @map("run_at") @db.Timestamptz
+  completedAt  DateTime?         @map("completed_at") @db.Timestamptz
+  lastError    String?           @map("last_error")
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([status, scheduledAt])
+  @@index([userId, createdAt])
+  @@map("connect_tasks")
+}
+
+/// A human-approval request raised by an agent for an APPROVAL-class
+/// action. Decisions are the user's alone — decidedById records who.
+model ConnectApproval {
+  id              String                @id @default(uuid()) @db.Uuid
+  userId          String                @map("user_id") @db.Uuid
+  agentId         String                @map("agent_id") @db.Uuid
+  connectionId    String?               @map("connection_id") @db.Uuid
+  requestedAction String                @map("requested_action")
+  actionPayload   Json                  @map("action_payload") @db.JsonB
+  reason          String?
+  status          ConnectApprovalStatus @default(PENDING)
+  decidedById     String?               @map("decided_by_id") @db.Uuid
+  approvedAt      DateTime?             @map("approved_at") @db.Timestamptz
+  rejectedAt      DateTime?             @map("rejected_at") @db.Timestamptz
+  expiresAt       DateTime              @map("expires_at") @db.Timestamptz
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+
+  user       User               @relation("connect_approval_user", fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  decidedBy  User?              @relation("connect_approval_decider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([agentId, status])
+  @@index([status, expiresAt])
+  @@map("connect_approvals")
 }

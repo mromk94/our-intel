@@ -1,0 +1,295 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { ConnectPermissionLevel, User } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CredentialsService } from './credentials.service';
+import { CONNECT_SCOPES, isKnownScope, scopeDef } from './scope-registry';
+
+export interface PermissionInput {
+  key: string;
+  level?: ConnectPermissionLevel;
+  approvalRequired?: boolean;
+  enabled?: boolean;
+}
+
+/**
+ * The delegation engine — connections (grants), permissions, scope
+ * checks and the activity ledger.
+ *
+ * Core invariants:
+ *  - One live (user, agent) pair — reconnects revive the same row.
+ *  - Permissions are written by the owning user ONLY. There is no
+ *    code path by which an agent can touch connect_permissions — the
+ *    agent plane has no write route to this service.
+ *  - authorized_scopes is a derived cache of the enabled permission
+ *    keys; permission rows are authoritative.
+ */
+@Injectable()
+export class ConnectionsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly credentials: CredentialsService,
+  ) {}
+
+  /**
+   * Connect an agent to the authed user. Validates the scope set against
+   * the registry, writes permission rows, activates the grant and issues
+   * the first credential pair (plaintext returned once).
+   */
+  async connect(user: User, input: {
+    agentId: string;
+    scopes?: string[];
+    permissionProfile?: string;
+    expiresInDays?: number;
+  }) {
+    const agent = await this.prisma.connectAgent.findUnique({ where: { id: input.agentId } });
+    if (!agent) throw new NotFoundException('Agent not found');
+    if (agent.status !== 'ACTIVE') throw new BadRequestException('Agent is not connectable');
+
+    const scopes = input.scopes?.length ? input.scopes : ['profile:read'];
+    const unknown = scopes.filter((s) => !isKnownScope(s));
+    if (unknown.length) {
+      throw new BadRequestException(`Unknown permission keys: ${unknown.join(', ')}`);
+    }
+    if (input.expiresInDays !== undefined && (input.expiresInDays <= 0 || input.expiresInDays > 365)) {
+      throw new BadRequestException('expiresInDays must be between 1 and 365');
+    }
+
+    const now = new Date();
+    const expiresAt = input.expiresInDays ? new Date(now.getTime() + input.expiresInDays * 86_400_000) : null;
+    const existing = await this.prisma.connectConnection.findUnique({
+      where: { userId_agentId: { userId: user.id, agentId: agent.id } },
+    });
+    if (existing && existing.status === 'SUSPENDED') {
+      throw new BadRequestException('This connection is suspended — resume it first');
+    }
+    if (existing && existing.status === 'ACTIVE') {
+      throw new BadRequestException('Already connected — update permissions instead');
+    }
+
+    const connection = await this.prisma.$transaction(async (tx) => {
+      const conn = existing
+        ? await tx.connectConnection.update({
+            where: { id: existing.id },
+            data: {
+              status: 'ACTIVE',
+              connectedAt: now,
+              expiresAt,
+              revokedAt: null,
+              permissionProfile: input.permissionProfile ?? 'standard',
+              authorizedScopes: scopes,
+            },
+          })
+        : await tx.connectConnection.create({
+            data: {
+              userId: user.id,
+              agentId: agent.id,
+              status: 'ACTIVE',
+              connectedAt: now,
+              expiresAt,
+              permissionProfile: input.permissionProfile ?? 'standard',
+              authorizedScopes: scopes,
+            },
+          });
+      await tx.connectPermission.deleteMany({ where: { connectionId: conn.id } });
+      await tx.connectPermission.createMany({
+        data: scopes.map((key) => ({
+          connectionId: conn.id,
+          permissionKey: key,
+          permissionLevel: scopeDef(key)!.level,
+          approvalRequired: scopeDef(key)!.approvalRequired,
+          enabled: true,
+        })),
+      });
+      // Fresh start — the old credential family is dead.
+      await tx.connectCredential.updateMany({
+        where: { connectionId: conn.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      return conn;
+    });
+
+    const pair = await this.credentials.issuePair(connection.id);
+    await this.audit(user.id, 'connect.connection.established', connection.id, {
+      agentId: agent.id, agentClientId: agent.clientId, scopes,
+      permissionProfile: connection.permissionProfile, expiresAt,
+    });
+    return { connection, credentials: pair };
+  }
+
+  /** The user's own connections — the delegation surface. */
+  listMine(userId: string) {
+    return this.prisma.connectConnection.findMany({
+      where: { userId },
+      include: {
+        agent: {
+          select: { id: true, clientId: true, name: true, provider: true, agentType: true, status: true },
+        },
+        permissions: { orderBy: { permissionKey: 'asc' } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getOwned(user: User, connectionId: string) {
+    const conn = await this.prisma.connectConnection.findUnique({
+      where: { id: connectionId },
+      include: { agent: true, permissions: { orderBy: { permissionKey: 'asc' } } },
+    });
+    if (!conn || conn.userId !== user.id) throw new NotFoundException('Connection not found');
+    return conn;
+  }
+
+  /**
+   * Replace the permission set — owner only, registry-validated,
+   * audited with previous→next. This is the ONLY write path to
+   * connect_permissions.
+   */
+  async updatePermissions(user: User, connectionId: string, permissions: PermissionInput[]) {
+    const conn = await this.getOwned(user, connectionId);
+    if (!permissions.length) throw new BadRequestException('At least one permission is required');
+    for (const p of permissions) {
+      if (!isKnownScope(p.key)) {
+        throw new BadRequestException(`Unknown permission key: ${p.key}`);
+      }
+    }
+    const keys = new Set(permissions.map((p) => p.key));
+    if (keys.size !== permissions.length) {
+      throw new BadRequestException('Duplicate permission keys');
+    }
+    const previous = conn.permissions;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      for (const p of permissions) {
+        const def = scopeDef(p.key)!;
+        await tx.connectPermission.upsert({
+          where: { connectionId_permissionKey: { connectionId, permissionKey: p.key } },
+          create: {
+            connectionId,
+            permissionKey: p.key,
+            permissionLevel: p.level ?? def.level,
+            approvalRequired: p.approvalRequired ?? def.approvalRequired,
+            enabled: p.enabled ?? true,
+          },
+          update: {
+            permissionLevel: p.level ?? def.level,
+            approvalRequired: p.approvalRequired ?? def.approvalRequired,
+            enabled: p.enabled ?? true,
+          },
+        });
+      }
+      // Keys no longer listed are removed entirely — the row IS the grant.
+      await tx.connectPermission.deleteMany({
+        where: { connectionId, permissionKey: { notIn: [...keys] } },
+      });
+      return tx.connectConnection.update({
+        where: { id: connectionId },
+        data: {
+          authorizedScopes: permissions.filter((p) => p.enabled !== false).map((p) => p.key),
+        },
+      });
+    });
+    await this.audit(user.id, 'connect.permissions.updated', connectionId, {
+      previous: previous.map((p) => ({ key: p.permissionKey, enabled: p.enabled })),
+      next: permissions,
+    });
+    return updated;
+  }
+
+  /**
+   * Scope check — the guard + executor's single authority question.
+   * Requires: connection live + scope enabled + in the scope cache.
+   */
+  async checkScope(connectionId: string, scope: string): Promise<boolean> {
+    const conn = await this.prisma.connectConnection.findUnique({
+      where: { id: connectionId },
+      include: { permissions: true },
+    });
+    if (!conn || conn.status !== 'ACTIVE' || conn.revokedAt) return false;
+    if (conn.expiresAt && conn.expiresAt <= new Date()) return false;
+    const perm = conn.permissions.find((p) => p.permissionKey === scope);
+    return Boolean(perm?.enabled && conn.authorizedScopes.includes(scope));
+  }
+
+  /** Whether an action needs per-call human approval on this connection. */
+  async approvalRequired(connectionId: string, scope: string): Promise<boolean> {
+    const perm = await this.prisma.connectPermission.findUnique({
+      where: { connectionId_permissionKey: { connectionId, permissionKey: scope } },
+    });
+    return Boolean(perm?.enabled && perm.approvalRequired);
+  }
+
+  /** Owner revocation — kills the grant and its credential family. */
+  async revoke(user: User, connectionId: string) {
+    const conn = await this.getOwned(user, connectionId);
+    if (conn.status === 'REVOKED') throw new BadRequestException('Connection already revoked');
+    const now = new Date();
+    const updated = await this.prisma.connectConnection.update({
+      where: { id: connectionId },
+      data: { status: 'REVOKED', revokedAt: now },
+    });
+    await this.credentials.revokeFamily(connectionId);
+    await this.audit(user.id, 'connect.connection.revoked', connectionId, {
+      agentId: conn.agentId, previousStatus: conn.status,
+    });
+    return updated;
+  }
+
+  /** Lazy expiry — used by the guard + sweep callers. */
+  async ensureCurrent(connectionId: string): Promise<void> {
+    const conn = await this.prisma.connectConnection.findUnique({ where: { id: connectionId } });
+    if (conn?.status === 'ACTIVE' && conn.expiresAt && conn.expiresAt <= new Date()) {
+      await this.credentials.expireConnection(connectionId);
+    }
+  }
+
+  /** Append an activity row — denied attempts are recorded too. */
+  async recordActivity(input: {
+    userId: string; agentId: string; connectionId?: string;
+    action: string; resourceType?: string; resourceId?: string;
+    executionStatus: 'SUCCEEDED' | 'DENIED' | 'FAILED';
+    metadata?: Record<string, unknown>; ip?: string;
+  }) {
+    return this.prisma.connectActivity.create({
+      data: {
+        userId: input.userId,
+        agentId: input.agentId,
+        connectionId: input.connectionId ?? null,
+        action: input.action,
+        resourceType: input.resourceType ?? null,
+        resourceId: input.resourceId ?? null,
+        executionStatus: input.executionStatus,
+        metadata: (input.metadata ?? null) as never,
+        ip: input.ip ?? null,
+      },
+    });
+  }
+
+  /** Agent-side activity — this connection's rows only. */
+  activityForConnection(connectionId: string, limit = 50) {
+    return this.prisma.connectActivity.findMany({
+      where: { connectionId },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(limit, 200),
+    });
+  }
+
+  /** The user's agent-activity feed — "what did my agents do?" */
+  activityFeed(userId: string, limit = 50) {
+    return this.prisma.connectActivity.findMany({
+      where: { userId },
+      include: { agent: { select: { clientId: true, name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(limit, 200),
+    });
+  }
+
+  private audit(actorId: string, action: string, targetId: string, metadata: Record<string, unknown>) {
+    return this.prisma.auditLog.create({
+      data: { actorId, action, targetType: 'connect_connection', targetId, metadata: metadata as never },
+    });
+  }
+}

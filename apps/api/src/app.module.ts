@@ -44,6 +44,7 @@ import { CommunityModule } from './modules/community/community.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
 import { BriefingModule } from './modules/briefing/briefing.module';
 import { GovernanceModule } from './modules/governance/governance.module';
+import { ConnectModule } from './modules/connect/connect.module';
 
 @Module({
   imports: [
@@ -123,6 +124,7 @@ import { GovernanceModule } from './modules/governance/governance.module';
     TelemetryModule,
     BriefingModule,
     GovernanceModule,
+    ConnectModule,
   ],
   controllers: [AppController],
   providers: [

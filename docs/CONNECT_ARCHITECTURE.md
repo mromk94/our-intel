@@ -1,0 +1,390 @@
+# OUR INTEL CONNECT — Integration Architecture
+
+> Audit of the existing platform + proposed design for delegated
+> external-agent access.
+>
+> **CONNECT-02 shipped** — agent identity + delegation core
+> (migration 54 `connect_delegation`): `ConnectAgent` registry
+> (`agt_*` client ids), `ConnectConnection` grants (one live
+> user↔agent pair, revive-on-reconnect), `ConnectPermission` rows
+> over a closed scope registry (`CONNECT_SCOPES`), `ConnectCredential`
+> sha256-hashed `oi_at_`/`oi_rt_` pairs with refresh rotation +
+> reuse-kill (session doctrine), `ConnectApproval`/`ConnectTask`/
+> `ConnectActivity` ledgers, `AgentTokenGuard` resolving the full
+> authority chain (credential→connection→agent→user) onto
+> `@Public()`+`@UseGuards` agent-plane routes, `/v1/connect` user
+> surface, `/v1/agent` agent plane, `/v1/admin/connect` oversight.
+> Verified live: register → connect → resolve → scope-deny →
+> approve → rotate → reuse-kill → suspend-cascade.
+> Outstanding vs this doc: OAuth/device flows, action executor +
+> catalog, webhooks, MCP transport, admin panel UI.
+
+## 1. Existing architecture assessment
+
+### Stack
+- **Monorepo** — `apps/api` (NestJS 11 + Express), `apps/web` (Next.js
+  App Router), `apps/admin` (Next.js), `apps/mobile` (Flutter),
+  `packages/{api-contracts, shared-types, ui, design-tokens,
+  validation-schemas}`, `database/` (Prisma + Postgres, 53 migrations),
+  Redis + MinIO via docker-compose.
+- **API conventions** — global `api` prefix, URI versioning `v1`;
+  `ApiEnvelope<T>` (`{data, meta}`) / `{error:{code,message,details}}`
+  via `ResponseInterceptor` + `AllExceptionsFilter`; strict
+  `ValidationPipe` (whitelist + forbidNonWhitelisted); cursor
+  pagination for high-volume reads (`@our-intel/api-contracts`);
+  Swagger, helmet, cors, pino.
+
+### Authentication — two credential planes already exist
+1. **User sessions** — `UserSession` rows, `sha256(token)` lookup,
+   `Bearer` resolution in the global `AuthGuard`; refresh rotation
+   (`replacedById`, revoked-family semantics), `UserDevice`, expiry,
+   `lastUsedAt`. `request.user` is attached for every authed route;
+   `@Public()` opts out; public routes still resolve an optional token.
+2. **Commercial Intelligence API keys** — `ApiKeyGuard`
+   (`modules/pro`): `oi_live_`/`oi_test_` keys, `prefix`-indexed sha256
+   compare, `scopes[]` checked per-route via `@RequireScope`, Redis
+   per-minute + daily + org-monthly quota counters, `ApiUsageLog`
+   per-request audit. `pro/data.controller.ts` is the scoped-REST
+   precedent (`/v1/data/intel`, `/geo/summary`, `/incidents`,
+   `/categories/stats`, `/history`).
+
+**No OAuth, no JWT, no device flow exists.** CONNECT must add a third
+credential plane: *delegated agent tokens* — same hash-lookup doctrine.
+
+### Authorization
+- `RolesGuard` + `@Roles(...)` over `UserRole` sets in
+  `common/auth/staff-roles.ts` (STAFF_READ / MODERATION / VERIFICATION /
+  TRUST_SAFETY / GEOGRAPHY / PLATFORM / ELECTORAL + service-level sets).
+- `SUPER_ADMIN` bypasses the guard but is still visible to services.
+- Separate org RBAC (`OrgRole`) for commercial accounts.
+- All business-rule permission checks live **inside services**
+  (ownership, restrictions, visibility, diplomatic gating,
+  verification role, reputation standing) — this is the property that
+  makes delegation safe: an agent acting *as* a user gets every
+  existing check for free if the request arrives with `user` set.
+
+### Business services (agent-action surface)
+intel (reports), evidence, verification, interactions (comments,
+reactions, reposts, bookmarks), incidents, map, geography
+(jurisdiction resolution), media (S3 presign), notifications,
+feed, search, community, collections, messaging, social, pulse,
+briefing, live, ai (triage/assistant), moderation, admin, governance
+(charter/elections/sheriff/commissions/jurisdiction), reputation
+(points/ranks/badges/boards/campaigns/integrity/archive), users,
+analytics, telemetry, pro.
+
+### Events, workers, scheduling
+- **Transactional outbox is the event backbone** — `OutboxEvent`
+  rows written in the same tx as state changes;
+  `OutboxRelayService` polls every 1s, dispatches to typed handlers
+  (notification fan-out + realtime emits), retries to `MAX_ATTEMPTS`,
+  `dead_letter` marking. Event vocabulary already covers intel,
+  incidents, social, moderation, governance, reputation.
+- **BullMQ** is a declared dependency; `MEDIA_QUEUE` producer exists
+  in the media module. **No `new Worker` consumer found in-repo** —
+  media processing is either external or pending (assumption A4).
+- **In-process schedulers** — `briefing.scheduler`, `governance/
+  sweep.service`, analytics rollups, hold/milestone sweeps — all
+  `setInterval` loops inside the API process.
+
+### Realtime
+`RealtimeGateway` (socket.io) authenticates via session token,
+rooms by report/broadcast/incident/conversation; relay emits through
+`RealtimeService`. Agents do not need sockets — webhooks cover them.
+
+### Media
+`StorageService` — S3-compatible presigned PUT only (MinIO dev / R2
+prod), multipart resume, post-upload `headObject` verification,
+public CDN URLs. `media.controller` signs uploads; `media-policy`
+validates type/size. Agents upload via the same presign path.
+
+### Audit
+`AuditLog` (`actorId, action, targetType/Id, metadata, ip`, indexed
+by action+time) — every sensitive subsystem already writes here.
+
+### Admin
+`apps/admin` panel — role-gated sections (shell + `lib/auth` role
+groups + `components/ui` kit); `/reputation` console is the template
+for a CONNECT oversight section.
+
+## 2. Proposed integration architecture
+
+CONNECT is **one NestJS module** (`modules/connect`) plus thin
+surfaces elsewhere. It introduces a third credential plane and reuses
+everything else:
+
+```
+external agent ── OAuth/device ──▶ connect/oauth.controller  (issue)
+                ── REST ─────────▶ connect/agent.controller  (act)
+                ── MCP ──────────▶ connect/mcp.controller    (act)
+                                    │
+              AgentTokenGuard → DelegationEngine → ActionExecutor
+                                    │            │
+                          ConnectGrant scopes    existing services
+                                    │            (user = delegating user)
+                                    ▼
+                 ConnectActionRequest (approval)  AuditLog + AgentActivity
+                                    │
+                          webhooks ◀── outbox fan-out → WebhookDelivery (queue)
+```
+
+**Principles enforced structurally**
+- No new credential is ever a password — tokens are random strings,
+  stored sha256 only, `oi_at_`/`oi_rt_` prefixed like `oi_live_`.
+- `AgentTokenGuard` resolves token → grant → **loads the real user**
+  into `request.user` + sets `request.agent = {agentId, grantId,
+  scopes}`. Services see a normal user request; every existing
+  ownership/visibility/restriction/standing check applies unchanged.
+- **Double authorization** — a route passes iff (a) grant covers the
+  action scope AND (b) the delegating user could perform it. Agents
+  can never exceed their user's authority: there is no
+  `SUPER_ADMIN`-style bypass for the agent plane.
+- Mutations route through a bounded **action catalog** — a scope-to-
+  service-call registry — not arbitrary endpoint access. Read scopes
+  can map to existing public/user endpoints; writes go only through
+  catalog entries that wrap specific service methods.
+- Every agent mutation stamps `via:` agent metadata into `AuditLog`
+  and writes an `AgentActivity` row — the user can always answer
+  "what did my agent do?"
+
+### Components
+1. **OAuth authorization service** — OAuth 2.1 auth-code + PKCE.
+   `/v1/oauth/authorize` (consent in web app), `/oauth/token`,
+   `/oauth/introspect`, `/oauth/revoke`. Access tokens short-lived;
+   refresh rotates (reuse the session-family pattern).
+2. **Device authorization service** — RFC 8628:
+   `/oauth/device/code` issues `device_code`+`user_code`; user enters
+   the code on `/connect/authorize-device`; agent polls `/oauth/token`
+   (`urn:ietf:params:oauth:grant-type:device_code`).
+3. **Agent identity management** — `ConnectAgent` registered by a
+   developer user (org support later): name, description,
+   `client_id` (`oi_agent_` prefix), hashed secret, redirect URIs,
+   status, per-agent rate/quota — same mint/store/revoke discipline
+   as `OrgApiKey`.
+4. **Delegated permission engine** — `ConnectGrant`
+   (user↔agent, `scopes[]`, expiry, revokedAt) + a scope registry
+   (`common/connect/scopes.ts`) mapping `SCOPE → {actions, reads,
+   approvalClass}` — the single source of truth both guard and
+   catalog enforce.
+5. **Agent action execution service** — `ActionExecutor`: resolves
+   action → scope → approval class → calls the *existing* service
+   method with the delegating user — never a parallel write path.
+   Idempotency: `actionId`/`Idempotency-Key` header → dedupe.
+6. **Human approval workflow** — consent grant (scopes) is the base
+   authorization; `APPROVAL`-class actions create
+   `AgentActionRequest` (PENDING→APPROVED/REJECTED/EXPIRED) + notify
+   the user via existing notifications; agent polls/webhooks get the
+   decision.
+7. **Background task orchestration** — `AgentTask` rows for
+   multi-step/scheduled work (e.g. "monitor area, draft report");
+   executed by a BullMQ `connect` queue + `ConnectWorker` — this is
+   also where the missing media-worker pattern gets its template.
+8. **Webhook/event subscriptions** — `WebhookSubscription`
+   (grantId, `eventTypes[]` from the outbox vocabulary, url, secret);
+   outbox relay gains a fan-out that enqueues `WebhookDelivery`
+   (HMAC-SHA256 signature header, retry/backoff, dead-letter). One
+   code path, no parallel event bus.
+9. **Agent activity & audit** — `AgentActivity` per-request log
+   (like `ApiUsageLog` + action semantics: action, scope, target,
+   status, ms, approvalId?) + `AuditLog` entries `connect.*` for
+   lifecycle events + per-action ledger rows the user can list.
+10. **REST API** — two surfaces (see §4).
+11. **MCP server** — streamable-HTTP transport at
+    `POST /v1/connect/mcp` inside apps/api (one new dep:
+    `@modelcontextprotocol/sdk` — the only new framework). Tools are
+    generated from the action catalog — no second business layer:
+    `tools/list` enumerates granted actions, `tools/call` funnels
+    through `ActionExecutor` identically to REST.
+
+## 3. Database changes (migration 54)
+
+New models (naming follows existing snake_case maps):
+
+```prisma
+model ConnectAgent {         // registered external agent identity
+  id, ownerUserId, name, description?, clientId @unique,   // oi_agent_…
+  clientSecretHash, redirectUris String[], status          // ACTIVE|SUSPENDED|REVOKED
+  ratePerMin, dailyQuota, createdAt, revokedAt, ...
+}
+model ConnectGrant {         // user delegation
+  id, agentId, userId, scopes String[], status             // ACTIVE|REVOKED|EXPIRED
+  grantedAt, expiresAt?, revokedAt?, lastUsedAt?,
+  @@unique([agentId, userId])   // one live grant per pair
+}
+model ConnectAuthCode {      // OAuth auth codes — short-lived, single-use
+  id, grantId, agentId, userId, codeHash @unique, scopes,
+  redirectUri, codeChallenge, codeChallengeMethod, expiresAt, consumedAt?
+}
+model ConnectToken {         // hashed bearer + refresh rotation
+  id, grantId, accessTokenHash @unique, refreshTokenHash? @unique,
+  scopes String[], expiresAt, refreshExpiresAt?, revokedAt?, replacedById?
+}
+model ConnectDeviceCode {    // RFC 8628
+  id, agentId, deviceCodeHash @unique, userCode @unique,
+  status PENDING|APPROVED|DENIED|EXPIRED, userId?, expiresAt, pollIntervalSec
+}
+model AgentActionRequest {   // human approval workflow
+  id, grantId, agentId, userId, action, payload Json, reason?,
+  status PENDING|APPROVED|REJECTED|EXPIRED|EXECUTED|FAILED,
+  decidedById?, decidedAt?, resultIdempotencyKey @unique, result Json?
+}
+model AgentTask {            // background orchestration unit
+  id, grantId, agentId, kind, payload Json,
+  status QUEUED|RUNNING|COMPLETED|FAILED|CANCELLED,
+  attempts, runAt, lastError, createdAt, completedAt
+}
+model WebhookSubscription {  // per-grant event push
+  id, grantId, url, secretHash, eventTypes String[],
+  status ACTIVE|PAUSED|DISABLED, consecutiveFailures, createdAt
+}
+model WebhookDelivery {      // at-least-once, retryable
+  id, subscriptionId, outboxEventId, payload Json, status
+  QUEUED|DELIVERED|FAILED|DEAD, attempts, lastError, deliveredAt?
+}
+model AgentActivity {        // request-level agent ledger
+  id, agentId, grantId, userId, action, scope, targetType?, targetId?,
+  statusCode, ms, ip?, createdAt
+  @@index([userId, createdAt]); @@index([agentId, createdAt])
+}
+```
+
+## 4. API endpoint inventory
+
+**User-facing management (`/v1/connect`, session auth):**
+- `GET /agents` — agents I authorized / agents I own
+- `POST /agents` + `PATCH/DELETE /agents/:id` — developer registry
+- `GET /grants`, `POST /grants/:id/revoke` — my delegations
+- `GET /actions?status=pending` + `POST /actions/:id/decide` — approvals
+- `GET /activity` — my agent activity feed
+- `POST /webhooks`, `DELETE /webhooks/:id`, `POST /webhooks/:id/test`
+
+**OAuth (`/v1/oauth`, mixed auth):**
+- `GET /authorize` (web consent handoff), `POST /token`,
+  `POST /introspect`, `POST /revoke`, `POST /device/code`,
+  `GET /device/approve` (user enters user_code)
+
+**Agent plane (`/v1/agent`, `AgentTokenGuard`):**
+- `GET /me` — grant + scopes + delegating-user public identity
+- `POST /actions/:action` — execute a catalog action
+- `GET /actions`, `GET /actions/:id` — pending/result polling
+- `GET /tasks` + `POST /tasks` — orchestrated work
+- Read routes: mirror of the user's permitted read surface via
+  read-scopes (initial set: `intel:read`, `map:read`, `feed:read`,
+  `notifications:read`, `search:read`) — reuse existing services.
+- `POST /mcp` — MCP streamable-HTTP endpoint (JSON-RPC)
+
+**Admin (`/v1/admin/connect`):** agent registry, suspension,
+grant revocation, activity/audit, webhook health — PLATFORM tier
+writes, STAFF_READ reads, `connect.*` audit actions.
+
+## 5. Service/module structure
+
+```
+apps/api/src/modules/connect/
+  connect.module.ts
+  oauth.service.ts            // code exchange, token mint/rotate/revoke
+  oauth.controller.ts         // authorize/token/introspect/revoke/device
+  agent-token.guard.ts        // Bearer oi_at_ → grant + user + scopes
+  delegation.service.ts       // grant CRUD + scope resolution
+  scope-registry.ts           // scope → actions/reads/approval map
+  action-executor.service.ts  // catalog dispatch into existing services
+  action-catalog.ts           // action definitions + service bindings
+  approval.service.ts         // AgentActionRequest lifecycle + notify
+  tasks.service.ts            // AgentTask + BullMQ connect queue
+  webhook.service.ts          // subscriptions + delivery + signing
+  agent.controller.ts         // agent plane routes
+  mcp.controller.ts           // MCP transport → ActionExecutor
+  admin.controller.ts         // oversight
+apps/web/app/(app)/connect/   // consent screen, device entry,
+                              // my agents + activity, approvals
+apps/admin/app/(panel)/connect/  // oversight section
+```
+
+## 6. Security architecture
+
+- **Credentials** — all secrets sha256-stored, single-show plaintext,
+  `oi_agent_`/`oi_at_`/`oi_rt_` prefixes; PKCE required for public
+  clients; `client_secret` only for confidential clients.
+- **Dual-authority** — scope check (grant) + user-authority check
+  (existing service). An agent for `USER` can never reach staff paths.
+- **Bounded surface** — actions are an explicit registry; unknown
+  actions 400; `forbidNonWhitelisted` DTOs apply unchanged.
+- **Rate/quota** — Redis counters per token (reuse the ApiKeyGuard
+  counter pattern): per-minute, per-day, per-agent ceilings +
+  per-action-class caps for write scopes.
+- **Approval classes** — `CONSENT` (grant covers it: reads, drafts,
+  bookmarks) vs `APPROVAL` (visible-world writes: publish, validate,
+  corroborate, comment — pending until the user approves, or
+  optionally "auto-approve low-risk" per grant flag). Reputation-
+  priced actions always run the normal ledger path — the integrity
+  engine already guards automation abuse (hold/flags apply to
+  agent-authored contributions identically).
+- **Revocation** — grant revoke → token family dead at next lookup;
+  webhook secrets rotatable; approvals expire.
+- **Webhooks** — HMAC-SHA256 `X-Intel-Signature` over the payload;
+  secret shown once; delivery retry with backoff → DEAD → webhook
+  auto-PAUSED after N consecutive failures.
+- **Audit** — `AuditLog` for grant/token/approval/registry changes;
+  `AgentActivity` per request; `connect.*` action namespace.
+- **Non-bypass guarantee** — `ActionExecutor` calls service methods
+  with `{user}` identical to an HTTP call; it is the ONLY agent→domain
+  path. Agents never receive sockets, sessions, passwords, other
+  users' private data, or staff endpoints.
+
+## 7. Implementation dependencies
+
+- `@modelcontextprotocol/sdk` (npm) — **the only new dependency**;
+  everything else (bullmq, ioredis, S3, socket.io) is already in-tree.
+- Existing hooks reused: `outboxEvent` writes (agent actions emit
+  the same domain events), `AuditLog`, Redis counters, presign flow,
+  `ResponseInterceptor` envelope, cursor pagination.
+- Web: consent + approvals pages in `apps/web`; admin: new panel
+  section; contracts: scope/action types in `api-contracts`.
+
+## 8. Integration risks
+
+| Risk | Mitigation |
+|---|---|
+| Agent actions priced by the reputation ledger enable farming | contributions through agents carry `viaAgentId` metadata; integrity engine already gates (holds/flags); optionally exempt agent-authored rows from streak/multiplier eligibility — decision D4 |
+| `ActionExecutor` drift — services grow params agents shouldn't set | catalog whitelist-maps payloads per action; no pass-through of raw request bodies |
+| BullMQ consumer process — none found in-repo | CONNECT ships `ConnectWorker` as an explicit nest worker entry (`main-worker.ts`) or inside-process worker; confirm dev/prod topology (A4) |
+| Token/table growth — `AgentActivity` per-request | same discipline as `ApiUsageLog` (lean rows, indexed windows) |
+| MCP transport in-process vs separate | start with `POST /connect/mcp` in apps/api; extract later if load demands |
+| Consent screen is a new privileged UI surface | reuse web app auth + CSRF-safe POST flow; authorize endpoint only issues codes for session-authed users |
+| Grant scope creep | scope registry is the single enumeration; admin surface reviews grants |
+| Back-compat | zero changes to existing routes/services signatures required — all additive |
+
+## 9. Recommended implementation order
+
+1. **Schema (migration 54)** + `ConnectAgent` registry + developer CRUD
+2. **Delegation core** — `ConnectGrant`, scope registry, OAuth
+   auth-code+PKCE + device flow, consent screen (web)
+3. **`AgentTokenGuard` + `ActionExecutor`** with a small read-first
+   catalog + one write action (report draft) proving the pipeline
+4. **Approval workflow** + notifications + `AgentActivity`
+5. **REST agent plane** — full action catalog + management API
+6. **Webhooks** — outbox fan-out + delivery worker (BullMQ `connect`
+   queue + `ConnectWorker`)
+7. **MCP transport** — tools generated from the catalog
+8. **Admin oversight** — `/admin/connect` + web "My agents" UX polish
+9. Audit/hardening pass mirroring P17's shape (adversarial specs:
+   forged scopes, token replay, revoked-grant race, approval bypass)
+
+## Assumptions requiring confirmation
+
+- **A1.** Agent credentials are registered per *developer user* (orgs
+  later), not under the existing `Organization`/`OrgApiKey` commercial
+  plane — confirmed?
+- **A2.** MCP transport lives inside `apps/api` (`POST /v1/connect/mcp`
+  streamable-HTTP) rather than a separate service — confirmed?
+- **A3.** Approval classes: CONSENT covers reads + drafts + bookmarks;
+  APPROVAL gates publish/validate/corroborate/comment — confirm the
+  boundary (or make publish auto-approve per-grant flag).
+- **A4.** No BullMQ `Worker` exists in-repo (media queue producer
+  only) — is a worker process already deployed elsewhere, or should
+  CONNECT introduce the first one?
+- **A5.** Reputation pricing for agent-authored contributions: same
+  pricing with `viaAgent` metadata (recommended — integrity engine
+  already covers abuse) vs discounted/exempt?
+- **A6.** CONNECT is an authorization *issuer* only — OUR INTEL does
+  not consume third-party IdPs for user login (unchanged).
