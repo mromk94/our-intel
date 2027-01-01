@@ -7,6 +7,7 @@ import '../app/api.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
+import '../design_system/plain.dart';
 import '../design_system/tokens.dart';
 
 String _relTime(String? iso) {
@@ -134,8 +135,12 @@ class _SearchScreenState extends State<SearchScreen> {
                   ActionChip(
                     avatar: const Icon(Icons.trending_up, size: 16),
                     label: Text(t['topic'] as String? ?? 'General'),
-                    onPressed: () =>
-                        _go(context, t['topic'] as String? ?? ''),
+                    onPressed: () => context.push(AppRoutes.topic(
+                          (t['topic'] as String?) ?? 'Topic',
+                          categoryId: t['categoryId'] as String?,
+                          adminAreaId: t['areaId'] as String?,
+                          countryId: t['countryId'] as String?,
+                        )),
                   ),
               ],
             ),
@@ -817,8 +822,12 @@ class _TrendsScreenState extends State<TrendsScreen> {
                     ),
                     trailing: Text('${t['freshReports']}↑',
                         style: AppTypography.statSmall),
-                    onTap: () => context.push(
-                        AppRoutes.searchResults(t['topic'] as String? ?? '')),
+                    onTap: () => context.push(AppRoutes.topic(
+                      (t['topic'] as String?) ?? 'Topic',
+                      categoryId: t['categoryId'] as String?,
+                      adminAreaId: t['areaId'] as String?,
+                      countryId: t['countryId'] as String?,
+                    )),
                   );
                 }),
             const Divider(height: AppSpacing.s6),
@@ -1567,6 +1576,147 @@ class _AiBubble extends StatelessWidget {
                   style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11)),
             ),
         ]),
+      ),
+    );
+  }
+}
+
+/// Topic reports — the stories behind a trend. A trend chip carries
+/// categoryId + geo ids so this lists real reports, not a text search.
+class TopicReportsScreen extends StatefulWidget {
+  const TopicReportsScreen({
+    super.key,
+    required this.name,
+    this.categoryId,
+    this.adminAreaId,
+    this.countryId,
+  });
+
+  final String name;
+  final String? categoryId;
+  final String? adminAreaId;
+  final String? countryId;
+
+  @override
+  State<TopicReportsScreen> createState() => _TopicReportsScreenState();
+}
+
+class _TopicReportsScreenState extends State<TopicReportsScreen> {
+  final List<Map<String, dynamic>> _items = [];
+  String? _cursor;
+  bool _loading = true;
+  String? _error;
+
+  String get _path {
+    final p = <String, String>{'sort': 'new', 'limit': '20'};
+    if (widget.categoryId != null) p['categoryId'] = widget.categoryId!;
+    if (widget.adminAreaId != null) p['adminAreaId'] = widget.adminAreaId!;
+    if (widget.countryId != null) p['countryId'] = widget.countryId!;
+    if (_cursor != null) p['cursor'] = _cursor!;
+    return '/v1/feed/global?${p.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool more = false}) async {
+    final r = await AuthState.instance.call('GET', _path);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (r.ok) {
+        final data = r.data as Map<String, dynamic>;
+        if (!more) _items.clear();
+        final seen = _items.map((i) => i['id']).toSet();
+        _items.addAll(((data['items'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>()
+            .where((i) => seen.add(i['id'])));
+        _cursor = data['meta']?['nextCursor'] as String?;
+      } else {
+        _error = Plain.friendlyError(r.error,
+            fallback: "Couldn't load these reports.");
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScreenScaffold(
+      title: widget.name,
+      child: ListView(
+        padding: const EdgeInsets.all(AppSpacing.s5),
+        children: [
+          if (_items.isEmpty && _loading)
+            const Padding(
+              padding: EdgeInsets.all(AppSpacing.s6),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_items.isEmpty && _error != null)
+            EmptyView(
+              icon: Icons.cloud_off_outlined,
+              title: 'No connection',
+              body: _error!,
+            )
+          else if (_items.isEmpty)
+            const EmptyView(
+              icon: Icons.article_outlined,
+              title: 'Nothing here yet',
+              body: 'No public reports match this topic right now.',
+            )
+          else
+            for (final c in _items)
+              Builder(builder: (context) {
+                final country = c['country'] as Map? ?? {};
+                final area = c['adminArea'] as Map? ?? {};
+                final locality = c['locality'] as Map? ?? {};
+                final category = c['category'] as Map? ?? {};
+                final author = c['author'] as Map?;
+                final stats = c['stats'] as Map? ?? c['_count'] as Map? ?? {};
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+                  child: IntelCard(
+                    locationHeader: LocationHeader(
+                      countryCode: (country['iso2'] ?? 'UN') as String,
+                      country: (country['name'] ?? 'Unknown') as String,
+                      region: area['name'] as String?,
+                      locality: locality['name'] as String?,
+                      categoryLabel: category['label'] as String?,
+                      categoryKey: category['key'] as String?,
+                    ),
+                    author: author == null
+                        ? null
+                        : ((author['profile'] as Map?)?['displayName']
+                                as String?) ??
+                            '@${author['handle']}',
+                    relativeTime:
+                        _relTime((c['publishedAt'] ?? c['createdAt']) as String?),
+                    title: c['title'] as String?,
+                    description: (c['description'] ?? '') as String,
+                    verificationStatus:
+                        (c['verificationStatus'] as String?)?.toLowerCase(),
+                    incidentStatus:
+                        (c['incidentStatus'] as String?)?.toLowerCase(),
+                    stats:
+                        '✓ ${stats['confirmations'] ?? 0} confirmations · 💬 ${stats['comments'] ?? 0}',
+                    onTap: () =>
+                        context.push(AppRoutes.intel(c['id'] as String)),
+                  ),
+                );
+              }),
+          if (_cursor != null && !_loading)
+            Center(
+              child: TextButton(
+                onPressed: () {
+                  setState(() => _loading = true);
+                  _load(more: true);
+                },
+                child: const Text('Load more'),
+              ),
+            ),
+        ],
       ),
     );
   }

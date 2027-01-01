@@ -113,7 +113,9 @@ export default function BriefingPage() {
   const [data, setData] = useState<Briefing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [signedIn] = useState(() => !!getToken());
+  // Post-mount gate — reading getToken() during render diverges SSR/client.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!getToken()), []);
 
   const [prefs, setPrefs] = useState<BriefingPrefs | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);

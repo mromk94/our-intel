@@ -42,6 +42,13 @@ abstract final class AppRoutes {
   static const search = '/search';
   static String searchResults(String q) => '/search/results?q=${Uri.encodeQueryComponent(q)}';
   static const trends = '/trends';
+  static String topic(String name, {String? categoryId, String? adminAreaId, String? countryId}) {
+    final p = <String, String>{'name': name};
+    if (categoryId != null) p['categoryId'] = categoryId;
+    if (adminAreaId != null) p['adminAreaId'] = adminAreaId;
+    if (countryId != null) p['countryId'] = countryId;
+    return '/topic?${p.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
+  }
   static const missions = '/missions';
   static const watchlist = '/watchlist';
   static const live = '/live';
@@ -141,6 +148,15 @@ final appRouter = GoRouter(
       pageBuilder: (_, s) => _oiPage(SearchResultsScreen(query: s.uri.queryParameters['q'] ?? '')),
     ),
     GoRoute(path: AppRoutes.trends, pageBuilder: (_, __) => _oiPage(const TrendsScreen())),
+    GoRoute(
+      path: '/topic',
+      pageBuilder: (_, s) => _oiPage(TopicReportsScreen(
+        name: s.uri.queryParameters['name'] ?? 'Topic',
+        categoryId: s.uri.queryParameters['categoryId'],
+        adminAreaId: s.uri.queryParameters['adminAreaId'],
+        countryId: s.uri.queryParameters['countryId'],
+      )),
+    ),
     GoRoute(path: AppRoutes.missions, pageBuilder: (_, __) => _oiPage(const MissionsScreen())),
     GoRoute(path: AppRoutes.watchlist, pageBuilder: (_, __) => _oiPage(const WatchlistScreen())),
     GoRoute(path: AppRoutes.live, pageBuilder: (_, __) => _oiPage(const LiveDiscoveryScreen())),

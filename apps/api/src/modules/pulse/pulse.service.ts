@@ -276,7 +276,10 @@ export class PulseService {
     const rows = await this.prisma.$queryRaw<Array<{
       category_key: string | null;
       category_label: string | null;
+      category_id: string | null;
+      country_id: string | null;
       country_iso2: string | null;
+      area_id: string | null;
       area_name: string | null;
       cell_lng: number;
       cell_lat: number;
@@ -296,8 +299,11 @@ export class PulseService {
       FROM (
         SELECT
           COALESCE(c.key, 'general') AS category_key,
-          c.label AS category_label,
+          MAX(c.label) AS category_label,
+          MAX(c.id::text)::uuid AS category_id,
+          co.id AS country_id,
           co.iso2 AS country_iso2,
+          a.id AS area_id,
           a.name AS area_name,
           ST_X(ST_SnapToGrid(s.public_location::geometry, 1.0)) AS cell_lng,
           ST_Y(ST_SnapToGrid(s.public_location::geometry, 1.0)) AS cell_lat,
@@ -318,7 +324,7 @@ export class PulseService {
           AND s.published_at >= now() - interval '7 days'
           AND s.public_location IS NOT NULL
           ${scopeFrag}
-        GROUP BY 1, 2, 3, 4, 5, 6
+        GROUP BY 1, 4, 5, 6, 7, 8, 9
       ) t
       WHERE t.reports > 0
       ORDER BY score DESC
@@ -329,6 +335,9 @@ export class PulseService {
       items: rows.map((r) => ({
         topic: r.category_label ?? 'General',
         categoryKey: r.category_key,
+        categoryId: r.category_id,
+        countryId: r.country_id,
+        areaId: r.area_id,
         country: r.country_iso2,
         area: r.area_name,
         center: { lng: r.cell_lng, lat: r.cell_lat },

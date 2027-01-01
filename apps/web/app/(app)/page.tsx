@@ -55,7 +55,7 @@ interface FeedCard {
   viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean };
 }
 
-interface TrendItem { topic: string; reports: number; confirmations: number; freshReports: number }
+interface TrendItem { topic: string; reports: number; confirmations: number; freshReports: number; categoryId: string | null; countryId: string | null; areaId: string | null }
 interface PulseChild { type: string; id: string; name: string; iso2?: string; reports: number }
 interface Me { handle: string; profile?: { displayName?: string; avatarUrl?: string } }
 
@@ -106,8 +106,11 @@ function feedCacheKey(seg: string, sort: string) { return `oi-feed:${seg}:${sort
  */
 export default function HomePage() {
   const router = useRouter();
-  const [segment, setSegmentRaw] = useState<(typeof SEGMENTS)[number]['key']>(() => getPrefs().feed.defaultSegment);
-  const [sort, setSortRaw] = useState<'ranked' | 'new'>(() => getPrefs().feed.defaultSort);
+  // Server-safe defaults — reading getPrefs() in an initializer diverges
+  // SSR/client (localStorage doesn't exist on the server). The post-mount
+  // effect below applies stored prefs; user choices win via prefsTouched.
+  const [segment, setSegmentRaw] = useState<(typeof SEGMENTS)[number]['key']>('for-you');
+  const [sort, setSortRaw] = useState<'ranked' | 'new'>('ranked');
   const setSegment = useCallback((s: (typeof SEGMENTS)[number]['key']) => { prefsTouched.current = true; setSegmentRaw(s); }, []);
   const setSort = useCallback((s: 'ranked' | 'new') => { prefsTouched.current = true; setSortRaw(s); }, []);
   const prefs = usePrefs();
@@ -431,14 +434,14 @@ export default function HomePage() {
       {prefs.shortcuts.length > 0 && (
         <nav className="oi-pins" aria-label="Pinned shortcuts">
           {prefs.shortcuts.map((s) => s.href === '/around' ? (
-            <Menu key={s.label} label={`${s.label} options`}
+            <Menu key={`${s.href}:${s.label}`} label={`${s.label} options`}
               trigger={<><IPin size={12} /> {s.label} <span className="oi-menu__caret"><IChevronRight size={11} /></span></>}
               items={[
                 { label: 'Around You', hint: 'Explore near any place', icon: <IAround size={14} />, onSelect: () => router.push('/around') },
                 { label: 'My area', hint: 'Your neighbourhood, at a glance', icon: <IPin size={14} />, onSelect: () => router.push('/around?mode=NEIGHBOURHOOD') },
               ]} />
           ) : (
-            <Link key={s.label} href={s.href}><IPin size={12} /> {s.label}</Link>
+            <Link key={`${s.href}:${s.label}`} href={s.href}><IPin size={12} /> {s.label}</Link>
           ))}
         </nav>
       )}
@@ -462,7 +465,13 @@ export default function HomePage() {
             <button
               key={`${t.topic}-${i}`}
               className="oi-strip__card oi-strip__card--accent"
-              onClick={() => router.push(`/search/results?q=${encodeURIComponent(t.topic)}`)}
+              onClick={() => {
+                const p = new URLSearchParams();
+                if (t.areaId) p.set('adminAreaId', t.areaId);
+                else if (t.countryId) p.set('countryId', t.countryId);
+                if (t.categoryId) p.set('categoryId', t.categoryId);
+                router.push(`/trends${p.size ? `?${p}` : ''}`);
+              }}
             >
               <span className="oi-strip__kicker">Topic</span>
               <span className="oi-strip__title">{t.topic}</span>

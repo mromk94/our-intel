@@ -1,12 +1,14 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { EmptyState, FilterChip, StatCard } from '@our-intel/ui';
+import { Button, EmptyState, FilterChip, SkeletonCard, StatCard, VerificationBadge } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { ILive } from '../../../components/icons';
-import { IAlert, IArrowUp, IGlobe, inlineIcon } from '../../../components/icons';
+import { IAlert, IArrowUp, IChevronRight, IFeed, IGlobe, inlineIcon } from '../../../components/icons';
+import type { VerificationStatus } from '@our-intel/shared-types';
 
 interface Scope {
   level: 'global' | 'country' | 'adminArea' | 'locality';
@@ -32,6 +34,9 @@ interface PulseData {
 interface TrendItem {
   topic: string;
   categoryKey: string | null;
+  categoryId: string | null;
+  countryId: string | null;
+  areaId: string | null;
   country: string | null;
   area: string | null;
   reports: number;
@@ -52,6 +57,20 @@ interface SummaryData {
   limitations: string[];
 }
 
+interface FeedReport {
+  id: string;
+  publicRef: string;
+  title: string;
+  verificationStatus: VerificationStatus | null;
+  publishedAt: string | null;
+  createdAt: string;
+  category?: { key: string; label: string } | null;
+  country?: { iso2: string; name: string } | null;
+  adminArea?: { name: string } | null;
+  locality?: { name: string } | null;
+  _count?: { confirmations: number; comments: number };
+}
+
 const WINDOWS = [
   { key: 24, label: '24h' },
   { key: 72, label: '3d' },
@@ -69,17 +88,19 @@ const flagEmoji = (iso2?: string | null) =>
 function TrendsPageInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const [scope, setScope] = useState<{ countryId?: string; adminAreaId?: string; localityId?: string }>(() => ({
-    countryId: params.get('countryId') ?? undefined,
-    adminAreaId: params.get('adminAreaId') ?? undefined,
-    localityId: params.get('localityId') ?? undefined,
-  }));
+  const [scope, setScope] = useState<{ countryId?: string; adminAreaId?: string; localityId?: string }>({});
   const [windowHours, setWindowHours] = useState(24);
   const [pulse, setPulse] = useState<PulseData | null>(null);
   const [trends, setTrends] = useState<TrendItem[]>([]);
   const [summary, setSummary] = useState<SummaryData | null>(null);
   const [showSummary, setShowSummary] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [reports, setReports] = useState<FeedReport[]>([]);
+  const [reportsCursor, setReportsCursor] = useState<string | null>(null);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  const [showAllTrends, setShowAllTrends] = useState(false);
+  const reportsRef = useRef<HTMLElement | null>(null);
 
   const scopeParams = useCallback((s: typeof scope) => {
     const p = new URLSearchParams();
@@ -105,6 +126,37 @@ function TrendsPageInner() {
   }, [scope, windowHours, scopeParams]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const activeTrend = trends.find((t) => t.categoryId != null && t.categoryId === categoryId) ?? null;
+
+  const loadReports = useCallback(async (cursor?: string | null) => {
+    setReportsLoading(true);
+    const p = scopeParams(scope);
+    p.set('sort', 'new');
+    p.set('limit', '8');
+    if (categoryId) p.set('categoryId', categoryId);
+    if (cursor) p.set('cursor', cursor);
+    const res = await api.get<{ items: FeedReport[]; meta?: { nextCursor?: string | null } }>(`/v1/feed/global?${p}`);
+    setReportsLoading(false);
+    if (res.ok && res.data) {
+      setReports((prev) => (cursor ? [...prev, ...res.data!.items] : res.data!.items));
+      setReportsCursor(res.data.meta?.nextCursor ?? null);
+    }
+  }, [scope, scopeParams, categoryId]);
+
+  useEffect(() => { void loadReports(); }, [loadReports]);
+
+  // Deep-link params land post-mount (useSearchParams in an initializer is a
+  // hydration mismatch — same class of bug as ?mode= on /around).
+  useEffect(() => {
+    const cid = params.get('categoryId');
+    if (cid) setCategoryId(cid);
+    setScope({
+      countryId: params.get('countryId') ?? undefined,
+      adminAreaId: params.get('adminAreaId') ?? undefined,
+      localityId: params.get('localityId') ?? undefined,
+    });
+  }, [params]);
 
   const loadSummary = useCallback(async () => {
     const res = await api.get<SummaryData>(`/v1/pulse/summary?${scopeParams(scope)}`);
@@ -157,22 +209,6 @@ function TrendsPageInner() {
         </div>
       )}
 
-      {/* ---- drill-down ---- */}
-      {pulse && pulse.children.filter((c) => c.reports > 0).length > 0 && (
-        <section style={{ marginBottom: 'var(--oi-space-5)' }}>
-          <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>
-            Drill down — {pulse.scope.level === 'global' ? 'countries' : pulse.scope.level === 'country' ? 'states & regions' : 'cities & localities'}
-          </p>
-          <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-2)' }}>
-            {pulse.children.filter((c) => c.reports > 0).slice(0, 12).map((c) => (
-              <FilterChip key={c.id} active={false} onClick={() => drill(c)}>
-                {flagEmoji(c.iso2)} {c.name} · {c.reports}
-              </FilterChip>
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* ---- trends ---- */}
       <div className="oi-row" style={{ marginBottom: 'var(--oi-space-3)' }}>
         {WINDOWS.map((w) => (
@@ -188,31 +224,129 @@ function TrendsPageInner() {
       )}
 
       <div className="oi-stack" style={{ gap: 0 }}>
-        {trends.map((t, i) => (
-          <div
-            key={`${t.topic}-${t.area}-${i}`}
-            className="oi-row"
-            style={{
-              justifyContent: 'space-between',
-              padding: 'var(--oi-space-4) 0',
-              borderBottom: '1px solid var(--oi-border-subtle)',
-            }}
-          >
-            <span className="oi-stat-value" style={{ fontSize: 20, width: 32 }}>{i + 1}</span>
-            <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
-              <span className="oi-card-title">{t.topic}</span>
-              <span className="oi-caption">
-                {flagEmoji(t.country)} {t.area ?? t.country ?? 'Worldwide'} · {t.reports} reports from {t.distinctAuthors} sources
-                {t.acceptedEvidence > 0 ? ` · ${t.acceptedEvidence} evidence` : ''}
-                {t.confirmations > 0 ? ` · ${t.confirmations} confirmations` : ''}
+        {(showAllTrends ? trends : trends.slice(0, 8)).map((t, i) => {
+          const active = t.categoryId != null && t.categoryId === categoryId;
+          return (
+            <button
+              key={`${t.topic}-${t.area}-${i}`}
+              type="button"
+              aria-pressed={active}
+              className="oi-row oi-trend-row"
+              style={{
+                justifyContent: 'space-between',
+                padding: 'var(--oi-space-4) var(--oi-space-2)',
+                background: 'none', border: 'none',
+                borderBottom: '1px solid var(--oi-border-subtle)',
+                cursor: 'pointer', textAlign: 'left', width: '100%',
+                color: 'inherit', font: 'inherit',
+              }}
+              onClick={() => {
+                setCategoryId(active ? null : t.categoryId);
+                if (!active) reportsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            >
+              <span className="oi-stat-value" style={{ fontSize: 20, width: 32 }}>{i + 1}</span>
+              <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
+                <span className="oi-card-title">{t.topic}</span>
+                <span className="oi-caption">
+                  {flagEmoji(t.country)} {t.area ?? t.country ?? 'Worldwide'} · {t.reports} reports from {t.distinctAuthors} sources
+                  {t.acceptedEvidence > 0 ? ` · ${t.acceptedEvidence} evidence` : ''}
+                  {t.confirmations > 0 ? ` · ${t.confirmations} confirmations` : ''}
+                </span>
+              </div>
+              <span className="oi-caption" title="Fresh share of weekly volume">
+                {t.freshReports}<IArrowUp size={11} style={inlineIcon} /> in window
               </span>
-            </div>
-            <span className="oi-caption" title="Fresh share of weekly volume">
-              {t.freshReports}<IArrowUp size={11} style={inlineIcon} /> in window
-            </span>
-          </div>
-        ))}
+              <IChevronRight size={14} aria-hidden="true" />
+            </button>
+          );
+        })}
       </div>
+      {!showAllTrends && trends.length > 8 && (
+        <button
+          type="button"
+          className="oi-caption"
+          style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-accent-primary)', padding: 'var(--oi-space-2) 0', textAlign: 'left' }}
+          onClick={() => setShowAllTrends(true)}
+        >
+          Show all {trends.length} trends
+        </button>
+      )}
+      <section ref={(el) => { reportsRef.current = el; }} style={{ marginTop: 'var(--oi-space-5)' }}>
+        <div className="oi-row" style={{ justifyContent: 'space-between', marginBottom: 'var(--oi-space-2)' }}>
+          <p className="oi-overline" style={{ margin: 0 }}>
+            {activeTrend
+              ? `Reports — ${activeTrend.topic}${activeTrend.area ? ` · ${activeTrend.area}` : ''}`
+              : categoryId ? 'Filtered reports' : 'Latest reports'}
+          </p>
+          {categoryId && (
+            <button
+              type="button"
+              className="oi-caption"
+              style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-accent-primary)' }}
+              onClick={() => setCategoryId(null)}
+            >
+              Clear filter
+            </button>
+          )}
+        </div>
+        {reportsLoading && reports.length === 0 && <SkeletonCard />}
+        {!reportsLoading && reports.length === 0 && (
+          <EmptyState
+            icon={<IFeed size={30} />}
+            title="Nothing here yet"
+            body="No public reports match this view right now."
+          />
+        )}
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
+          {reports.map((r) => (
+            <Link
+              key={r.id}
+              href={`/intel/${r.id}`}
+              className="oi-card oi-row"
+              style={{ alignItems: 'center', gap: 'var(--oi-space-3)', textDecoration: 'none', color: 'inherit' }}
+            >
+              <div className="oi-stack" style={{ flex: 1, gap: 4, minWidth: 0 }}>
+                <span className="oi-row" style={{ gap: 'var(--oi-space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="oi-card-title" style={{ fontSize: '0.95rem' }}>{r.title}</span>
+                  {r.verificationStatus && <VerificationBadge status={r.verificationStatus} compact />}
+                </span>
+                <span className="oi-meta">
+                  {r.publicRef} · {r.category?.label ?? 'Report'}
+                  {(r.locality?.name ?? r.adminArea?.name ?? r.country?.name) && ` · ${r.locality?.name ?? r.adminArea?.name ?? r.country?.name}`}
+                  {' · '}{new Date(r.publishedAt ?? r.createdAt).toLocaleDateString()}
+                </span>
+                {r._count && (
+                  <span className="oi-meta">
+                    {r._count.confirmations} confirmations · {r._count.comments} comments
+                  </span>
+                )}
+              </div>
+              <IChevronRight size={14} aria-hidden="true" />
+            </Link>
+          ))}
+          {reportsLoading && reports.length > 0 && <SkeletonCard />}
+          {reportsCursor && !reportsLoading && (
+            <Button variant="ghost" onClick={() => void loadReports(reportsCursor)}>Load more reports</Button>
+          )}
+        </div>
+      </section>
+
+      {/* ---- drill-down ---- */}
+      {pulse && pulse.children.filter((c) => c.reports > 0).length > 0 && (
+        <section style={{ marginTop: 'var(--oi-space-5)' }}>
+          <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>
+            Drill down — {pulse.scope.level === 'global' ? 'countries' : pulse.scope.level === 'country' ? 'states & regions' : 'cities & localities'}
+          </p>
+          <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-2)' }}>
+            {pulse.children.filter((c) => c.reports > 0).slice(0, 12).map((c) => (
+              <FilterChip key={c.id} active={false} onClick={() => drill(c)}>
+                {flagEmoji(c.iso2)} {c.name} · {c.reports}
+              </FilterChip>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ---- recent status changes ---- */}
       {pulse && pulse.recentChanges.length > 0 && (

@@ -1240,6 +1240,12 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
 .oi-card:has(.oi-menu--open) { overflow: visible; }
 .oi-feed-slot:has(.oi-menu--open) { content-visibility: visible; position: relative; z-index: 30; }
 
+/* Trend rows — selectable filters for the reports list */
+.oi-trend-row { border-radius: var(--oi-radius-sm); transition: background var(--oi-dur-fast) var(--oi-ease-standard); }
+.oi-trend-row:hover { background: var(--oi-bg-secondary); }
+.oi-trend-row[aria-pressed='true'] { background: var(--oi-accent-subtle, var(--oi-bg-secondary)); box-shadow: inset 2px 0 0 var(--oi-accent-primary); }
+.oi-trend-row:focus-visible { outline: 2px solid var(--oi-accent-primary); outline-offset: -2px; }
+
 /* ── Prompt 19 — Micro-delight ─────────────────────────────────────────── */
 /* Contextual loading line under skeletons */
 .oi-loading-note {
@@ -1880,6 +1886,15 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
   backdrop-filter: blur(var(--oi-glass-blur-secondary));
   display: flex; flex-direction: column; gap: 14px;
 }
+.oi-profile-hero__kicker {
+  font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--oi-accent-primary);
+}
+.oi-profile-hero__avatar {
+  display: inline-flex; border-radius: 50%; padding: 3px;
+  border: 1.5px solid color-mix(in srgb, var(--oi-accent-primary) 55%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--oi-accent-primary) 10%, transparent);
+}
 .oi-profile-hero__main { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .oi-profile-hero__name {
   margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -.01em;
@@ -1890,9 +1905,14 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
 .oi-profile-stats {
   display: flex; border-top: 1px solid var(--oi-border-subtle); padding-top: 14px;
 }
-.oi-profile-stat { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.oi-profile-stat { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 0 var(--oi-space-4); }
+.oi-profile-stat:first-child { padding-left: 0; }
+.oi-profile-stat + .oi-profile-stat { border-left: 1px solid var(--oi-border-subtle); }
 .oi-profile-stat b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .oi-profile-stat span { font-size: 12px; color: var(--oi-text-tertiary); }
+/* Report list cards on a public profile — links get a visible affordance. */
+a.oi-card { transition: transform var(--oi-dur-fast) var(--oi-ease-standard), border-color var(--oi-dur-fast) var(--oi-ease-standard), background var(--oi-dur-fast) var(--oi-ease-standard); }
+a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-default); background: var(--oi-bg-elevated); }
 .oi-chip--diplomat {
   border-color: color-mix(in srgb, var(--oi-accent-primary) 45%, transparent) !important;
   color: var(--oi-accent-primary) !important; font-weight: 600;

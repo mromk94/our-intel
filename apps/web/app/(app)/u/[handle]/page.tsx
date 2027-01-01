@@ -151,8 +151,13 @@ export default function PublicProfilePage() {
     <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
       {/* Hero */}
       <section className="oi-profile-hero">
+        <span className="oi-profile-hero__kicker">
+          {isDiplomat ? 'Accredited diplomat' : p?.isVerified ? 'Verified correspondent' : 'Correspondent'}
+        </span>
         <div className="oi-profile-hero__main">
-          <Avatar name={p?.displayName ?? user.handle} size={84} src={p?.avatarUrl} />
+          <span className="oi-profile-hero__avatar">
+            <Avatar name={p?.displayName ?? user.handle} size={84} src={p?.avatarUrl} />
+          </span>
           <div className="oi-stack" style={{ flex: 1, minWidth: 220, gap: 6 }}>
             <h1 className="oi-profile-hero__name">
               {p?.displayName ?? user.handle}

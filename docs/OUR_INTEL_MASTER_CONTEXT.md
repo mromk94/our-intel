@@ -1567,3 +1567,45 @@ clear, confident copy — never praise/gamification on sensitive events.
   intel detail + comments now tap through to `/user/:handle`.
 - **Verified** — api+web+shared-types tsc, flutter analyze, 170/170 tests,
   live access check, screenshot qc2-profile.png.
+
+## QC round 3 — feed hydration, Trends dead-end, profile v3
+
+- **`/` hydration fix** — the feed page's `segment`/`sort` initializers read
+  `getPrefs()` (localStorage) → SSR "for-you/ranked" vs client "following/new"
+  diverged (aria-selected mismatch + the empty-state icon swap diff traced to
+  the same re-render). Initializers now use server-safe constants; the
+  existing post-mount sync effect applies real prefs. Same latent bug fixed
+  in `briefing/page.tsx` (`signedIn` initializer). Verified: zero hydration
+  errors + zero console errors on `/` via CDP.
+- **Trends dead-end fixed** — `/v1/trends` items now carry `categoryId`,
+  `countryId`, `areaId` (SQL emits them; category-less + 'general' groups
+  merged via `MAX(c.id::text)::uuid` / `MAX(c.label)` — positional GROUP BY
+  after a `country_id`-ambiguity + `max(uuid)` detour). `/trends` now renders
+  a real "Latest reports" list (`/v1/feed/global` filtered by scope +
+  selected category, `sort=new`, cursor Load more) between the trend rows and
+  the drill-down chips — stories are always on-page. Trend rows are
+  `aria-pressed` toggle buttons that filter the list (+scrollIntoView),
+  capped at 8 with "Show all N trends". `?countryId=&adminAreaId=&localityId=
+  &categoryId=` deep links apply post-mount (searchParams-in-initializer is
+  the same hydration trap as `?mode=`). Feed "Topic" strip cards now
+  deep-link `/trends?adminAreaId|countryId&categoryId` instead of a
+  likely-empty text search.
+- **Mobile parity** — new `TopicReportsScreen` (`/topic?name=&categoryId=
+  &adminAreaId=&countryId=`) lists `IntelCard`s from `/v1/feed/global`;
+  trend tiles, search topic chips and the discovery "TRENDING AREA"/"TOPIC"
+  cards all deep-link to it instead of text search.
+- **Profile v3** — `ACCREDITED DIPLOMAT`/`VERIFIED CORRESPONDENT`/
+  `CORRESPONDENT` kicker over the name, avatar accent ring, stat hairline
+  dividers, `a.oi-card` hover lift on report links.
+- **`reportCount` root fix** — the denormalized `user_profiles.report_count`
+  is never incremented anywhere; `PUBLIC_PROFILE_SELECT` now carries a
+  filtered `_count.reports` (public, published lifecycle, non-anonymous) and
+  `byHandle`/`search` map it over `profile.reportCount`. Live: larryt 0→23.
+- **Dup React key** — `LocationHeader` keyed segments by name (two "Lagos"
+  segments when area==locality); now `${i}-${part}`. Pinned-shortcut keys
+  also gained href disambiguation.
+- **Ops note** — a stale `dist/main` was squatting :3001 (watch child could
+  not bind); killed + restarted `nest start --watch`.
+- **Verified** — api+web+ui tsc, flutter analyze, 170/170 tests, live
+  `/v1/trends` 200 + filtered `/v1/feed/global`, CDP console clean on `/`,
+  screenshots qc3-{trends,trends-filtered,profile}.png.

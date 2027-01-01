@@ -22,7 +22,7 @@ export function LocationHeader({ countryCode, country, region, locality, landmar
     <span className="oi-loc-header">
       <Flag countryCode={countryCode} size="sm" label={country} />
       {parts.map((part, i) => (
-        <span key={part} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        <span key={`${i}-${part}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           {i > 0 && <span className="oi-loc-header__sep" aria-hidden="true">|</span>}
           <span className="oi-loc-header__part">{part}</span>
         </span>

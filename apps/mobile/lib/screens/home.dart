@@ -203,7 +203,11 @@ class _DiscoveryStrip extends StatelessWidget {
               kickerColor: scheme.onSurfaceVariant,
               title: '${flagEmoji((a['iso2'] ?? '') as String)} ${a['name']}',
               meta: '${a['reports']} reports · 24h',
-              onTap: () => context.push(AppRoutes.trends),
+              onTap: () => context.push(AppRoutes.topic(
+                    (a['name'] ?? 'Area') as String,
+                    adminAreaId: a['type'] == 'adminArea' ? a['id'] as String? : null,
+                    countryId: a['type'] == 'country' ? a['id'] as String? : null,
+                  )),
             ),
           for (final t in topics)
             _StripCard(
@@ -212,8 +216,12 @@ class _DiscoveryStrip extends StatelessWidget {
               title: (t['topic'] ?? '') as String,
               meta: '${t['reports']} reports'
                   '${(t['confirmations'] as num? ?? 0) > 0 ? ' · ✓${t['confirmations']}' : ''}',
-              onTap: () => context
-                  .push(AppRoutes.searchResults((t['topic'] ?? '') as String)),
+              onTap: () => context.push(AppRoutes.topic(
+                    (t['topic'] ?? 'Topic') as String,
+                    categoryId: t['categoryId'] as String?,
+                    adminAreaId: t['areaId'] as String?,
+                    countryId: t['countryId'] as String?,
+                  )),
             ),
         ],
       ),

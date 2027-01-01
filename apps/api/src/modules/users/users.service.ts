@@ -15,7 +15,21 @@ const PUBLIC_PROFILE_SELECT = {
       residencyLevel: true, residencyVerified: true,
     },
   },
-} as const;
+  // Live count of publicly visible reports — the denormalized
+  // user_profiles.report_count is never maintained, so never trust it.
+  _count: {
+    select: {
+      reports: {
+        where: {
+          anonymousDisplay: false,
+          lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
+          visibility: 'PUBLIC',
+          deletedAt: null,
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserSelect;
 
 @Injectable()
 export class UsersService {
@@ -112,6 +126,9 @@ export class UsersService {
 
     const publicUser = { ...user } as Record<string, unknown>;
     delete publicUser.preferences;
+    (publicUser.profile as Record<string, unknown> | null ?? {}).reportCount =
+      (user as { _count?: { reports?: number } })._count?.reports ?? 0;
+    delete publicUser._count;
     return publicUser;
   }
 
@@ -168,6 +185,12 @@ export class UsersService {
       },
       select: PUBLIC_PROFILE_SELECT,
     });
+    for (const item of page.items) {
+      const u = item as Record<string, unknown>;
+      (u.profile as Record<string, unknown> | null ?? {}).reportCount =
+        (u._count as { reports?: number } | undefined)?.reports ?? 0;
+      delete u._count;
+    }
     return { items: page.items, meta: { nextCursor: page.nextCursor } };
   }
 
