@@ -39,7 +39,8 @@ class AppealsQueryDto extends CursorQueryDto {
 }
 
 class DecideAppealDto {
-  @IsIn(['approve', 'reject']) decision!: 'approve' | 'reject';
+  @IsIn(['UPHELD', 'OVERTURNED', 'MODIFIED', 'RETURNED_FOR_REVIEW', 'ESCALATED'])
+  outcome!: 'UPHELD' | 'OVERTURNED' | 'MODIFIED' | 'RETURNED_FOR_REVIEW' | 'ESCALATED';
   @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
 
@@ -161,9 +162,9 @@ export class AdminController {
 
   @Post('appeals/:id/decide')
   @Roles(...MODERATION)
-  @ApiOperation({ summary: 'Decide an appeal — approve reinstates the account' })
+  @ApiOperation({ summary: 'Decide an appeal — independent reviewer only (original officer excluded)' })
   decideAppeal(@CurrentUser() actor: User, @Param('id') id: string, @Body() dto: DecideAppealDto) {
-    return this.admin.decideAppeal(actor.id, id, dto.decision === 'approve', dto.note);
+    return this.admin.decideAppeal(actor.id, id, dto.outcome, dto.note);
   }
 
   // --- intel administration ---------------------------------------------

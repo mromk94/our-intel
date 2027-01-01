@@ -906,6 +906,35 @@ active commission (read-only). Mobile follows.
     rail collapses; the admin console gets the same brand header and
     collapses to a topbar under 860px.
 
+**Phase 3f — community moderation appeals (PROMPT 15)** ✅ landed
+12a. The existing Appeal rail is extended — no duplicate infra.
+    `appealRef` (OI-A-XXXXXXXX) mints at filing; only the affected
+    account may appeal an action; one live appeal per action.
+    `moderation.appeal_filed` audits the ref + case linkage.
+12b. AppealStatus is now the five review outcomes: UPHELD /
+    OVERTURNED / MODIFIED / RETURNED_FOR_REVIEW / ESCALATED (+ OPEN
+    pending). Migration remaps APPROVED→OVERTURNED, REJECTED→UPHELD.
+12c. Independence is structural at decide time: the appealed
+    action's officer (staff OR sheriff) can never decide it, nobody
+    decides their own appeal, and the sheriff `act` pipeline pauses
+    enforcement on an appellant while their appeal against that
+    officer is OPEN — the anti-retaliation brake.
+12d. Outcome effects reuse existing mechanisms: OVERTURNED lifts
+    platform restrictions + revokes community restrictions +
+    reactivates + marks the sheriff link reversed (the
+    ModerationAction record itself is never touched); MODIFIED
+    revokes only the case's scoped restrictions; RETURNED_FOR_REVIEW
+    reopens the case; ESCALATED bumps it to staff priority.
+    `moderation.appeal_decided` audits outcome + ref; the appellant
+    is notified.
+12e. Transparency surfaces: `GET moderation/appeals/mine` returns
+    ref, original action + policy keys, status, reviewer, decision
+    + explanation for the appellant only. The admin queue shows ref,
+    officer, sheriff badge and a five-outcome decision modal; the
+    sheriff view shows refs + outcomes for their jurisdiction
+    (bodies stay confidential). Web `/appeals` is the member-facing
+    file-and-track surface, linked from Settings.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

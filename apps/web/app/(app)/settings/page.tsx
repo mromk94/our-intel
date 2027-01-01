@@ -7,6 +7,7 @@ import { DataSaverRow, PerfModeCard, PerfStatsCard } from '../../../components/d
 export default function SettingsPage() {
   const items: [string, string, string?][] = [
     ['Preferences', 'Followed places and topics, feed defaults, motion, shortcuts', '/preferences'],
+    ['Appeals', 'File and track moderation appeals — independent review', '/appeals'],
     ['Account', 'Email, phone, password, data export'],
     ['Privacy', 'Anonymity defaults, location precision, profile visibility'],
     ['Notifications', 'Report updates, followed areas, messages'],

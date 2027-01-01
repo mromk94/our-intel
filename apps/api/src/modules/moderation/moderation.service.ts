@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseSource, ModerationCaseStatus, Prisma, RestrictionKind, TargetType } from '@prisma/client';
 import { recordReputation } from '../../common/reputation';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -238,14 +239,107 @@ export class ModerationService {
     return txClient ? run(txClient) : this.prisma.$transaction(run);
   }
 
-  /** User-facing appeal — attaches to the appealed action when given. */
+  /**
+   * User-facing appeal — attaches to the appealed action when given. The
+   * appellant must be the account the action landed on (USER case target,
+   * or the author of sanctioned content); one live appeal per action per
+   * user. Every filing mints a public appealRef and an audit record.
+   */
   async fileAppeal(userId: string, dto: { actionId?: string; body: string }) {
+    if (!dto.body?.trim()) throw new BadRequestException('An appeal needs grounds');
+    let caseRef: { caseId: string; kind: ModerationActionKind } | null = null;
     if (dto.actionId) {
-      const action = await this.prisma.moderationAction.findUnique({ where: { id: dto.actionId } });
+      const action = await this.prisma.moderationAction.findUnique({
+        where: { id: dto.actionId },
+        include: { moderationCase: { select: { targetType: true, targetId: true } } },
+      });
       if (!action) throw new NotFoundException('Moderation action not found');
+      const affected = await this.affectedUserId(
+        action.moderationCase.targetType, action.moderationCase.targetId,
+      );
+      if (affected && affected !== userId) {
+        throw new ForbiddenException('Only the affected account may appeal this action');
+      }
+      const open = await this.prisma.appeal.findFirst({
+        where: { userId, actionId: dto.actionId, status: 'OPEN' },
+        select: { id: true },
+      });
+      if (open) throw new BadRequestException('An appeal on this action is already under review');
+      caseRef = { caseId: action.caseId, kind: action.kind };
     }
-    return this.prisma.appeal.create({
-      data: { userId, actionId: dto.actionId ?? null, body: dto.body },
+    return this.prisma.$transaction(async (tx) => {
+      const appeal = await tx.appeal.create({
+        data: {
+          userId, actionId: dto.actionId ?? null, body: dto.body.trim(),
+          appealRef: `OI-A-${randomBytes(4).toString('hex').toUpperCase()}`,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: userId, action: 'moderation.appeal_filed',
+          targetType: 'USER', targetId: userId,
+          metadata: { appealRef: appeal.appealRef, actionId: dto.actionId ?? null, caseId: caseRef?.caseId ?? null, appealedKind: caseRef?.kind ?? null },
+        },
+      });
+      return appeal;
     });
+  }
+
+  /**
+   * The appellant's transparency record — every appeal they filed with the
+   * reference, the original action + the policy it cited, status, the
+   * reviewer, the decision and its explanation. Complainant identities and
+   * private evidence never leave the reviewer channel — this surface shows
+   * only the appellant's own filings.
+   */
+  async myAppeals(userId: string) {
+    const rows = await this.prisma.appeal.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: {
+        decidedBy: { select: { handle: true } },
+        action: {
+          select: {
+            kind: true, reason: true, policyKeys: true, createdAt: true,
+            moderationCase: { select: { targetType: true } },
+          },
+        },
+      },
+    });
+    return {
+      items: rows.map((a) => ({
+        appealRef: a.appealRef,
+        status: a.status,
+        body: a.body,
+        createdAt: a.createdAt,
+        decidedAt: a.decidedAt,
+        decision: a.decisionNote,
+        reviewer: a.decidedBy?.handle ?? null,
+        action: a.action ? {
+          kind: a.action.kind,
+          reason: a.action.reason,
+          policyKeys: a.action.policyKeys,
+          createdAt: a.action.createdAt,
+          targetType: a.action.moderationCase.targetType,
+        } : null,
+      })),
+    };
+  }
+
+  /** The account an action's sanctions landed on — content targets resolve to their author. */
+  private async affectedUserId(targetType: TargetType, targetId: string): Promise<string | null> {
+    switch (targetType) {
+      case 'USER': return targetId;
+      case 'REPORT': {
+        const r = await this.prisma.intelReport.findUnique({ where: { id: targetId }, select: { authorId: true } });
+        return r?.authorId ?? null;
+      }
+      case 'COMMENT': {
+        const c = await this.prisma.comment.findUnique({ where: { id: targetId }, select: { authorId: true } });
+        return c?.authorId ?? null;
+      }
+      default: return null;
+    }
   }
 }

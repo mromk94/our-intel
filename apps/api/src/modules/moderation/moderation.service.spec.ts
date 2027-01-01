@@ -85,3 +85,86 @@ describe('ModerationService — community restrictions (PROMPT 14)', () => {
     expect(prisma.userRestriction.create).not.toHaveBeenCalled();
   });
 });
+
+describe('ModerationService — appeals (PROMPT 15)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const appealPrisma = (action: any = null) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const prisma: any = {
+      moderationAction: {
+        findUnique: jest.fn().mockResolvedValue(action),
+      },
+      appeal: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockImplementation((a: { data: Record<string, unknown> }) => Promise.resolve({ id: 'ap-1', ...a.data })),
+      },
+      intelReport: { findUnique: jest.fn().mockResolvedValue({ authorId: 'author-1' }) },
+      comment: { findUnique: jest.fn().mockResolvedValue({ authorId: 'commenter-1' }) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+    };
+    prisma.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(prisma));
+    return prisma;
+  };
+
+  it('mints an appealRef + audits the filing', async () => {
+    const prisma = appealPrisma();
+    const out = await svc(prisma).fileAppeal('u1', { body: 'The warning was issued in error' });
+    expect((out as { appealRef: string }).appealRef).toMatch(/^OI-A-[0-9A-F]{8}$/);
+    expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'moderation.appeal_filed' }),
+    }));
+  });
+
+  it('the affected account can appeal a USER-case action', async () => {
+    const prisma = appealPrisma({
+      id: 'ma-1', caseId: 'c-1', kind: 'WARNING',
+      moderationCase: { targetType: 'USER', targetId: 'u-target' },
+    });
+    const out = await svc(prisma).fileAppeal('u-target', { actionId: 'ma-1', body: 'I did not post this' });
+    expect((out as { actionId: string }).actionId).toBe('ma-1');
+  });
+
+  it('a bystander cannot appeal an action that did not land on them', async () => {
+    const prisma = appealPrisma({
+      id: 'ma-1', caseId: 'c-1', kind: 'CONTENT_REMOVAL',
+      moderationCase: { targetType: 'REPORT', targetId: 'r-1' },
+    });
+    await expect(
+      svc(prisma).fileAppeal('bystander-9', { actionId: 'ma-1', body: 'unfair to my neighbor' }),
+    ).rejects.toThrow('Only the affected account');
+    expect(prisma.appeal.create).not.toHaveBeenCalled();
+  });
+
+  it('an OPEN appeal on the same action is not filed twice', async () => {
+    const prisma = appealPrisma({
+      id: 'ma-1', caseId: 'c-1', kind: 'WARNING',
+      moderationCase: { targetType: 'USER', targetId: 'u-target' },
+    });
+    prisma.appeal.findFirst.mockResolvedValue({ id: 'ap-9' });
+    await expect(
+      svc(prisma).fileAppeal('u-target', { actionId: 'ma-1', body: 'again' }),
+    ).rejects.toThrow('already under review');
+  });
+
+  it('myAppeals exposes the transparency record — ref, policy, reviewer, explanation', async () => {
+    const prisma = appealPrisma();
+    prisma.appeal.findMany.mockResolvedValue([{
+      id: 'ap-1', appealRef: 'OI-A-DEADBEEF', status: 'OVERTURNED',
+      body: 'grounds', createdAt: new Date(), decidedAt: new Date(),
+      decisionNote: 'evidence did not support the action',
+      decidedBy: { handle: 'reviewer_jane' },
+      action: {
+        kind: 'ACCOUNT_RESTRICTION', reason: 'spam pattern',
+        policyKeys: ['sheriff.enforcement'], createdAt: new Date(),
+        moderationCase: { targetType: 'USER' },
+      },
+    }]);
+    const out = await svc(prisma).myAppeals('u-target');
+    const item = (out as { items: Array<Record<string, unknown>> }).items[0];
+    expect(item.appealRef).toBe('OI-A-DEADBEEF');
+    expect(item.reviewer).toBe('reviewer_jane');
+    expect(item.decision).toBe('evidence did not support the action');
+    expect((item.action as { policyKeys: string[] }).policyKeys).toContain('sheriff.enforcement');
+  });
+});

@@ -180,9 +180,18 @@ enum RestrictionKind {
 }
 
 enum AppealStatus {
+  /// Awaiting an independent reviewer's decision.
   OPEN
-  APPROVED
-  REJECTED
+  /// Original decision confirmed — the appeal fails.
+  UPHELD
+  /// Appeal wins — the action is reversed via the existing mechanisms.
+  OVERTURNED
+  /// Partial relief — scoped restrictions lifted, the record stands.
+  MODIFIED
+  /// Sent back to the originating queue for re-examination.
+  RETURNED_FOR_REVIEW
+  /// Moved up to staff-tier review (trust safety / platform admin).
+  ESCALATED
 }
 
 /// Sensitivity flags — stricter handling for high-risk content classes.
@@ -489,6 +498,8 @@ model UserRestriction {
 /// User appeal against a moderation action / restriction / status.
 model Appeal {
   id           String       @id @default(uuid()) @db.Uuid
+  /// Public transparency reference — OI-A-XXXXXXXX, minted at filing.
+  appealRef    String       @unique @map("appeal_ref")
   userId       String       @map("user_id") @db.Uuid
   /// Optional link to the moderation action being appealed.
   actionId     String?      @map("action_id") @db.Uuid

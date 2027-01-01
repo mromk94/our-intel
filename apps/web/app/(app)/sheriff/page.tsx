@@ -49,7 +49,7 @@ interface CaseDetail {
     sheriffCommissionId: string | null; reversedAt: string | null;
   }[];
   appeals: {
-    id: string; actionId: string; status: string;
+    id: string; appealRef: string; actionId: string; status: string;
     decisionNote: string | null; decidedAt: string | null; createdAt: string;
   }[];
   restrictions?: {
@@ -59,7 +59,7 @@ interface CaseDetail {
 }
 
 interface AppealItem {
-  id: string; status: string; createdAt: string; decidedAt: string | null;
+  id: string; appealRef: string; status: string; createdAt: string; decidedAt: string | null;
   decisionNote: string | null; caseId: string; actionKind: string;
   commission: { id: string; level: string };
 }
@@ -463,7 +463,8 @@ export default function SheriffCommandPage() {
                   <span className="oi-badge" style={{
                     color: a.status === 'OPEN' ? 'var(--oi-warn, #d9a441)' : 'var(--oi-text-tertiary)',
                     borderColor: 'currentColor',
-                  }}>{a.status.toLowerCase()}</span>
+                  }}>{a.status.toLowerCase().replace(/_/g, ' ')}</span>
+                  <span className="oi-meta" style={{ fontFamily: 'monospace' }}>{a.appealRef}</span>
                   <span style={{ fontWeight: 600 }}>{a.actionKind}</span>
                   <span className="oi-meta">case {a.caseId.slice(0, 8)} · {a.commission.level.toLowerCase()} · filed {fmt(a.createdAt)}</span>
                   {a.decisionNote ? <span className="oi-meta" style={{ flexBasis: '100%' }}>Decision: {a.decisionNote}</span> : null}
@@ -714,7 +715,7 @@ export default function SheriffCommandPage() {
                 <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 6 }}>APPEALS</div>
                 {detail.appeals.map((a) => (
                   <div key={a.id} className="oi-meta" style={{ fontSize: 13 }}>
-                    {a.status} · filed {fmt(a.createdAt)}{a.decisionNote ? ` — ${a.decisionNote}` : ''}
+                    {a.appealRef} · {a.status.replace(/_/g, ' ')} · filed {fmt(a.createdAt)}{a.decisionNote ? ` — ${a.decisionNote}` : ''}
                   </div>
                 ))}
               </div>

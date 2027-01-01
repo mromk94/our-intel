@@ -63,4 +63,10 @@ export class ModerationController {
   fileAppeal(@CurrentUser() user: User, @Body() dto: FileAppealDto) {
     return this.moderation.fileAppeal(user.id, dto);
   }
+
+  @Get('appeals/mine')
+  @ApiOperation({ summary: 'The caller’s appeals — reference, action, policy, status, reviewer, decision' })
+  myAppeals(@CurrentUser() user: User) {
+    return this.moderation.myAppeals(user.id);
+  }
 }

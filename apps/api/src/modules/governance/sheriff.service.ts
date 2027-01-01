@@ -209,7 +209,7 @@ export class SheriffService {
       actionIds.length
         ? this.prisma.appeal.findMany({
             where: { actionId: { in: actionIds } },
-            select: { id: true, actionId: true, status: true, decisionNote: true, decidedAt: true, createdAt: true },
+            select: { id: true, appealRef: true, actionId: true, status: true, decisionNote: true, decidedAt: true, createdAt: true },
             orderBy: { createdAt: 'desc' },
           })
         : Promise.resolve([]),
@@ -244,7 +244,7 @@ export class SheriffService {
         reversedAt: a.sheriffAction?.reversedAt ?? null,
       })),
       appeals: appeals.map((a) => ({
-        id: a.id, actionId: a.actionId, status: a.status,
+        id: a.id, appealRef: a.appealRef, actionId: a.actionId, status: a.status,
         decisionNote: a.decisionNote, decidedAt: a.decidedAt, createdAt: a.createdAt,
       })),
       restrictions: restrictions.map((r) => ({
@@ -314,7 +314,7 @@ export class SheriffService {
       },
     });
     const items: Array<{
-      id: string; status: string; createdAt: Date; decidedAt: Date | null;
+      id: string; appealRef: string; status: string; createdAt: Date; decidedAt: Date | null;
       decisionNote: string | null; caseId: string; actionKind: string;
       commission: { id: string; level: string };
     }> = [];
@@ -327,7 +327,7 @@ export class SheriffService {
         .find((c) => mineIds.has(c.id));
       if (!covering) continue;
       items.push({
-        id: row.id, status: row.status, createdAt: row.createdAt,
+        id: row.id, appealRef: row.appealRef, status: row.status, createdAt: row.createdAt,
         decidedAt: row.decidedAt, decisionNote: row.decisionNote,
         caseId: row.action.caseId, actionKind: row.action.kind,
         commission: { id: covering.id, level: covering.level },
@@ -570,6 +570,22 @@ export class SheriffService {
     const target = await this.caseTarget(kase);
     if (target) {
       await this.governance.assertSheriffTargetable(covering, target, { caseId });
+      // Anti-retaliation — while an appeal against this officer's prior
+      // action is under independent review, further enforcement on the
+      // appellant pauses. Independence without this brake would be
+      // theoretical: the accused sheriff could simply escalate pressure.
+      const pendingAppeal = await this.prisma.appeal.findFirst({
+        where: {
+          userId: target.userId, status: 'OPEN',
+          action: { moderatorId: userId },
+        },
+        select: { id: true },
+      });
+      if (pendingAppeal) {
+        throw new ForbiddenException(
+          'This account has an appeal under independent review against your action — enforcement on them is paused',
+        );
+      }
     } else {
       // INCIDENT: no targetable user — commission liveness, charter gate,
       // COI and jurisdiction still apply.

@@ -186,44 +186,117 @@ export class AdminService {
       where: q.status ? { status: q.status } : {},
       include: {
         user: { select: { handle: true } },
-        action: { select: { kind: true, reason: true } },
+        action: {
+          select: {
+            kind: true, reason: true, policyKeys: true,
+            moderator: { select: { handle: true } },
+            sheriffAction: { select: { commissionId: true } },
+          },
+        },
       },
     });
     return { items: page.items, meta: { nextCursor: page.nextCursor } };
   }
 
-  /** Approve → reinstate (lift restrictions + reactivate); reject → note. */
-  async decideAppeal(actorId: string, appealId: string, approve: boolean, note?: string) {
-    const appeal = await this.prisma.appeal.findUnique({ where: { id: appealId } });
+  /**
+   * Independent appeal decision — the five outcomes:
+   *   UPHELD              → the action stands; nothing is lifted
+   *   OVERTURNED          → existing mechanisms unwind it: platform
+   *                         restrictions lifted, community restrictions
+   *                         revoked, account reactivated, the sheriff link
+   *                         marked reversed (the original record stays intact)
+   *   MODIFIED            → partial relief — only the community restrictions
+   *                         this case imposed are revoked; the record stands
+   *   RETURNED_FOR_REVIEW → the moderation case reopens for the queue
+   *   ESCALATED           → bumped to staff priority for platform-tier review
+   *
+   * Independence is structural: the officer who took the appealed action —
+   * staff or sheriff — can never decide its appeal, and nobody decides
+   * their own. The appellant is notified and the audit trail records the
+   * outcome against the appeal's public reference.
+   */
+  async decideAppeal(
+    actorId: string,
+    appealId: string,
+    outcome: 'UPHELD' | 'OVERTURNED' | 'MODIFIED' | 'RETURNED_FOR_REVIEW' | 'ESCALATED',
+    note?: string,
+  ) {
+    const appeal = await this.prisma.appeal.findUnique({
+      where: { id: appealId },
+      include: { action: { select: { moderatorId: true, caseId: true } } },
+    });
     if (!appeal) throw new NotFoundException('Appeal not found');
     if (appeal.status !== 'OPEN') throw new BadRequestException('Appeal already decided');
-    return this.prisma.$transaction(async (tx) => {
-      const decided = await tx.appeal.update({
+    if (appeal.userId === actorId) {
+      throw new ForbiddenException('You cannot decide your own appeal');
+    }
+    if (appeal.action?.moderatorId === actorId) {
+      throw new ForbiddenException('The officer who took this action cannot decide its appeal — an independent reviewer is required');
+    }
+    const decided = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.appeal.update({
         where: { id: appealId },
         data: {
-          status: approve ? 'APPROVED' : 'REJECTED',
+          status: outcome,
           decisionById: actorId, decisionNote: note ?? null, decidedAt: new Date(),
         },
       });
-      if (approve) {
+      const caseId = appeal.action?.caseId ?? null;
+      if (outcome === 'OVERTURNED') {
         await tx.userRestriction.updateMany({
           where: { userId: appeal.userId, liftedAt: null },
           data: { liftedAt: new Date(), liftedById: actorId },
+        });
+        await tx.communityRestriction.updateMany({
+          where: { userId: appeal.userId, revokedAt: null },
+          data: { revokedAt: new Date(), revokedById: actorId },
         });
         await tx.user.updateMany({
           where: { id: appeal.userId, status: 'SUSPENDED' },
           data: { status: 'ACTIVE' },
         });
+        // The sheriff-originated link is marked reversed — annotation only,
+        // the original ModerationAction row is never touched.
+        if (appeal.actionId) {
+          await tx.sheriffAction.updateMany({
+            where: { actionId: appeal.actionId, reversedAt: null },
+            data: { reversedAt: new Date(), reversedById: actorId },
+          });
+        }
+      } else if (outcome === 'MODIFIED' && caseId) {
+        await tx.communityRestriction.updateMany({
+          where: { caseId, userId: appeal.userId, revokedAt: null },
+          data: { revokedAt: new Date(), revokedById: actorId },
+        });
+      } else if (outcome === 'RETURNED_FOR_REVIEW' && caseId) {
+        await tx.moderationCase.update({
+          where: { id: caseId },
+          data: { status: 'OPEN', resolvedAt: null },
+        });
+      } else if (outcome === 'ESCALATED' && caseId) {
+        await tx.moderationCase.update({
+          where: { id: caseId },
+          data: { status: 'TRIAGED', resolvedAt: null, priority: { increment: 25 } },
+        });
       }
       await tx.auditLog.create({
         data: {
-          actorId, action: `moderation.appeal_${approve ? 'approved' : 'rejected'}`,
+          actorId, action: 'moderation.appeal_decided',
           targetType: 'USER', targetId: appeal.userId,
-          metadata: { appealId, note: note ?? null },
+          metadata: {
+            appealId, appealRef: appeal.appealRef, outcome,
+            actionId: appeal.actionId, caseId, note: note ?? null,
+          },
         },
       });
-      return decided;
+      return row;
     });
+    await this.dispatch.notify({
+      userId: appeal.userId, kind: 'SYSTEM',
+      title: `Appeal ${appeal.appealRef} — ${outcome.toLowerCase().replace(/_/g, ' ')}`,
+      body: note ?? `Your appeal was ${outcome.toLowerCase().replace(/_/g, ' ')}.`,
+    }).catch(() => undefined);
+    return decided;
   }
 
   // ------------------------------------------------------------------

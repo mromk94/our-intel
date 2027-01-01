@@ -125,24 +125,84 @@ describe('AdminService.restrictions + appeals', () => {
     expect((upd?.args as { data: { liftedById: string } }).data.liftedById).toBe('a1');
   });
 
-  it('appeal approval lifts restrictions + reactivates', async () => {
+  it('OVERTURNED lifts platform + community restrictions, reactivates, reverses the sheriff link', async () => {
     const { prisma, calls } = makePrisma();
-    prisma.appeal.findUnique.mockResolvedValue({ id: 'ap1', userId: 'u2', status: 'OPEN' });
-    await svc(prisma).decideAppeal('a1', 'ap1', true, 'verified identity');
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA',
+      actionId: 'ma1', action: { moderatorId: 's1', caseId: 'c1' },
+    });
+    await svc(prisma).decideAppeal('a1', 'ap1', 'OVERTURNED', 'verified identity');
     expect(calls.some((c) => c.model === 'userRestriction' && c.op === 'updateMany')).toBe(true);
+    expect(calls.some((c) => c.model === 'communityRestriction' && c.op === 'updateMany')).toBe(true);
     const u = calls.find((c) => c.model === 'user' && c.op === 'updateMany');
     expect((u?.args as { data: { status: string } }).data.status).toBe('ACTIVE');
+    // The linked sheriff action is annotated reversed — the record itself intact.
+    const sa = calls.find((c) => c.model === 'sheriffAction' && c.op === 'updateMany');
+    expect((sa?.args as { where: { actionId: string } }).where.actionId).toBe('ma1');
+    expect(dispatch.notify).toHaveBeenCalled();
+  });
+
+  it('the original officer cannot decide their own action’s appeal', async () => {
+    const { prisma } = makePrisma();
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA',
+      action: { moderatorId: 's1', caseId: 'c1' },
+    });
+    await expect(svc(prisma).decideAppeal('s1', 'ap1', 'UPHELD')).rejects.toThrow('independent reviewer');
+  });
+
+  it('nobody decides their own appeal', async () => {
+    const { prisma } = makePrisma();
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA', action: null,
+    });
+    await expect(svc(prisma).decideAppeal('u2', 'ap1', 'OVERTURNED')).rejects.toThrow('own appeal');
+  });
+
+  it('MODIFIED revokes only the case’s community restrictions', async () => {
+    const { prisma, calls } = makePrisma();
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA',
+      actionId: 'ma1', action: { moderatorId: 's1', caseId: 'c1' },
+    });
+    await svc(prisma).decideAppeal('a1', 'ap1', 'MODIFIED', 'partial relief');
+    const cr = calls.find((c) => c.model === 'communityRestriction' && c.op === 'updateMany');
+    expect((cr?.args as { where: { caseId: string } }).where.caseId).toBe('c1');
+    // Full lifts stay untouched — platform restriction + reactivation skipped.
+    expect(calls.some((c) => c.model === 'userRestriction' && c.op === 'updateMany')).toBe(false);
+    expect(calls.some((c) => c.model === 'user' && c.op === 'updateMany')).toBe(false);
+  });
+
+  it('RETURNED_FOR_REVIEW reopens the case; ESCALATED bumps it to staff priority', async () => {
+    const { prisma, calls } = makePrisma();
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA',
+      actionId: 'ma1', action: { moderatorId: 's1', caseId: 'c1' },
+    });
+    await svc(prisma).decideAppeal('a1', 'ap1', 'RETURNED_FOR_REVIEW');
+    let mc = calls.find((c) => c.model === 'moderationCase' && c.op === 'update');
+    expect((mc?.args as { data: { status: string } }).data.status).toBe('OPEN');
+
+    calls.length = 0;
+    prisma.appeal.findUnique.mockResolvedValue({
+      id: 'ap1', userId: 'u2', status: 'OPEN', appealRef: 'OI-A-AAA',
+      actionId: 'ma1', action: { moderatorId: 's1', caseId: 'c1' },
+    });
+    await svc(prisma).decideAppeal('a1', 'ap1', 'ESCALATED');
+    mc = calls.find((c) => c.model === 'moderationCase' && c.op === 'update');
+    expect((mc?.args as { data: { status: string; priority: { increment: number } } }).data.priority.increment).toBe(25);
   });
 
   it('decided appeals cannot be re-decided', async () => {
     const { prisma } = makePrisma();
-    prisma.appeal.findUnique.mockResolvedValue({ id: 'ap1', userId: 'u2', status: 'REJECTED' });
-    await expect(svc(prisma).decideAppeal('a1', 'ap1', true)).rejects.toThrow('already decided');
+    prisma.appeal.findUnique.mockResolvedValue({ id: 'ap1', userId: 'u2', status: 'UPHELD' });
+    await expect(svc(prisma).decideAppeal('a1', 'ap1', 'OVERTURNED')).rejects.toThrow('already decided');
   });
 });
 
 describe('AdminService.broadcast', () => {
   it('fans out a deduped SYSTEM notification per user + audits', async () => {
+    dispatch.notify.mockClear();
     const { prisma, calls } = makePrisma();
     const out = await svc(prisma).broadcast('a1', { title: 'Maintenance at 02:00 UTC' });
     expect(dispatch.notify).toHaveBeenCalledTimes(2);

@@ -49,7 +49,7 @@ const makePrisma = () => {
     comment: { findUnique: jest.fn() },
     user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     userProfile: { findUnique: jest.fn() },
-    appeal: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+    appeal: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0) },
     communityAnnouncement: {
       create: jest.fn(), count: jest.fn().mockResolvedValue(0),
       findMany: jest.fn().mockResolvedValue([]),
@@ -395,6 +395,39 @@ describe('SheriffService — graduated enforcement (PROMPT 14)', () => {
       data: expect.objectContaining({ action: 'governance.rate_limit_exceeded' }),
     }));
     expect(o.mod.takeAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('SheriffService — appeal independence (PROMPT 15)', () => {
+  it('an open appeal against this officer pauses enforcement on the appellant', async () => {
+    const o = svc();
+    o.gov.activeCommissions.mockResolvedValue([commission()]);
+    o.prisma.moderationCase.findUnique.mockResolvedValue(modCase({ targetType: 'USER', targetId: 'u-target' }));
+    o.jur.routeCase.mockResolvedValue(routed());
+    o.prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+    o.prisma.userProfile.findUnique.mockResolvedValue({ residencyLevel: 'RESIDENT' });
+    // The appellant filed against an action this sheriff took.
+    o.prisma.appeal.findFirst.mockResolvedValue({ id: 'ap-1' });
+    await expect(o.s.act('sheriff-1', 'case-1', { kind: 'WARNING' }))
+      .rejects.toThrow(/appeal under independent review/);
+    expect(o.mod.takeAction).not.toHaveBeenCalled();
+    expect(o.prisma.appeal.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: 'u-target', status: 'OPEN' }),
+    }));
+  });
+
+  it('appeals against OTHER officers do not pause enforcement', async () => {
+    const o = svc();
+    o.gov.activeCommissions.mockResolvedValue([commission()]);
+    o.prisma.moderationCase.findUnique.mockResolvedValue(modCase({ targetType: 'USER', targetId: 'u-target' }));
+    o.jur.routeCase.mockResolvedValue(routed());
+    o.prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+    o.prisma.userProfile.findUnique.mockResolvedValue({ residencyLevel: 'RESIDENT' });
+    o.prisma.sheriffAction.create.mockResolvedValue({ id: 'sa-1' });
+    // No open appeal names this officer → the act proceeds.
+    const out = await o.s.act('sheriff-1', 'case-1', { kind: 'NOTE', reason: 'context' });
+    expect(o.mod.takeAction).toHaveBeenCalled();
+    expect(out.sheriffAction).toEqual({ id: 'sa-1' });
   });
 });
 
