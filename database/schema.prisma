@@ -640,6 +640,7 @@ model Country {
   geoFollows    GeoFollow[]       @relation("geoFollow")
   profiles      UserProfile[]
   accessPolicy  CountryAccessPolicy?
+  missions      CommunityMission[]
 
   @@map("countries")
 }
@@ -674,6 +675,7 @@ model AdministrativeArea {
   geoAliases GeographicAlias[]    @relation("adminArea")
   geoBoundaries GeographicBoundary[] @relation("adminArea")
   geoFollows   GeoFollow[]        @relation("geoFollow")
+  missions     CommunityMission[]
 
   @@unique([countryId, parentId, name])
   @@index([countryId])
@@ -813,14 +815,19 @@ model GeoFollow {
   frequency   NotificationFrequency @default(INSTANT)
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
 
+  /// Optional WATCH collection this follow is filed under (Prompt 08).
+  collectionId String?       @map("collection_id") @db.Uuid
+
   user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   country   Country?            @relation("geoFollow", fields: [countryId], references: [id], onDelete: Cascade)
   adminArea AdministrativeArea? @relation("geoFollow", fields: [adminAreaId], references: [id], onDelete: Cascade)
   locality  Locality?           @relation("geoFollow", fields: [localityId], references: [id], onDelete: Cascade)
   landmark  Landmark?           @relation("geoFollow", fields: [landmarkId], references: [id], onDelete: Cascade)
+  collection Collection?        @relation(fields: [collectionId], references: [id], onDelete: SetNull)
 
   @@unique([userId, targetType, countryId, adminAreaId, localityId, landmarkId])
   @@index([userId])
+  @@index([collectionId])
   @@map("geo_follows")
 }
 
@@ -861,6 +868,7 @@ model IntelCategory {
   incidents       Incident[]
   categoryFollows CategoryFollow[]
   liveBroadcasts  LiveBroadcast[]
+  missions        CommunityMission[]
 
   @@map("intel_categories")
 }
@@ -1366,6 +1374,7 @@ model Collection {
   owner     User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   items     CollectionItem[]
   bookmarks Bookmark[]
+  geoFollows GeoFollow[]
 
   @@index([ownerId])
   @@map("collections")
@@ -1384,6 +1393,31 @@ model CollectionItem {
   @@unique([collectionId, reportId])
   @@index([reportId])
   @@map("collection_items")
+}
+
+/// Community intelligence missions (Prompt 08) — curated calls for
+/// reports on a theme, optionally scoped to a category and/or area.
+/// Participation is computed live: a viewer's published reports that
+/// match the mission's category/geo window count toward it.
+model CommunityMission {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String
+  summary     String
+  categoryId  String?   @map("category_id") @db.Uuid
+  countryId   String?   @map("country_id") @db.Uuid
+  adminAreaId String?   @map("admin_area_id") @db.Uuid
+  /// Community goal in reports.
+  goal        Int       @default(10)
+  startsAt    DateTime  @map("starts_at") @db.Timestamptz
+  endsAt      DateTime  @map("ends_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  category  IntelCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  country   Country?            @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+
+  @@index([endsAt])
+  @@map("community_missions")
 }
 
 // ===========================================================================

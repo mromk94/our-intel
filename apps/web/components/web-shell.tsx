@@ -22,6 +22,8 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const secondary = [
     { href: '/search', label: 'Search', icon: '🔎' },
     { href: '/trends', label: 'Trends', icon: '📈' },
+    { href: '/missions', label: 'Missions', icon: '🎯' },
+    { href: '/digest', label: 'Digest', icon: '🗞' },
     { href: '/live', label: 'Intel Live', icon: '📡' },
     { href: '/ai', label: 'Intel AI', icon: '✦' },
     { href: '/pro', label: 'Intel Pro', icon: '◆' },

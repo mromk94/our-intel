@@ -23,7 +23,7 @@ abstract final class Plain {
     if (RegExp(r'503|502|500|unavailable|internal').hasMatch(s)) {
       return 'Our Intel is having a problem on our side. Please try again shortly.';
     }
-    if (RegExp(r'401|unauthorized|unauthenticated|invalid token|session').hasMatch(s)) {
+    if (RegExp(r'401|unauthorized|unauthenticated|invalid token|bearer|missing token|session').hasMatch(s)) {
       return 'Please sign in again to continue.';
     }
     if (RegExp(r'403|forbidden|permission').hasMatch(s)) {

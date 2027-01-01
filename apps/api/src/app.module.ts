@@ -40,6 +40,7 @@ import { DiplomaticModule } from './modules/diplomatic/diplomatic.module';
 import { ReputationModule } from './modules/reputation/reputation.module';
 import { MediaModule } from './modules/media/media.module';
 import { InteractionsModule } from './modules/interactions/interactions.module';
+import { CommunityModule } from './modules/community/community.module';
 
 @Module({
   imports: [
@@ -115,6 +116,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     ReputationModule,
     MediaModule,
     InteractionsModule,
+    CommunityModule,
   ],
   controllers: [AppController],
   providers: [

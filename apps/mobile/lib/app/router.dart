@@ -33,6 +33,8 @@ abstract final class AppRoutes {
   static const search = '/search';
   static String searchResults(String q) => '/search/results?q=${Uri.encodeQueryComponent(q)}';
   static const trends = '/trends';
+  static const missions = '/missions';
+  static const watchlist = '/watchlist';
   static const live = '/live';
   static const ai = '/ai';
   static const notifications = '/notifications';
@@ -118,6 +120,8 @@ final appRouter = GoRouter(
       pageBuilder: (_, s) => _oiPage(SearchResultsScreen(query: s.uri.queryParameters['q'] ?? '')),
     ),
     GoRoute(path: AppRoutes.trends, pageBuilder: (_, __) => _oiPage(const TrendsScreen())),
+    GoRoute(path: AppRoutes.missions, pageBuilder: (_, __) => _oiPage(const MissionsScreen())),
+    GoRoute(path: AppRoutes.watchlist, pageBuilder: (_, __) => _oiPage(const WatchlistScreen())),
     GoRoute(path: AppRoutes.live, pageBuilder: (_, __) => _oiPage(const LiveDiscoveryScreen())),
     GoRoute(path: AppRoutes.ai, pageBuilder: (_, __) => _oiPage(const AiAssistantScreen())),
     GoRoute(

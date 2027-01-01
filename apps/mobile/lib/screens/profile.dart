@@ -123,6 +123,8 @@ class ProfileScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppSpacing.s6),
+              const _CommunitySection(),
+              const SizedBox(height: AppSpacing.s6),
               const EmptyView(
                 icon: Icons.article_outlined,
                 title: 'No reports yet',
@@ -154,6 +156,135 @@ class ProfileScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Contributions + achievements (Prompt 08) — real counts, verified kept
+/// honest and separate, milestones that never reward raw volume.
+class _CommunitySection extends StatefulWidget {
+  const _CommunitySection();
+
+  @override
+  State<_CommunitySection> createState() => _CommunitySectionState();
+}
+
+class _CommunitySectionState extends State<_CommunitySection> {
+  Map<String, dynamic>? _contrib;
+  List<dynamic> _achievements = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    Future.wait([
+      AuthState.instance.call('GET', '/v1/community/contributions'),
+      AuthState.instance.call('GET', '/v1/community/achievements'),
+    ]).then((r) {
+      if (!mounted) return;
+      setState(() {
+        if (r[0].ok) _contrib = r[0].data as Map<String, dynamic>?;
+        if (r[1].ok) {
+          _achievements = (r[1].data?['items'] as List?) ?? const [];
+        }
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final c = _contrib;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (c != null) ...[
+          Text('YOUR CONTRIBUTIONS', style: AppTypography.overline),
+          const SizedBox(height: AppSpacing.s3),
+          Wrap(
+            spacing: AppSpacing.s5,
+            runSpacing: AppSpacing.s3,
+            children: [
+              _cstat('${c['reports'] ?? 0}', 'reports'),
+              _cstat('${c['verifiedReports'] ?? 0}', 'verified'),
+              _cstat('${c['evidence'] ?? 0}', 'evidence'),
+              _cstat('${c['updates'] ?? 0}', 'updates'),
+              _cstat('${c['confirmations'] ?? 0}', 'confirmations'),
+              _cstat('${c['missionsContributed'] ?? 0}', 'missions'),
+            ],
+          ),
+          if ((c['areas'] as List? ?? const []).isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s3),
+            Text(
+              'You\u2019ve reported from: '
+              '${(c['areas'] as List).map((a) => '${a['name']} (${a['reports']})').join(' · ')}',
+              style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.s5),
+        ],
+        if (_achievements.isNotEmpty) ...[
+          Text('ACHIEVEMENTS', style: AppTypography.overline),
+          const SizedBox(height: AppSpacing.s3),
+          for (final a in _achievements)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.s3),
+              child: Opacity(
+                opacity: a['unlocked'] == true ? 1 : 0.55,
+                child: Row(
+                  children: [
+                    Text(a['icon'] as String? ?? '🏅',
+                        style: const TextStyle(fontSize: 22)),
+                    const SizedBox(width: AppSpacing.s3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(a['title'] as String? ?? '',
+                              style: AppTypography.titleCard),
+                          Text(a['blurb'] as String? ?? '',
+                              style: AppTypography.caption.copyWith(
+                                  color: scheme.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      a['unlocked'] == true
+                          ? 'Unlocked'
+                          : '${a['progress']} of ${a['target']}',
+                      style: AppTypography.caption.copyWith(color: scheme.primary),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.emoji_flags_outlined),
+          title: const Text('Community missions'),
+          subtitle: const Text('Report what\u2019s needed where you are'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push(AppRoutes.missions),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.bookmark_added_outlined),
+          title: const Text('Places you follow'),
+          subtitle: const Text('Manage watched places and alerts'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push(AppRoutes.watchlist),
+        ),
+      ],
+    );
+  }
+
+  Widget _cstat(String value, String label) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(value, style: AppTypography.statSmall),
+        Text(label, style: AppTypography.caption),
+      ],
     );
   }
 }

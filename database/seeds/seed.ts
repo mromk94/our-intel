@@ -130,6 +130,58 @@ async function seedUsers() {
   console.log(`[seed] users: devuser / moderator / admin (dev-session via handle)`);
 }
 
+/**
+ * Community missions (Prompt 08) — curated calls for reports on a theme.
+ * Scoped by category (and optionally geography); participation is
+ * computed live from matching published reports.
+ */
+async function seedMissions() {
+  const cat = async (key: string) =>
+    (await prisma.intelCategory.findUnique({ where: { key }, select: { id: true } }))?.id ?? null;
+  const now = Date.now();
+  const missions = [
+    {
+      title: 'Document road conditions',
+      summary: 'Potholes, closures and dodgy surfaces — photograph what the roads are really like where you are.',
+      categoryKey: 'traffic', goal: 15,
+    },
+    {
+      title: 'Map recurring flooding spots',
+      summary: 'Help the community build a picture of where water gathers every time it rains.',
+      categoryKey: 'weather', goal: 10,
+    },
+    {
+      title: 'Find broken public infrastructure',
+      summary: 'Streetlights out, damaged signage, broken benches — small faults worth recording.',
+      categoryKey: 'infrastructure', goal: 12,
+    },
+    {
+      title: 'What\u2019s on in your community?',
+      summary: 'Markets, clean-ups, gatherings and local events people nearby should know about.',
+      categoryKey: 'community', goal: 8,
+    },
+  ];
+  for (const m of missions) {
+    const categoryId = await cat(m.categoryKey);
+    const existing = await prisma.communityMission.findFirst({ where: { title: m.title } });
+    if (existing) {
+      await prisma.communityMission.update({
+        where: { id: existing.id },
+        data: { summary: m.summary, categoryId, goal: m.goal },
+      });
+    } else {
+      await prisma.communityMission.create({
+        data: {
+          title: m.title, summary: m.summary, categoryId, goal: m.goal,
+          startsAt: new Date(now - 3 * 864e5),
+          endsAt: new Date(now + 25 * 864e5),
+        },
+      });
+    }
+  }
+  console.log(`[seed] missions: ${missions.length}`);
+}
+
 async function main() {
   if (process.env.NODE_ENV === 'production' || process.env.APP_ENV === 'production') {
     throw new Error('Refusing to run development seeds in production.');
@@ -137,6 +189,7 @@ async function main() {
   await seedCategories();
   await seedGeography();
   await seedUsers();
+  await seedMissions();
   console.log('[seed] done.');
 }
 

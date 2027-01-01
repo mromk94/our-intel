@@ -27,8 +27,8 @@ export function friendlyError(raw?: string | null, fallback = 'Something went wr
     return 'Our Intel is having trouble connecting right now. Please try again shortly.';
   if (/503|502|500|unavailable|internal/.test(s))
     return 'Our Intel is having a problem on our side. Please try again shortly.';
-  if (/401|unauthorized|unauthenticated|invalid token|session/.test(s))
-    return 'Please sign in again to continue.';
+  if (/401|unauthorized|unauthenticated|invalid token|bearer|missing token|session/.test(s))
+    return 'Please sign in to continue.';
   if (/403|forbidden|permission/.test(s))
     return "You don't have access to do that.";
   if (/404|not found/.test(s))

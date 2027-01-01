@@ -360,6 +360,252 @@ class _SearchResultsScreenState extends State<SearchResultsScreen> {
   }
 }
 
+/// Community missions — curated calls for reports, live progress.
+class MissionsScreen extends StatefulWidget {
+  const MissionsScreen({super.key});
+
+  @override
+  State<MissionsScreen> createState() => _MissionsScreenState();
+}
+
+class _MissionsScreenState extends State<MissionsScreen> {
+  List<dynamic> _missions = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = await AuthState.instance.call('GET', '/v1/community/missions');
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (r.ok) {
+        _missions = (r.data?['items'] as List?) ?? const [];
+      } else {
+        _error = r.error;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ScreenScaffold(
+      title: 'Missions',
+      phase: _loading
+          ? ScreenPhase.loading
+          : _error != null
+              ? ScreenPhase.error
+              : ScreenPhase.ready,
+      errorMessage: _error,
+      onRetry: () { setState(() => _loading = true); _load(); },
+      empty: (!_loading && _missions.isEmpty)
+          ? const EmptyView(
+              icon: Icons.emoji_flags_outlined,
+              title: 'No missions right now',
+              body: 'New community missions appear here — check back soon.',
+            )
+          : null,
+      child: ListView(
+        padding: const EdgeInsets.all(AppSpacing.s5),
+        children: [
+          for (final m in _missions) ...[
+            Builder(builder: (_) {
+              final reports = (m['reports'] as num?) ?? 0;
+              final goal = (m['goal'] as num?) ?? 1;
+              final done = reports >= goal;
+              final cat = m['category'] as Map?;
+              final days = m['endsAt'] != null
+                  ? DateTime.parse(m['endsAt'] as String)
+                      .difference(DateTime.now())
+                      .inDays
+                  : null;
+              return Card(
+                margin: const EdgeInsets.only(bottom: AppSpacing.s4),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.s4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(m['title'] as String? ?? '',
+                          style: AppTypography.titleCard),
+                      const SizedBox(height: AppSpacing.s2),
+                      Text(
+                        [
+                          cat?['label'],
+                          m['place'] ?? 'Everywhere',
+                          if (days != null) days <= 0 ? 'Ending soon' : '$days days left',
+                        ].whereType<String>().join(' · '),
+                        style: AppTypography.caption
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: AppSpacing.s3),
+                      Text(m['summary'] as String? ?? '',
+                          style: AppTypography.bodySmall),
+                      const SizedBox(height: AppSpacing.s4),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: (reports / goal).clamp(0.0, 1.0),
+                          minHeight: 6,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.s2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              done
+                                  ? '✓ Goal reached — keep them coming'
+                                  : '$reports of $goal reports'
+                                  '${(m['mine'] as num? ?? 0) > 0 ? ' · ${m['mine']} from you' : ''}',
+                              style: AppTypography.caption,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => context.push(AppRoutes.compose),
+                            child: const Text('Add a report'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Watched places — everything the viewer follows geographically, with
+/// understandable alert controls.
+class WatchlistScreen extends StatefulWidget {
+  const WatchlistScreen({super.key});
+
+  @override
+  State<WatchlistScreen> createState() => _WatchlistScreenState();
+}
+
+class _WatchlistScreenState extends State<WatchlistScreen> {
+  static const _freq = {
+    'INSTANT': 'Straight away',
+    'DIGEST': 'Digest',
+    'MUTED': 'Off',
+  };
+
+  List<dynamic> _follows = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = await AuthState.instance.call('GET', '/v1/social/geo/following');
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (r.ok) {
+        _follows = (r.data as List?) ?? const [];
+      } else {
+        _error = r.error;
+      }
+    });
+  }
+
+  Map<String, dynamic>? _targetOf(Map<dynamic, dynamic> f) =>
+      (f['target'] as Map?)?.cast<String, dynamic>();
+
+  Future<void> _setFreq(Map<dynamic, dynamic> f, String freq) async {
+    final t = _targetOf(f);
+    if (t == null) return;
+    await AuthState.instance.call(
+      'PATCH',
+      '/v1/social/geo/${f['targetType']}/${t['id']}/follow',
+      body: {'frequency': freq},
+    );
+    _load();
+  }
+
+  Future<void> _unfollow(Map<dynamic, dynamic> f) async {
+    final t = _targetOf(f);
+    if (t == null) return;
+    await AuthState.instance
+        .call('DELETE', '/v1/social/geo/${f['targetType']}/${t['id']}/follow');
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScreenScaffold(
+      title: 'Places you follow',
+      phase: _loading
+          ? ScreenPhase.loading
+          : _error != null
+              ? ScreenPhase.error
+              : ScreenPhase.ready,
+      errorMessage: _error,
+      onRetry: () { setState(() => _loading = true); _load(); },
+      empty: (!_loading && _follows.isEmpty)
+          ? const EmptyView(
+              icon: Icons.add_location_alt_outlined,
+              title: 'No places followed yet',
+              body: 'Follow a place from a report, the map, or trends to get updates about it.',
+            )
+          : null,
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.s3),
+        children: [
+          for (final f in _follows) ...[
+            Builder(builder: (_) {
+              final t = _targetOf(f as Map);
+              final name = t?['name'] as String? ?? 'Place';
+              return ListTile(
+                leading: const Icon(Icons.place_outlined),
+                title: Text(name),
+                subtitle: Text(
+                    '${(f['targetType'] as String? ?? '').toLowerCase().replaceAll('_', ' ')} · alerts ${_freq[f['frequency']] ?? f['frequency']}'),
+                trailing: PopupMenuButton<String>(
+                  tooltip: 'Alert options',
+                  onSelected: (v) {
+                    if (v == 'unfollow') {
+                      _unfollow(f);
+                    } else {
+                      _setFreq(f, v);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    for (final e in _freq.entries)
+                      PopupMenuItem(
+                        value: e.key,
+                        child: Text(
+                            '${f['frequency'] == e.key ? '✓ ' : ''}Alerts: ${e.value}'),
+                      ),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(
+                        value: 'unfollow', child: Text('Unfollow')),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Trends — real ranked topics + Intel Pulse area summary (Prompt 11).
 class TrendsScreen extends StatefulWidget {
   const TrendsScreen({super.key});

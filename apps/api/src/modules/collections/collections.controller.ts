@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
-import type { User } from '@prisma/client';
+import { IsBoolean, IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { CollectionKind, GeoTargetType, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
 import { CollectionsService } from './collections.service';
@@ -9,6 +9,13 @@ import { CollectionsService } from './collections.service';
 class CreateCollectionDto {
   @IsString() @MaxLength(120) name!: string;
   @IsOptional() @IsBoolean() isPrivate?: boolean;
+  /** CUSTOM groups saved reports; WATCH groups followed places. */
+  @IsOptional() @IsEnum(CollectionKind) kind?: CollectionKind;
+}
+
+class AddAreaDto {
+  @IsEnum(GeoTargetType) type!: GeoTargetType;
+  @IsUUID() geoId!: string;
 }
 
 @ApiTags('collections')
@@ -37,5 +44,22 @@ export class CollectionsController {
   @Delete(':id/items/:reportId')
   removeItem(@CurrentUser() user: User, @Param('id') id: string, @Param('reportId') reportId: string) {
     return this.collections.removeItem(user.id, id, reportId);
+  }
+
+  @Delete(':id')
+  remove(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.collections.remove(user.id, id);
+  }
+
+  @Post(':id/areas')
+  @ApiOperation({ summary: 'Follow a place and file it under a WATCH collection' })
+  addArea(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: AddAreaDto) {
+    return this.collections.addArea(user.id, id, dto.type, dto.geoId);
+  }
+
+  @Delete(':id/areas/:followId')
+  @ApiOperation({ summary: 'Remove a followed place from a WATCH collection' })
+  removeArea(@CurrentUser() user: User, @Param('id') id: string, @Param('followId') followId: string) {
+    return this.collections.removeArea(user.id, id, followId);
   }
 }

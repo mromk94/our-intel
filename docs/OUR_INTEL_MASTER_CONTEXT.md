@@ -1071,3 +1071,43 @@ same draft/media pipeline, friendlier surface.
   tab state via IndexedStack (P02).
 - Verified: web tsc + next build clean (28 routes), flutter analyze
   clean, screenshot docs/design/after/search.png (real trends/pulse data).
+
+## OUR INTEL 2.0 — PROMPT 08: Community Participation & Healthy Engagement
+
+- **Schema** (migration 20261231270000_community_p08 — applied via
+  `migrate deploy`; `migrate dev` CANNOT run here: 20260101* migrations
+  sort before `init` on the shadow DB → P3006. Also note `next build`
+  overwrites .next/ while the dev server runs → CSS 404s → always
+  restart dev.sh after a prod build):
+  - community_missions: title/summary/categoryId?/countryId?/adminAreaId?/
+    goal/startsAt/endsAt. Participation computed live (no join table).
+  - geo_follows.collection_id → collections (SetNull) — WATCH
+    collections group existing geo follows.
+- **Seed**: 4 dev missions (road conditions→traffic, flooding→weather,
+  broken infrastructure→infrastructure, community events→community).
+- **GET /v1/community/missions** — active missions w/ live report counts
+  (category+geo+window match) + viewer's own count.
+- **GET /v1/community/achievements** — 7 computed milestones (first
+  report/evidence, observer×5 confirms, helpful neighbour×3 updates,
+  explorer×3 areas, consistent×4 weeks, researcher×3 VERIFIED) — real
+  counts, VERIFIED only counts for researcher.
+- **GET /v1/community/contributions** — reports/verified/evidence/
+  confirmations/updates/comments + top areas + missions contributed.
+- **GET /v1/community/digest** + **PATCH /v1/community/digest-optin** —
+  last-7d most-reported areas (labelled volume≠verdict), VERIFIED
+  reports, recently resolved, active missions; opt-in persisted in
+  user_preferences.notifications.weeklyDigest.
+- **Collections**: create accepts kind CUSTOM|WATCH; DELETE /:id;
+  POST/DELETE /:id/areas manage geo follows filed under a watchlist.
+- **Web**: /missions (progress bars, "n from you", → /report), /digest
+  (opt-in toggle + popular-vs-verified hint), /collections rebuilt
+  (create + watchlists w/ geo search add + followed places w/ alert
+  frequency Straight away/Digest/Off + unfollow), profile contributions
+  grid + achievements grid + .oi-celebrate unlock toast (oi-ach-seen).
+  Nav rail gained Missions + Digest.
+- **Mobile**: profile _CommunitySection (stats + achievements + links),
+  MissionsScreen + WatchlistScreen (frequency menu + unfollow), routes
+  /missions + /watchlist.
+- friendlyError learned bearer/missing-token → sign-in message (both).
+- Verified: 170/170 tests, api+web tsc, next build (30 routes),
+  flutter analyze, endpoints curl-verified, after/missions.png.
