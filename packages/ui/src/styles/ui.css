@@ -241,6 +241,15 @@
     color var(--oi-dur-fast) var(--oi-ease-standard);
 }
 .oi-chip:hover { border-color: var(--oi-border-strong); color: var(--oi-text-primary); }
+.oi-chip {
+  transition:
+    background-color var(--oi-dur-fast) var(--oi-ease-standard),
+    border-color var(--oi-dur-fast) var(--oi-ease-standard),
+    color var(--oi-dur-fast) var(--oi-ease-standard),
+    transform var(--oi-dur-fast) var(--oi-ease-standard);
+}
+.oi-chip:active:not(:disabled) { transform: scale(0.95); }
+.oi-chip--active { animation: oi-pop var(--oi-dur-fast) var(--oi-ease-emphasized) both; }
 .oi-chip--active {
   background: var(--oi-bg-accent-subtle);
   border-color: var(--oi-accent-primary);
@@ -502,6 +511,7 @@
   animation: oi-rise var(--oi-dur-normal) var(--oi-ease-decelerate) both;
 }
 .oi-toast--success { border-left: 3px solid var(--oi-success); }
+.oi-toast__check { flex: 0 0 auto; color: var(--oi-success); animation: oi-pop var(--oi-motion-success-pop, 0.3s) var(--oi-ease-emphasized, ease) both; }
 .oi-toast--error { border-left: 3px solid var(--oi-danger); }
 .oi-toast--info { border-left: 3px solid var(--oi-info); }
 

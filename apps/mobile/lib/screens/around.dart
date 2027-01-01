@@ -13,6 +13,7 @@ import '../app/prefs.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/theme.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 const _tileUrl = 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
@@ -58,7 +59,11 @@ String _badgeKey(String? status) => switch (status) {
 /// fallback); tiered sections, mini-map ring, nearby-area suggestions
 /// and a one-tap location watch.
 class AroundScreen extends StatefulWidget {
-  const AroundScreen({super.key});
+  const AroundScreen({super.key, this.initialMode});
+
+  /// Deep-link entry: `/around?mode=NEIGHBOURHOOD` opens a specific
+  /// discovery mode (used by the "My area" shortcut).
+  final String? initialMode;
 
   @override
   State<AroundScreen> createState() => _AroundScreenState();
@@ -85,6 +90,9 @@ class _AroundScreenState extends State<AroundScreen> {
   void initState() {
     super.initState();
     UserPrefs.instance.markExplored('around');
+    if (widget.initialMode != null && _modes.containsKey(widget.initialMode)) {
+      _mode = widget.initialMode!;
+    }
     SharedPreferences.getInstance().then((p) {
       final raw = p.getString(_storeKey);
       if (raw != null && mounted) {
@@ -160,7 +168,10 @@ class _AroundScreenState extends State<AroundScreen> {
             .call('DELETE', '/v1/social/geo/${f['type']}/${f['id']}/follow')
         : await AuthState.instance
             .call('POST', '/v1/social/geo/${f['type']}/${f['id']}/follow');
-    if (mounted && r.ok) setState(() => _followed = !_followed);
+    if (mounted && r.ok) {
+      setState(() => _followed = !_followed);
+      OiHaptics.success();
+    }
     if (mounted) setState(() => _followBusy = false);
   }
 
@@ -323,6 +334,7 @@ class _AroundScreenState extends State<AroundScreen> {
           : _error != null && _data == null
               ? ScreenPhase.error
               : ScreenPhase.ready,
+      loadingLabel: "Checking what's near you…",
       errorMessage: _error,
       onRetry: _load,
       child: ListView(
@@ -405,6 +417,7 @@ class _AroundScreenState extends State<AroundScreen> {
                     label: m.value,
                     active: _mode == m.key,
                     onTap: () {
+                      OiHaptics.select();
                       setState(() => _mode = m.key);
                       _load();
                     },
@@ -562,14 +575,12 @@ class _AroundScreenState extends State<AroundScreen> {
           if (items.isEmpty && !_loading && !restricted)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Text(
-                  _categoryId != null
-                      ? 'Nothing in this topic — try All topics or a wider scope.'
-                      : 'Quiet here — widen the scope or check a nearby area.',
-                  style: AppTypography.caption,
-                  textAlign: TextAlign.center,
-                ),
+              child: EmptyView(
+                icon: Icons.radar,
+                title: 'Nothing new in this area yet.',
+                body: _categoryId != null
+                    ? 'Nothing in this topic — try All topics or a wider scope.'
+                    : 'Widen the scope or check a nearby area.',
               ),
             ),
 

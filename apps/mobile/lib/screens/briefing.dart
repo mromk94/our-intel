@@ -5,6 +5,7 @@ import '../app/api.dart';
 import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 String _relTime(String? iso) {
@@ -73,8 +74,9 @@ class _BriefingScreenState extends State<BriefingScreen> {
     if (!mounted) return;
     if (r.ok) {
       setState(() => _data = r.data as Map<String, dynamic>);
+      OiHaptics.success();
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Briefing generated')));
+          .showSnackBar(const SnackBar(content: Text('Your briefing is ready.')));
     } else {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(r.error ?? 'Failed')));
@@ -151,6 +153,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
                     label: Text(label),
                     selected: _kind == k,
                     onSelected: (_) {
+                      OiHaptics.select();
                       setState(() => _kind = k);
                       _load();
                     },
@@ -167,7 +170,11 @@ class _BriefingScreenState extends State<BriefingScreen> {
             if (_loading)
               const Padding(
                 padding: EdgeInsets.all(AppSpacing.s6),
-                child: Center(child: CircularProgressIndicator()),
+                child: Center(child: Column(children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: AppSpacing.s4),
+                  LoadingNote('Assembling your briefing…'),
+                ])),
               )
             else if (_error != null)
               EmptyView(

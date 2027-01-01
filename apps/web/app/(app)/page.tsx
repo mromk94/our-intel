@@ -15,8 +15,9 @@ import {
   ISort, IUpvote,
 } from '../../components/icons';
 import Link from 'next/link';
-import { Hint, Tour } from '../../components/plain-ux';
+import { Hint, IllusCards, LoadingNote, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
+import { say } from '../../lib/delight';
 import { markExplored } from '../../lib/learn';
 import { friendlyError } from '../../lib/plain';
 import { onEvent } from '../../lib/realtime';
@@ -425,7 +426,12 @@ export default function HomePage() {
       {/* Pinned shortcuts (Prompt 13 §5) — user-picked quick destinations */}
       {prefs.shortcuts.length > 0 && (
         <nav className="oi-pins" aria-label="Pinned shortcuts">
-          {prefs.shortcuts.map((s) => (
+          {prefs.shortcuts.map((s) => s.href === '/around' ? (
+            <span key={s.label} className="oi-pin-stack">
+              <Link href={s.href}><IPin size={12} /> {s.label}</Link>
+              <Link href="/around?mode=NEIGHBOURHOOD" className="oi-pin-sub">My area</Link>
+            </span>
+          ) : (
             <Link key={s.label} href={s.href}><IPin size={12} /> {s.label}</Link>
           ))}
         </nav>
@@ -500,9 +506,12 @@ export default function HomePage() {
       )}
       {refreshing && items.length > 0 && <p className="oi-caption">Refreshing…</p>}
       {refreshing && items.length === 0 && !error && (
-        <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }} aria-hidden>
-          <SkeletonCard /><SkeletonCard /><SkeletonCard />
-        </div>
+        <>
+          <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }} aria-hidden>
+            <SkeletonCard /><SkeletonCard /><SkeletonCard />
+          </div>
+          <LoadingNote label={say.loadingFeed} />
+        </>
       )}
       {staleAt && (
         <p className="oi-netbar__stale" role="status">
@@ -513,11 +522,9 @@ export default function HomePage() {
       {!error && !refreshing && items.length === 0 && !loading && (
         <>
           <EmptyState
-            icon={segment === 'following' ? <IPeople size={30} /> : <IGlobe size={30} />}
+            icon={segment === 'following' ? <IPeople size={30} /> : <IllusCards />}
             title={segment === 'following' ? 'No reports from people you follow' : 'No reports yet'}
-            body={segment === 'following'
-              ? 'Follow correspondents and locations to build your feed.'
-              : 'Fresh intelligence will appear here.'}
+            body={segment === 'following' ? say.feedFollow : say.feedFresh}
             action={{ label: 'Browse global feed', onPress: () => setSegment('global') }}
           />
           <p className="oi-caption" style={{ textAlign: 'center', marginTop: -8 }}>
@@ -627,7 +634,7 @@ export default function HomePage() {
             </span>
           ) : (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <ICheckCircle size={12} /> You’re caught up — keep scrolling for the latest
+              <ICheckCircle size={12} /> {say.caughtUp} Keep scrolling for the latest.
             </span>
           )}
         </p>

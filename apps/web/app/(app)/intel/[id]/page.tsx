@@ -6,8 +6,9 @@ import { Button, CommentItem, EmptyState, LocationHeader, StatusIndicator, Verif
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../../components/screen-stub';
-import { Hint } from '../../../../components/plain-ux';
+import { Hint, LoadingNote } from '../../../../components/plain-ux';
 import { api, getToken } from '../../../../lib/api';
+import { nudge, say } from '../../../../lib/delight';
 import { markExplored } from '../../../../lib/learn';
 import { friendlyError } from '../../../../lib/plain';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline';
@@ -199,20 +200,32 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       const active = v.reactions.includes('UPVOTE');
       void optimistic(
         () => (active ? api.del(`/v1/intel/${id}/reactions/UPVOTE`) : api.put(`/v1/intel/${id}/reactions/UPVOTE`)),
-        () => set({ reactions: active ? v.reactions.filter((k) => k !== 'UPVOTE') : [...v.reactions, 'UPVOTE'] }),
+        () => { set({ reactions: active ? v.reactions.filter((k) => k !== 'UPVOTE') : [...v.reactions, 'UPVOTE'] }); if (!active) nudge(6); },
         () => set({ reactions: v.reactions }),
       );
     } else if (action === 'bookmark' || action === 'repost') {
       const key = action === 'bookmark' ? 'bookmarked' : 'reposted';
       void optimistic(
         () => (v[key] ? api.del(`/v1/intel/${id}/${action}`) : api.post(`/v1/intel/${id}/${action}`)),
-        () => set({ [key]: !v[key] }),
+        () => {
+          set({ [key]: !v[key] });
+          nudge(8);
+          if (action === 'bookmark') {
+            setNotice(v[key] ? say.unsaved : say.saved);
+            setTimeout(() => setNotice(null), 2500);
+          }
+        },
         () => set({ [key]: v[key] }),
       );
     } else if (!v.confirmed) {
       void optimistic(
         async () => api.post(`/v1/verification/reports/${id}/confirm`),
-        () => set({ confirmed: true }),
+        () => {
+          set({ confirmed: true });
+          nudge(10);
+          setNotice(say.confirmed);
+          setTimeout(() => setNotice(null), 3000);
+        },
         () => set({ confirmed: false }),
       );
     }
@@ -231,7 +244,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
     const reason = window.prompt('Report reason (SPAM, MISINFORMATION, HARASSMENT, ILLEGAL, GRAPHIC, OTHER):', 'OTHER');
     if (!reason) return;
     const r = await api.post(`/v1/intel/${id}/report`, { reason: reason.toUpperCase() });
-    setNotice(r.ok ? 'Reported to moderators — thank you' : (r.error ?? 'Report failed'));
+    setNotice(r.ok ? say.flagged : (r.error ?? 'Report failed'));
     setTimeout(() => setNotice(null), 3000);
   };
 
@@ -330,7 +343,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       </ScreenStub>
     );
   }
-  if (!report) return <ScreenStub title="Report" purpose="Loading…"><p className="oi-caption">Loading report…</p></ScreenStub>;
+  if (!report) return <ScreenStub title="Report" purpose="Loading…"><LoadingNote label={say.loadingReport} /></ScreenStub>;
 
   const counts = report._count ?? { confirmations: 0, comments: 0, updates: 0 };
 

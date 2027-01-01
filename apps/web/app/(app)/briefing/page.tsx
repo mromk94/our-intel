@@ -9,8 +9,9 @@ import { categoryColor } from '@our-intel/design-tokens';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
-import { Hint } from '../../../components/plain-ux';
+import { Hint, LoadingNote } from '../../../components/plain-ux';
 import { api, getToken } from '../../../lib/api';
+import { nudge, say } from '../../../lib/delight';
 import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import {
@@ -137,7 +138,7 @@ export default function BriefingPage() {
 
   const manualGenerate = useCallback(async (k: Kind) => {
     const r = await api.post<Briefing>('/v1/briefing/generate', { kind: k });
-    if (r.ok && r.data) { setData(r.data); toast('Briefing generated', 'success'); }
+    if (r.ok && r.data) { setData(r.data); toast('Your briefing is ready.', 'success'); nudge(10); }
     else toast(friendlyError(r.error, 'Generation failed'), 'error');
   }, [toast]);
 
@@ -264,7 +265,7 @@ export default function BriefingPage() {
           body="The briefing is built from the places, topics and incidents you follow."
           action={{ label: 'Sign in', onPress: () => { location.href = '/login'; } }} />
       )}
-      {loading && <p className="oi-caption">Reading the situation…</p>}
+      {loading && <LoadingNote label={say.loadingBriefing} />}
       {error && <EmptyState icon={<IDigest size={30} />} title="Briefing unavailable" body={error}
         action={{ label: 'Retry', onPress: () => void load(kind) }} />}
 

@@ -1452,3 +1452,48 @@ searchable help centre, and exploration-aware hint suppression.
   (web pages + mobile screens).
 - **Verified** — web tsc, flutter analyze clean; screenshots
   p18-help{,-m}.png, p18-demo.png, p18-onboard.png.
+
+
+## OUR INTEL 2.0 — PROMPT 19: MICRO-DELIGHT & PRODUCT PERSONALITY (+ pin merge)
+Shared microinteraction + voice layer across web and mobile; warm,
+clear, confident copy — never praise/gamification on sensitive events.
+- **Pin merge** — "My Area" removed as a separate default/preset
+  shortcut; it now lives nested under "Around You" (`.oi-pin-stack` +
+  `.oi-pin-sub` "└ My area" → `/around?mode=NEIGHBOURHOOD`). Around
+  accepts `?mode=` deep-links (applied via post-mount effect —
+  useState initializers race hydration and leave aria state stale).
+  Mobile: AroundScreen(initialMode) + `/around?mode=` route query +
+  nested "My area" tile under Around You in Profile.
+- **Web personality lib** — `lib/delight.ts`: `say.*` copy bank
+  (published="Good find. Your report is now published.", queued,
+  saved/unsaved, confirmed, followed/unfollowed, flagged,
+  caughtUp="You're all caught up.", nothingHere="Nothing new in this
+  area yet.", noResults, loading*), rotating LOADING_LINES, and
+  `nudge()` — navigator.vibrate micro-haptic, silently no-ops where
+  unsupported.
+- **LoadingNote** (plain-ux.tsx) — contextual rotating loading line
+  under skeletons ("Checking what's near you…", "Assembling your
+  briefing…"); wired into feed, around, briefing, incidents, intel
+  detail. Mobile: `LoadingNote` in states.dart (AnimatedSwitcher
+  rotation) + `ScreenScaffold.loadingLabel` param (around,
+  incidents list+room), briefing inline, feed skeleton footer.
+- **First-use illustrations** — `IllusRadar`/`IllusCards`/`IllusPin`/
+  `IllusBook` stroke-SVG scenes for EmptyState icon slots (feed,
+  around).
+- **Toast** — success toasts get a popping check glyph (ui Toast +
+  ui.css). `.oi-chip` gained press scale + pop on active (animated
+  filter selection). `.oi-swap` keyframes cross-fade the whole
+  Around result surface keyed on anchor+mode (gentle location
+  transitions).
+- **Action feedback** — web: nudge on react/bookmark/confirm +
+  notice copy (say.saved/say.confirmed), follow toast, briefing
+  "Your briefing is ready." Mobile: OiHaptics sweep — around mode
+  chips + follow, incident follow/frequency chips, intel
+  react/bookmark/confirm (+ SnackBars: "Saved — find it in
+  Collections.", "Confirmed — thanks for adding your sighting."),
+  briefing kind chips + generate, learn demo Next/Done.
+- **Publish** — web + mobile composer success headline → "Good find.
+  Your report is now published."; offline queue copy → "Your report
+  is saved. We'll send it when you're back online."; publish nudge.
+- **Verified** — web+ui tsc, flutter analyze clean; screenshots
+  p19-pins.png (nested pin), p19-around.png (?mode= deep-link).

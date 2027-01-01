@@ -123,7 +123,11 @@ final appRouter = GoRouter(
     ),
 
     // ---- Secondary destinations ----
-    GoRoute(path: AppRoutes.around, pageBuilder: (_, __) => _oiPage(const AroundScreen())),
+    GoRoute(
+      path: AppRoutes.around,
+      pageBuilder: (_, s) => _oiPage(
+          AroundScreen(initialMode: s.uri.queryParameters['mode'])),
+    ),
     GoRoute(path: AppRoutes.incidents, pageBuilder: (_, __) => _oiPage(const IncidentsScreen())),
     GoRoute(path: AppRoutes.briefing, pageBuilder: (_, __) => _oiPage(const BriefingScreen())),
     GoRoute(path: AppRoutes.learn, pageBuilder: (_, __) => _oiPage(const LearnScreen())),

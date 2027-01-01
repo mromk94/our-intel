@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { EmptyState, FilterChip, SkeletonCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
-import { Hint } from '../../../components/plain-ux';
+import { Hint, LoadingNote } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
+import { say } from '../../../lib/delight';
 import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import { IAlert, IChevronRight } from '../../../components/icons';
@@ -84,7 +85,10 @@ export default function IncidentsPage() {
         <EmptyState title="Couldn't load rooms" body={error} />
       )}
       {!error && items === null && (
-        <div className="oi-stack">{[0, 1, 2].map((i) => <SkeletonCard key={i} />)}</div>
+        <>
+          <div className="oi-stack">{[0, 1, 2].map((i) => <SkeletonCard key={i} />)}</div>
+          <LoadingNote label={say.loadingIncidents} />
+        </>
       )}
       {!error && items !== null && shown.length === 0 && (
         <EmptyState

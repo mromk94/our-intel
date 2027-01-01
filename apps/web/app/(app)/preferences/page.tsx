@@ -41,7 +41,6 @@ function Opt<T extends string>({ value, current, onPick, label }: { value: T; cu
 }
 
 const PRESET_SHORTCUTS: Shortcut[] = [
-  { label: 'My Area', href: '/map' },
   { label: 'Saved Intel', href: '/collections' },
   { label: 'Flooding', href: '/trends' },
   { label: 'Election Watch', href: '/trends' },

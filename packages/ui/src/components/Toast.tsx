@@ -40,6 +40,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div className="oi-toast-region" role="status" aria-live="polite">
             {toasts.map((t) => (
               <div key={t.id} className={`oi-toast oi-toast--${t.kind}`}>
+                {t.kind === 'success' && (
+                  <svg className="oi-toast__check" width="16" height="16" viewBox="0 0 16 16"
+                    fill="none" stroke="currentColor" strokeWidth="1.8"
+                    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6.5" opacity="0.45" />
+                    <path d="M5 8.2l2 2L11 5.8" />
+                  </svg>
+                )}
                 {t.message}
               </div>
             ))}

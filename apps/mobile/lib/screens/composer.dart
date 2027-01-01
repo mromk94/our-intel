@@ -1231,7 +1231,8 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
                       size: 64, color: context.verificationColors['verified']),
                 ),
                 const SizedBox(height: AppSpacing.s5),
-                Text('Report published', style: AppTypography.titleScreen),
+                Text('Good find. Your report is now published.',
+                    style: AppTypography.titleScreen, textAlign: TextAlign.center),
                 const SizedBox(height: AppSpacing.s3),
                 Text(
                   _publishedRef ?? '',

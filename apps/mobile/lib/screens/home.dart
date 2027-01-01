@@ -468,11 +468,17 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
     }
     if (_refreshing && _items.isEmpty) {
       // First cold load — shape-matched skeletons, never a bare spinner.
-      return ListView.separated(
+      return ListView(
         padding: const EdgeInsets.all(AppSpacing.s5),
-        itemCount: 3,
-        separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.s4),
-        itemBuilder: (_, __) => const _FeedCardSkeleton(),
+        children: [
+          const _FeedCardSkeleton(),
+          const SizedBox(height: AppSpacing.s4),
+          const _FeedCardSkeleton(),
+          const SizedBox(height: AppSpacing.s4),
+          const _FeedCardSkeleton(),
+          const SizedBox(height: AppSpacing.s4),
+          const LoadingNote('Pulling in the latest reports…'),
+        ],
       );
     }
     if (!_refreshing && _items.isEmpty) {

@@ -6,6 +6,7 @@ import '../app/prefs.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 String _relTime(String? iso) {
@@ -115,6 +116,7 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
           : _error != null && _items == null
               ? ScreenPhase.error
               : ScreenPhase.ready,
+      loadingLabel: 'Checking developing situations…',
       errorMessage: _error,
       onRetry: _load,
       child: ListView(
@@ -261,6 +263,7 @@ class _IncidentRoomScreenState extends State<IncidentRoomScreen> {
         _room = {..._room!, 'viewer': {'following': true, 'frequency': f}};
       }
     });
+    if (r.ok) OiHaptics.success();
   }
 
   Future<void> _unfollow() async {
@@ -306,6 +309,7 @@ class _IncidentRoomScreenState extends State<IncidentRoomScreen> {
           : _error != null && _room == null
               ? ScreenPhase.error
               : ScreenPhase.ready,
+      loadingLabel: 'Opening the room…',
       errorMessage: _error,
       onRetry: _load,
       child: _room == null
@@ -410,7 +414,10 @@ class _IncidentRoomScreenState extends State<IncidentRoomScreen> {
                     style: AppTypography.caption,
                   ),
                   selected: freq == f,
-                  onSelected: (_) => _follow(f),
+                  onSelected: (_) {
+                    OiHaptics.select();
+                    _follow(f);
+                  },
                 ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.notifications_off_outlined, size: 16),

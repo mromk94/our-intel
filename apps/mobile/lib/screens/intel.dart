@@ -12,6 +12,7 @@ import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/theme.dart';
 import '../design_system/plain.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 /// Intel detail — real report, evidence-weighted confirm, reactions,
@@ -79,6 +80,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
 
     if (action == 'react') {
       final active = (viewer['reactions'] as List? ?? []).contains('UPVOTE');
+      if (!active) OiHaptics.select();
       apply(() => viewer['reactions'] = active ? <dynamic>[] : ['UPVOTE']);
       final r = await AuthState.instance
           .call(active ? 'DELETE' : 'PUT', '/v1/intel/$id/reactions/UPVOTE');
@@ -86,14 +88,30 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     } else if (action == 'bookmark' || action == 'repost') {
       final key = '${action}ed';
       final was = viewer[key] == true;
+      if (!was) OiHaptics.success();
       apply(() => viewer[key] = !was);
+      if (action == 'bookmark' && !was && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Saved — find it in Collections.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ));
+      }
       final r = await AuthState.instance
           .call(was ? 'DELETE' : 'POST', '/v1/intel/$id/$action');
       if (!r.ok && mounted) setState(() => report.addAll(snapshot));
     } else if (action == 'confirm' && viewer['confirmed'] != true) {
+      OiHaptics.success();
       apply(() => viewer['confirmed'] = true);
       final r = await AuthState.instance
           .call('POST', '/v1/verification/reports/$id/confirm');
+      if (r.ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Confirmed — thanks for adding your sighting.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ));
+      }
       if (!r.ok && mounted) setState(() => report.addAll(snapshot));
     }
   }
@@ -164,6 +182,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     }
     final active = (((target)?['viewerReactions'] as List?) ?? const [])
         .contains(kind);
+    if (!active) OiHaptics.select();
     final r = await AuthState.instance.call(
       active ? 'DELETE' : 'PUT',
       '/v1/comments/$commentId/reactions/$kind',

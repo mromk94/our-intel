@@ -266,6 +266,19 @@ class _CommunitySectionState extends State<_CommunitySection> {
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.push(AppRoutes.around),
         ),
+        // Nested under Around You — same surface, your home scope.
+        Padding(
+          padding: const EdgeInsets.only(left: 28),
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.home_outlined, size: 20),
+            title: const Text('My area'),
+            subtitle: const Text('Your neighbourhood, at a glance'),
+            trailing: const Icon(Icons.chevron_right, size: 18),
+            onTap: () => context.push('${AppRoutes.around}?mode=NEIGHBOURHOOD'),
+          ),
+        ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.crisis_alert_outlined),

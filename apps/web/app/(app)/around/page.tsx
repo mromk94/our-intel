@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Button, EmptyState, FilterChip, VerificationBadge } from '@our-intel/ui';
+import { Button, EmptyState, FilterChip, VerificationBadge, useToast } from '@our-intel/ui';
 import { categoryColor } from '@our-intel/design-tokens';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
-import { Hint } from '../../../components/plain-ux';
+import { Hint, IllusRadar, LoadingNote } from '../../../components/plain-ux';
 import { api, getToken } from '../../../lib/api';
+import { nudge, say } from '../../../lib/delight';
 import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import {
@@ -129,9 +130,19 @@ function savePick(p: AnchorPick | null) {
  * nearby-area + topic suggestions and a one-tap location subscription.
  */
 export default function AroundPage() {
+  const { toast } = useToast();
   const router = useRouter();
   const [pick, setPick] = useState<AnchorPick | null>(null);
   const [mode, setMode] = useState<Mode>('AROUND');
+
+  /* Deep-link: /around?mode=NEIGHBOURHOOD preselects a discovery scope.
+     Applied in an effect — a useState initializer races hydration and can
+     leave the seg's aria state stale. */
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('mode');
+    if (q && MODES.some((m) => m.key === q)) setMode(q as Mode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [radius, setRadius] = useState(30);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [data, setData] = useState<AroundData | null>(null);
@@ -196,7 +207,11 @@ export default function AroundPage() {
     const r = followed
       ? await api.del(`/v1/social/geo/${f.type}/${f.id}/follow`)
       : await api.post(`/v1/social/geo/${f.type}/${f.id}/follow`);
-    if (r.ok) setFollowed(!followed);
+    if (r.ok) {
+      setFollowed(!followed);
+      nudge(10);
+      toast(followed ? say.unfollowed : say.followed(data!.anchor?.name ?? 'this area'), 'success');
+    }
     setFollowBusy(false);
   }, [data?.follow, followed, followBusy]);
 
@@ -485,10 +500,13 @@ export default function AroundPage() {
       {error && <EmptyState icon={<IBell size={30} />} title="Couldn't load the area" body={error}
         action={{ label: 'Retry', onPress: () => void load() }} />}
 
-      <div className="oi-around-grid">
+      {/* key on anchor+mode: a change cross-fades the whole result surface
+          instead of snapping — gentle "you moved somewhere" transition */}
+      <div className="oi-around-grid oi-swap"
+        key={`${mode}-${data?.anchor?.localityId ?? data?.anchor?.adminAreaId ?? `${data?.anchor?.lat}-${data?.anchor?.lng}`}`}>
         {/* ---- main column ---- */}
         <div className="oi-stack" style={{ gap: 'var(--oi-space-4)', minWidth: 0 }}>
-          {loading && !data && <p className="oi-caption">Scanning the area…</p>}
+          {loading && !data && <LoadingNote label={say.loadingAround} />}
 
           {data?.restricted && (
             <div className="oi-around-note" role="note">
@@ -498,11 +516,9 @@ export default function AroundPage() {
 
           {data && !loading && items.length === 0 && !data.restricted && (
             <EmptyState
-              icon={<IMap size={30} />}
-              title="Quiet here"
-              body={categoryId
-                ? 'Nothing in this topic yet — try All topics or a wider scope.'
-                : 'Nothing reported in this ring yet — widen the scope or check a nearby area.'}
+              icon={<IllusRadar />}
+              title={say.nothingHere}
+              body={categoryId ? say.quietTopic : say.quietScope}
             />
           )}
 

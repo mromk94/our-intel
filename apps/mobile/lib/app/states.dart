@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -30,6 +31,7 @@ class ScreenScaffold extends StatelessWidget {
     this.errorMessage,
     this.onRetry,
     this.skeleton,
+    this.loadingLabel,
     this.fab,
     this.bottomBar,
     required this.child,
@@ -47,6 +49,10 @@ class ScreenScaffold extends StatelessWidget {
 
   /// Custom skeleton layout; defaults to a generic card skeleton.
   final Widget? skeleton;
+
+  /// Optional contextual line under the loading skeleton — warm and
+  /// surface-specific ("Checking what's near you…"), never a bare wait.
+  final String? loadingLabel;
   final Widget? fab;
   final Widget? bottomBar;
   final Widget child;
@@ -110,7 +116,10 @@ class ScreenScaffold extends StatelessWidget {
             ),
           Expanded(
             child: switch (phase) {
-              ScreenPhase.loading => skeleton ?? const _DefaultSkeleton(),
+              ScreenPhase.loading => Column(children: [
+                  Expanded(child: skeleton ?? const _DefaultSkeleton()),
+                  if (loadingLabel != null) LoadingNote(loadingLabel!),
+                ]),
               ScreenPhase.error => _ErrorView(
                   message: errorMessage ?? 'Something went wrong.',
                   onRetry: onRetry,
@@ -225,6 +234,61 @@ class EmptyView extends StatelessWidget {
               ElevatedButton(onPressed: onAction, child: Text(actionLabel!)),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Contextual loading line — a warm, surface-specific caption shown
+/// under skeletons so waits feel attended, not frozen (Prompt 19).
+/// Cycles gently through a short rotation on long waits.
+class LoadingNote extends StatefulWidget {
+  const LoadingNote(this.label, {super.key});
+
+  /// First line; on long waits it rotates through [_rotation].
+  final String label;
+
+  static const _rotation = [
+    'Checking for anything new…',
+    'Almost there…',
+    'Still looking — hold on…',
+  ];
+
+  @override
+  State<LoadingNote> createState() => _LoadingNoteState();
+}
+
+class _LoadingNoteState extends State<LoadingNote> {
+  int _i = 0;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(milliseconds: 2400), (_) {
+      if (mounted) setState(() => _i = (_i + 1) % LoadingNote._rotation.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 300),
+        child: Text(
+          _i == 0 ? widget.label : LoadingNote._rotation[_i],
+          key: ValueKey(_i),
+          textAlign: TextAlign.center,
+          style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
         ),
       ),
     );

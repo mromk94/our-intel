@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button, CategorySelector, Select } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import { api } from '../../../lib/api';
+import { nudge, say } from '../../../lib/delight';
 import { markExplored } from '../../../lib/learn';
 import { friendlyError } from '../../../lib/plain';
 import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
@@ -362,6 +363,7 @@ export default function ReportPage() {
       try { localStorage.removeItem(LOCAL_KEY); } catch { /* noop */ }
       setQueued(null);
       setPublished({ id: res.data!.id, publicRef: res.data!.publicRef });
+      nudge([10, 40, 14]);
       setStep((s) => s + 1);
       return;
     }
@@ -701,7 +703,7 @@ export default function ReportPage() {
             ? (queued.error ? friendlyError(queued.error, 'We couldn\u2019t send this report.') : 'Couldn\u2019t send — you can retry from Saved reports.')
             : queued.status === 'uploading'
               ? 'Uploading your report now…'
-              : 'Your report is saved and waiting to send. It will publish automatically when you\u2019re back online.'}
+              : 'Your report is saved. We\u2019ll send it when you\u2019re back online.'}
         </p>
         {queued.mediaNames.length > 0 && (
           <p className="oi-caption" style={{ textAlign: 'center' }}>
@@ -720,10 +722,10 @@ export default function ReportPage() {
       <div key="5" className="composer-step composer-done">
         <span className="composer-done__ring" aria-hidden="true" />
         <span className="composer-done__check oi-pop" aria-hidden="true" style={{ display: 'inline-flex' }}><ICheckCircle size={28} /></span>
-        <h2 className="composer-hero" style={{ textAlign: 'center' }}>Report published</h2>
+        <h2 className="composer-hero" style={{ textAlign: 'center' }}>{say.published}</h2>
         <p className="composer-done__ref">{published?.publicRef}</p>
         <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 320 }}>
-          Your report is live and unverified — independent confirmations will update its status.
+          It's live as unverified — independent confirmations will update its status.
         </p>
         <div className="oi-row" style={{ gap: 8, justifyContent: 'center', marginTop: 8 }}>
           {published?.id && <Button onClick={() => router.push(`/intel/${published.id}`)}>View report</Button>}

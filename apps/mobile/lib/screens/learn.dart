@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/prefs.dart';
 import '../app/states.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 /// Help & Learn (Prompt 18) — searchable plain-language articles plus
@@ -569,6 +570,7 @@ class _DemoPlayerScreenState extends State<_DemoPlayerScreen> {
   int _idx = 0;
 
   void _finish() {
+    OiHaptics.success();
     UserPrefs.instance.markExplored(widget.demo.feature);
     Navigator.of(context).pop();
   }
@@ -625,7 +627,10 @@ class _DemoPlayerScreenState extends State<_DemoPlayerScreen> {
               if (_idx > 0)
                 TextButton(onPressed: () => setState(() => _idx--), child: const Text('Back')),
               ElevatedButton(
-                onPressed: () => last ? _finish() : setState(() => _idx++),
+                onPressed: () {
+                  OiHaptics.select();
+                  last ? _finish() : setState(() => _idx++);
+                },
                 child: Text(last ? 'Done' : 'Next'),
               ),
             ]),

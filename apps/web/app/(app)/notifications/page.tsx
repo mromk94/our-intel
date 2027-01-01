@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { EmptyState, FilterChip } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
+import { say } from '../../../lib/delight';
 import { onEvent } from '../../../lib/realtime';
 import {
   IAlert, IBell, ICheckCircle, ICheck, IDigest, IExclaimCircle, IFeed,
@@ -157,8 +158,8 @@ export default function NotificationsPage() {
       </div>
 
       {visible.length === 0 ? (
-        <EmptyState icon={<IBell size={30} />} title="All caught up"
-          body="Report updates, confirmations, follows and area alerts appear here." />
+        <EmptyState icon={<IBell size={30} />} title={say.caughtUp}
+          body={say.allCaughtUpBody} />
       ) : (
         <div className="oi-stack">
           {visible.map((n) => (

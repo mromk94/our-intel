@@ -46,7 +46,6 @@ export const DEFAULT_PREFS: Prefs = {
     { label: 'Incident Rooms', href: '/incidents' },
     { label: 'Your Briefing', href: '/briefing' },
     { label: 'Help & Learn', href: '/help' },
-    { label: 'My Area', href: '/map' },
     { label: 'Saved Intel', href: '/collections' },
   ],
 };
