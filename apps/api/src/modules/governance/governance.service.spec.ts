@@ -1,0 +1,145 @@
+import { ForbiddenException } from '@nestjs/common';
+import type { SheriffCommission } from '@prisma/client';
+import { GovernanceService, type SheriffTarget } from './governance.service';
+
+const NOW = Date.now();
+const DAY = 864e5;
+
+const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission => ({
+  id: 'c1', userId: 'sheriff-1', electionId: null,
+  level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
+  status: 'ACTIVE',
+  termStartAt: new Date(NOW - DAY), termEndsAt: new Date(NOW + 30 * DAY),
+  appointedById: 'admin-1', revokedById: null, revokedAt: null, revokeReason: null,
+  createdAt: new Date(NOW - DAY),
+  ...over,
+});
+
+const target = (over: Partial<SheriffTarget> = {}): SheriffTarget => ({
+  userId: 'u2',
+  role: 'USER',
+  residencyLevel: 'RESIDENT',
+  jurisdiction: { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' },
+  ...over,
+});
+
+describe('GovernanceService — sheriff foundation', () => {
+  const makePrisma = () => ({
+    sheriffCommission: { findMany: jest.fn().mockResolvedValue([]) },
+    userProfile: { findUnique: jest.fn().mockResolvedValue(null) },
+    moderationCase: { findUnique: jest.fn().mockResolvedValue(null) },
+    intelReport: { findUnique: jest.fn().mockResolvedValue(null) },
+  });
+  const svc = (prisma: unknown) => new GovernanceService(prisma as never);
+
+  describe('activeCommissions', () => {
+    it('filters to ACTIVE commissions inside their term window', async () => {
+      const prisma = makePrisma();
+      await svc(prisma).activeCommissions('u1');
+      const where = prisma.sheriffCommission.findMany.mock.calls[0][0].where;
+      expect(where.userId).toBe('u1');
+      expect(where.status).toBe('ACTIVE');
+      expect(where.termStartAt.lte).toBeInstanceOf(Date);
+      expect(where.termEndsAt.gt).toBeInstanceOf(Date);
+    });
+  });
+
+  describe('commissionCovers', () => {
+    it('COUNTRY commission covers any geo in the country', () => {
+      const s = svc(makePrisma());
+      const c = commission({ level: 'COUNTRY' });
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: 'x', localityId: 'y' })).toBe(true);
+      expect(s.commissionCovers(c, { countryId: 'gh', adminAreaId: null, localityId: null })).toBe(false);
+    });
+
+    it('ADMIN_AREA commission covers only its own area', () => {
+      const s = svc(makePrisma());
+      const c = commission({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' })).toBe(true);
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: 'abuja-fct', localityId: null })).toBe(false);
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: null, localityId: null })).toBe(false);
+    });
+
+    it('LOCALITY commission covers only its own locality', () => {
+      const s = svc(makePrisma());
+      const c = commission({ level: 'LOCALITY', localityId: 'lagos', adminAreaId: 'lagos-state' });
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' })).toBe(true);
+      expect(s.commissionCovers(c, { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'ikeja' })).toBe(false);
+    });
+  });
+
+  describe('assertSheriffTarget — authority boundary invariants', () => {
+    const s = svc(makePrisma());
+    const c = commission();
+
+    it('allows a plain in-jurisdiction user', () => {
+      expect(() => s.assertSheriffTarget(c, target())).not.toThrow();
+    });
+
+    it('rejects self-moderation', () => {
+      expect(() => s.assertSheriffTarget(c, target({ userId: 'sheriff-1' }))).toThrow(ForbiddenException);
+    });
+
+    it.each([
+      'MODERATOR', 'PLATFORM_ADMIN', 'SUPER_ADMIN', 'ELECTORAL_ADMIN',
+      'ANALYST', 'SUPPORT_AGENT', 'VERIFICATION_REVIEWER', 'GEO_ADMIN', 'TRUST_SAFETY_LEAD',
+    ] as const)('rejects staff role %s', (role) => {
+      expect(() => s.assertSheriffTarget(c, target({ role }))).toThrow(ForbiddenException);
+    });
+
+    it('rejects accredited diplomats', () => {
+      expect(() => s.assertSheriffTarget(c, target({ residencyLevel: 'DIPLOMAT' }))).toThrow(ForbiddenException);
+    });
+
+    it('rejects out-of-jurisdiction targets', () => {
+      expect(() =>
+        s.assertSheriffTarget(c, target({ jurisdiction: { countryId: 'ng', adminAreaId: 'abuja-fct', localityId: null } })),
+      ).toThrow(ForbiddenException);
+      expect(() => s.assertSheriffTarget(c, target({ jurisdiction: null }))).toThrow(ForbiddenException);
+    });
+  });
+
+  describe('resolveUserJurisdiction', () => {
+    it('builds the chain from the profile’s home locality', async () => {
+      const prisma = makePrisma();
+      prisma.userProfile.findUnique.mockResolvedValue({
+        countryId: 'ng',
+        homeLocality: { id: 'lagos', adminAreaId: 'lagos-state' },
+      });
+      const geo = await svc(prisma).resolveUserJurisdiction('u1');
+      expect(geo).toEqual({ countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' });
+    });
+
+    it('returns null when the user has no country', async () => {
+      const prisma = makePrisma();
+      prisma.userProfile.findUnique.mockResolvedValue({ countryId: null, homeLocality: null });
+      expect(await svc(prisma).resolveUserJurisdiction('u1')).toBeNull();
+    });
+  });
+
+  describe('resolveCaseJurisdiction', () => {
+    it('reads report geo columns for REPORT targets', async () => {
+      const prisma = makePrisma();
+      prisma.moderationCase.findUnique.mockResolvedValue({ targetType: 'REPORT', targetId: 'r1' });
+      prisma.intelReport.findUnique.mockResolvedValue({ countryId: 'ng', adminAreaId: 'lagos-state', localityId: null });
+      const geo = await svc(prisma).resolveCaseJurisdiction('case-1');
+      expect(geo).toEqual({ countryId: 'ng', adminAreaId: 'lagos-state', localityId: null });
+    });
+
+    it('falls back to the user profile for USER targets', async () => {
+      const prisma = makePrisma();
+      prisma.moderationCase.findUnique.mockResolvedValue({ targetType: 'USER', targetId: 'u9' });
+      prisma.userProfile.findUnique.mockResolvedValue({
+        countryId: 'ng', homeLocality: { id: 'lagos', adminAreaId: 'lagos-state' },
+      });
+      const geo = await svc(prisma).resolveCaseJurisdiction('case-1');
+      expect(geo?.localityId).toBe('lagos');
+    });
+
+    it('returns null for unsupported target types', async () => {
+      const prisma = makePrisma();
+      prisma.moderationCase.findUnique.mockResolvedValue({ targetType: 'COMMENT', targetId: 'cm1' });
+      expect(await svc(prisma).resolveCaseJurisdiction('case-1')).toBeNull();
+    });
+  });
+});

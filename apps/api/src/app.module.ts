@@ -43,6 +43,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
 import { CommunityModule } from './modules/community/community.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
 import { BriefingModule } from './modules/briefing/briefing.module';
+import { GovernanceModule } from './modules/governance/governance.module';
 
 @Module({
   imports: [
@@ -121,6 +122,7 @@ import { BriefingModule } from './modules/briefing/briefing.module';
     CommunityModule,
     TelemetryModule,
     BriefingModule,
+    GovernanceModule,
   ],
   controllers: [AppController],
   providers: [

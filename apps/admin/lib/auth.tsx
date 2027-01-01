@@ -6,7 +6,7 @@ import { api, getToken, setToken } from './api';
 /** Staff roles — mirror of the backend UserRole enum. */
 export type StaffRole =
   | 'USER' | 'ANALYST' | 'SUPPORT_AGENT' | 'VERIFICATION_REVIEWER'
-  | 'MODERATOR' | 'GEO_ADMIN' | 'TRUST_SAFETY_LEAD'
+  | 'MODERATOR' | 'GEO_ADMIN' | 'TRUST_SAFETY_LEAD' | 'ELECTORAL_ADMIN'
   | 'PLATFORM_ADMIN' | 'SUPER_ADMIN';
 
 export const STAFF: StaffRole[] = [
@@ -18,6 +18,8 @@ export const VERIFICATION: StaffRole[] = ['PLATFORM_ADMIN', 'TRUST_SAFETY_LEAD',
 export const TRUST_SAFETY: StaffRole[] = ['PLATFORM_ADMIN', 'TRUST_SAFETY_LEAD'];
 export const GEOGRAPHY: StaffRole[] = ['PLATFORM_ADMIN', 'GEO_ADMIN'];
 export const PLATFORM: StaffRole[] = ['PLATFORM_ADMIN'];
+/** Elections only — deliberately not part of STAFF. */
+export const ELECTORAL: StaffRole[] = ['PLATFORM_ADMIN', 'ELECTORAL_ADMIN'];
 
 export interface Me {
   id: string;

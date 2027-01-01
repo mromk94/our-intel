@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { User } from '@prisma/client';
+import { DIPLOMATIC_COVERAGE } from '../../common/auth/staff-roles';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ResidencyLevel } from '@prisma/client';
 
@@ -62,10 +63,11 @@ export class DiplomaticService {
     });
     if (!policy) return { allowed: true, reason: 'open-country', required: null, effective: 'UNDECLARED' };
 
-    // Staff hold diplomatic coverage by default — moderation, review and
-    // operations can't be blind to a restricted country's data. This grants
-    // regional access only; it confers no extra admin surface.
-    if (user && user.role !== 'USER') {
+    // Operational staff hold diplomatic coverage by default — moderation,
+    // review and operations can't be blind to a restricted country's data.
+    // This grants regional access only; it confers no extra admin surface.
+    // ELECTORAL_ADMIN is deliberately outside the set — elections mandate.
+    if (user && DIPLOMATIC_COVERAGE.includes(user.role)) {
       return { allowed: true, reason: 'staff-coverage', required: policy.requiredResidency, effective: 'DIPLOMAT' };
     }
 

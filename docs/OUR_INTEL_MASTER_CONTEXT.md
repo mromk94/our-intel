@@ -1695,3 +1695,29 @@ clear, confident copy — never praise/gamification on sensitive events.
 - **Verified** — 170/170 api tests, api+web tsc, flutter analyze clean;
   live curl e2e (sign → PUT → submit; anonymous sees only public items,
   owner sees both w/ `publicView:false`); CDP shots qc6-*.png.
+
+## Governance — PROMPT 01 foundation (governance_foundation)
+
+- **`ELECTORAL_ADMIN` role** — new `UserRole`; own `ELECTORAL` set in
+  `staff-roles.ts` (joins nothing else); `ROLE_RANK` below PLATFORM_ADMIN
+  so only platform/super admins can grant it. Admin panel mirror updated
+  (`lib/auth.tsx` + grant dropdown).
+- **Privilege hardening** — the five `role !== 'USER'` sites now use
+  purpose sets: `CONTENT_STAFF` (intel/clips/media edit+sign),
+  `DIPLOMATIC_COVERAGE` (restricted-country coverage), `LIVE_STAFF`
+  (verified-only bypass). ELECTORAL_ADMIN inherits none.
+- **Schema + migration** — `20270104120000_governance_foundation`:
+  enums (JurisdictionLevel, ElectionStatus, CandidacyStatus,
+  CommissionStatus, ChallengeStatus) + `NotificationKind.GOVERNANCE` +
+  6 models (CommunityElection, ElectionCandidacy, ElectionBallot,
+  SheriffCommission, SheriffAction, ElectionChallenge). Sheriff = USER +
+  commission row — never a role. NOTE: misordered `20260101*` migration
+  names break `migrate dev` shadow replay (pre-existing); new migrations
+  use `migrate diff` + `db execute` + `migrate resolve --applied`.
+- **`modules/governance/`** — GovernanceService exposes the authority
+  primitives (`activeCommissions`, `commissionCovers`,
+  `assertSheriffTarget` — self/staff/diplomat/jurisdiction guards,
+  `resolveUserJurisdiction`, `resolveCaseJurisdiction`) + read-only
+  `GET /api/v1/governance/sheriff/mine`. No write surfaces yet.
+- **Verified** — 192/192 api tests (170 baseline + 22 governance specs),
+  api+admin tsc clean, live route mapped + auth-gated.

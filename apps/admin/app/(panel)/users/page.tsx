@@ -13,7 +13,7 @@ interface U {
   restrictions?: { kind: string; reason?: string | null }[];
 }
 
-const ROLES: StaffRole[] = ['USER', 'ANALYST', 'SUPPORT_AGENT', 'VERIFICATION_REVIEWER', 'MODERATOR', 'GEO_ADMIN', 'TRUST_SAFETY_LEAD', 'PLATFORM_ADMIN', 'SUPER_ADMIN'];
+const ROLES: StaffRole[] = ['USER', 'ANALYST', 'SUPPORT_AGENT', 'VERIFICATION_REVIEWER', 'MODERATOR', 'GEO_ADMIN', 'TRUST_SAFETY_LEAD', 'ELECTORAL_ADMIN', 'PLATFORM_ADMIN', 'SUPER_ADMIN'];
 const RESTRICTIONS = ['POST_INTEL', 'COMMENT', 'REACT', 'MESSAGE', 'ALL_WRITE'];
 
 export default function UsersPage() {

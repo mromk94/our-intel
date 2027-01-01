@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Prisma, User } from '@prisma/client';
 import { assertNotRestricted } from '../../common/restrictions';
+import { LIVE_STAFF } from '../../common/auth/staff-roles';
 import { idOrPublicRef } from '../../common/identifiers';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
@@ -252,7 +253,7 @@ export class LiveService {
       const profile = await this.prisma.userProfile.findUnique({
         where: { userId: viewer.id }, select: { isVerified: true },
       });
-      const staff = viewer.role !== 'USER';
+      const staff = LIVE_STAFF.includes(viewer.role);
       if (!profile?.isVerified && !staff) {
         throw new ForbiddenException('This broadcast is limited to verified correspondents');
       }

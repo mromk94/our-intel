@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import type { Prisma, User } from '@prisma/client';
 import { assertNotRestricted } from '../../common/restrictions';
+import { CONTENT_STAFF } from '../../common/auth/staff-roles';
 import { idOrPublicRef } from '../../common/identifiers';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -305,7 +306,7 @@ export class ClipsService {
       select: { id: true, authorId: true },
     });
     if (!report) throw new NotFoundException('Clip not found');
-    if (report.authorId !== user.id && user.role === 'USER') {
+    if (report.authorId !== user.id && !CONTENT_STAFF.includes(user.role)) {
       throw new ForbiddenException('Only the author can set captions');
     }
     const video = await this.prisma.intelMedia.findFirst({

@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { MediaKind, Prisma, type User } from '@prisma/client';
 import type { Queue } from 'bullmq';
 import { MEDIA_EXT_BY_MIME, validateUploadRequest } from '../../common/media-policy';
+import { CONTENT_STAFF } from '../../common/auth/staff-roles';
 import { idOrPublicRef } from '../../common/identifiers';
 import { StorageService } from '../../common/storage';
 import type { AppConfig } from '../../config/configuration';
@@ -26,14 +27,14 @@ export class MediaService {
     @Inject(MEDIA_QUEUE_TOKEN) private readonly queue: Queue,
   ) {}
 
-  /** Caller must own the report (or be staff); report must not be retracted. */
+  /** Caller must own the report (or be content staff); report must not be retracted. */
   private async assertAttachable(reportId: string, user: User) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportId), deletedAt: null },
       select: { id: true, authorId: true, lifecycle: true },
     });
     if (!report) throw new NotFoundException('Report not found');
-    if (report.authorId !== user.id && user.role === 'USER') {
+    if (report.authorId !== user.id && !CONTENT_STAFF.includes(user.role)) {
       throw new ForbiddenException('Only the author can attach media');
     }
     if (report.lifecycle === 'RETRACTED' || report.lifecycle === 'REMOVED') {

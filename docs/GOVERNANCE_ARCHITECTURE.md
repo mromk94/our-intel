@@ -1,0 +1,601 @@
+# OUR INTEL — COMMUNITY GOVERNANCE ARCHITECTURE
+
+Status: **design document — no code yet.** Audit date basis: `main @ c1fc476`.
+
+---
+
+## 1. Existing architecture audit
+
+### 1.1 Identity, roles & RBAC
+
+- **`User.role : UserRole`** — `USER, ANALYST, SUPPORT_AGENT,
+  VERIFICATION_REVIEWER, MODERATOR, GEO_ADMIN, TRUST_SAFETY_LEAD,
+  PLATFORM_ADMIN, SUPER_ADMIN` (`schema.prisma:26`).
+- **`UserStatus`** — `ACTIVE | SUSPENDED | DELETED` (+ `deletedAt`
+  soft-delete). `AuthGuard` rejects non-ACTIVE/deleted sessions at
+  token resolution (`auth.guard.ts:48`).
+- **Guard chain** (global, `app.module.ts:129–131`):
+  `AuthGuard` → `RolesGuard` → `GlobalRateLimitGuard`.
+- **`RolesGuard`** — `@Roles(...)` metadata, `SUPER_ADMIN` bypasses every
+  check server-side (`roles.guard.ts`).
+- **`staff-roles.ts`** — grouped sets: `STAFF_READ` (all ops staff +
+  `ANALYST`), `MODERATION` (PLATFORM_ADMIN, TRUST_SAFETY_LEAD, MODERATOR),
+  `VERIFICATION`, `TRUST_SAFETY`, `GEOGRAPHY`, `PLATFORM`
+  (`['PLATFORM_ADMIN']` only), and `ROLE_RANK` for grant ordering.
+- **Role grants** — `AdminService.setUserRole` enforces
+  *can't grant at/above own rank, can't modify at/above own rank*
+  (`admin.service.ts:118`). Only `@Roles(...PLATFORM)` can reach it.
+
+### 1.2 The `role !== 'USER'` convention — critical finding
+
+Five call-sites treat *any non-USER role* as privileged:
+
+| Site | Effect a new non-USER role silently inherits |
+|---|---|
+| `intel.service.ts:459` | Edit **any published report's** title/description/address |
+| `clips.service.ts:308` | Edit **any clip's** metadata |
+| `media.service.ts:36` | Sign media uploads onto **other users'** reports |
+| `diplomatic.service.ts:68` | `staff-coverage` — clears **all** `CountryAccessPolicy` restrictions |
+| `live.service.ts:255` | Staff flag in live broadcast handling |
+
+**Consequence:** adding `SHERIFF` or `ELECTORAL_ADMIN` to `UserRole`
+without tightening these checks hands them powers far outside their
+mandate (a "sheriff" could edit any report globally; an electoral admin
+would inherit staff content-edit + media-sign surface). The design below
+handles this — see §4 and §9.
+
+### 1.3 Diplomat
+
+`residencyLevel: DIPLOMAT` on **`user_profiles`**, not a `UserRole`
+(`diplomatic.service.ts`). Platform-granted, never self-assignable, never
+demoted by `residencyVerified`. Effect is strictly regional access
+(`checkAccess`, `restrictedCountryIds` feed/map filters) — no admin
+surface anywhere. Staff (`role !== 'USER'`) get `staff-coverage`.
+
+### 1.4 Geographic hierarchy
+
+`Country → AdministrativeArea (self-parented, .level, .parentId) →
+Locality (.adminAreaId) → Landmark (.localityId/.adminAreaId)`.
+Reports carry `countryId/adminAreaId/localityId/landmarkId`;
+profiles carry `countryId` + `homeLocalityId` — everything needed for a
+jurisdiction resolver already exists.
+
+### 1.5 Moderation pipeline (complete, reusable)
+
+`ContentReport` → `ModerationCase` (priority queue, dedup by target) →
+`ModerationAction` — kinds: `NOTE, WARNING, ESCALATION, CONTENT_REMOVAL,
+VISIBILITY_RESTRICTION, ACCOUNT_RESTRICTION, ACCOUNT_SUSPENSION,
+ACCOUNT_BAN, REINSTATEMENT` — with real enforcement inside
+`ModerationService.takeAction` (report `lifecycle=REMOVED`,
+`visibility=RESTRICTED`, `Comment.status=HIDDEN`, `UserRestriction`
+rows, `User.status=SUSPENDED`), atomic case-status transitions,
+`AuditLog` + `MODERATION_ACTION` reputation events in the same tx.
+
+- **Scoped write restrictions** — `UserRestriction(kind: POST_INTEL |
+  COMMENT | REACT | MESSAGE | ALL_WRITE, expiresAt, liftedAt)`; enforced
+  at write time via `assertNotRestricted` in intel/interactions/clips/
+  live/messaging.
+- **Suspension** — status flip; `AuthGuard` kills all sessions.
+- **Appeals** — `Appeal` ↔ `ModerationAction`; approve = lift
+  restrictions + reactivate (admin.decideAppeal).
+- **Reporting** — any user files `ContentReport` via
+  `POST /v1/moderation/report`; escalated reasons (PRIVACY/VIOLENCE)
+  auto-open verification reviews.
+
+### 1.6 Audit, notifications, dashboard
+
+- `AuditLog` — append-only, created inside the same transaction as the
+  action (`action` namespaced: `moderation.*`, `admin.*`, `security.*`,
+  `diplomatic.*`).
+- `PrivilegedAccessLog` — mandatory justification for sensitive reveals.
+- **Notifications** — `NotificationDispatchService.notify({userId, kind,
+  title, body, targetType, targetId, dedupeKey, frequency})` →
+  `Notification` + `NotificationDelivery` honoring prefs/quiet hours/
+  digest; relay delivers SOCKET/PUSH. `NotificationKind` (16 values) —
+  `SYSTEM` fits governance today; a dedicated kind is cheap.
+- **Outbox** — `OutboxEvent` rows in the state-change tx, relay
+  (`outbox-relay.service.ts`, `setInterval` tick) publishes.
+- **Schedulers** — `setInterval`-based tick services already exist
+  (outbox relay, briefing) — the same pattern covers election
+  phase transitions + term expiry.
+- **Admin app** (`apps/admin/(panel)/`) — users, moderation, appeals,
+  security, access, geo, intel, media, verification, analytics, config.
+- **Community module** — missions/achievements/contributions/digest only;
+  no moderation function.
+
+### 1.7 Elections / voting
+
+**None exist.** No election, ballot, or voting models or endpoints.
+
+---
+
+## 2. Governance architecture — the load-bearing decision
+
+**Sheriff authority must be a *commission*, never a `UserRole`.**
+
+`UserRole` is *ambient, global, and ambient-authority*: every
+`@Roles`-gated endpoint and every `role !== 'USER'` check responds to it
+platform-wide, forever. There is no mechanism to scope a role by
+jurisdiction — bolted-on checks would fight the enum's nature and every
+new `role !== 'USER'` site would silently re-leak powers.
+
+Instead:
+
+```
+users.role stays USER                    (zero blast radius)
+        +
+SheriffCommission row (userId × jurisdiction)   (the entire authority)
+        +
+service-layer jurisdiction + target checks       (enforcement point)
+```
+
+A sheriff reaches **no** existing `@Roles` endpoint (they stay `USER`).
+Their powers live only in new `governance` endpoints that verify
+`active commission ∩ target jurisdiction` inside the service on every
+call — revocable instantly, auditable per-action, impossible to exceed
+because the code paths physically don't exist for them elsewhere.
+
+**Electoral Admin** is different: it is a genuine *platform staff tier*
+with a dedicated (not general) surface — warranted as a real
+`UserRole.ELECTORAL_ADMIN`, admitted **only** into a new `ELECTORAL`
+role-set, and **never** added to `STAFF_READ`, `MODERATION`,
+`VERIFICATION`, `TRUST_SAFETY`, `GEOGRAPHY`, or `PLATFORM`. The five
+`role !== 'USER'` escape hatches (§1.2) are tightened so the tier gets
+diplomatic *visibility* (needed to oversee community elections) but **not**
+content-edit/media-sign/live-staff powers.
+
+### Role hierarchy (target state)
+
+```
+SUPER_ADMIN            ultimate authority; bypasses RolesGuard (unchanged)
+PLATFORM_ADMIN         full ops surface (unchanged)
+ELECTORAL_ADMIN        NEW — election management, certification,
+                       commission oversight only (ELECTORAL role-set)
+TRUST_SAFETY_LEAD      (unchanged)
+MODERATOR              (unchanged)
+GEO_ADMIN / VERIFICATION_REVIEWER / SUPPORT_AGENT / ANALYST  (unchanged)
+
+DIPLOMAT               classification on user_profiles — unchanged;
+                       can never hold a commission, never be a sheriff
+                       target, never be moderated by a sheriff
+
+SHERIFF                NOT a role — an elected, jurisdiction-bound
+                       commission on an ordinary USER account
+
+USER                   community users — the sheriff's only subject class
+```
+
+`ROLE_RANK` (grant-ordering): insert `ELECTORAL_ADMIN` between
+`TRUST_SAFETY_LEAD` and `PLATFORM_ADMIN` → only `PLATFORM_ADMIN` /
+`SUPER_ADMIN` can grant it, and it can grant nothing (it never reaches
+`setUserRole` — that endpoint stays `@Roles(...PLATFORM)`).
+
+---
+
+## 3. Permission matrix
+
+Legend: ✓ allowed · — denied · ⊘ scoped
+
+| Capability | USER | SHERIFF (in jurisdiction) | ELECTORAL_ADMIN | MODERATOR | PLATFORM_ADMIN | SUPER_ADMIN |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| Post/report/comment/react | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| File content reports | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Vote in community elections | ⊘ eligible voters | ✓ (not own election) | — (recused) | ✓ | ✓ | ✓ |
+| Run for sheriff | ⊘ eligible | n/a (holds office) | — (recused) | — | — | — |
+| View jurisdiction case queue | — | ⊘ own jurisdiction only | ✓ oversight view | ✓ global | ✓ | ✓ |
+| Warn / note user | — | ⊘ in-jurisdiction, USER targets only | — | ✓ | ✓ | ✓ |
+| Content removal / visibility restriction | — | ⊘ in-jurisdiction, action queued to oversight | — | ✓ global | ✓ | ✓ |
+| Scoped `UserRestriction` (POST_INTEL/COMMENT/REACT/MESSAGE) | — | ⊘ in-jurisdiction, capped duration | — | ✓ | ✓ | ✓ |
+| Suspend / ban accounts | — | — | — | ⊘ via cases | ✓ | ✓ |
+| Lift restrictions / decide appeals | — | — | — | ✓ | ✓ | ✓ |
+| Manage elections (schedule/cancel/disqualify) | — | — | ✓ | — | ✓ | ✓ |
+| Certify elections / commission sheriffs | — | — | ✓ | — | ✓ | ✓ |
+| Suspend / revoke commissions | — | — | ✓ | — | ✓ | ✓ |
+| Decide election challenges | — | — | ✓ | — | ✓ | ✓ |
+| Reverse a sheriff action | — | — | ✓ | ✓ | ✓ | ✓ |
+| Grant roles | — | — | — | — | ⊘ below own rank | ✓ |
+| Platform config / broadcast | — | — | — | — | ✓ | ✓ |
+| Privileged reveals (anon author, coords) | — | — | — | — | ⊘ TRUST_SAFETY | ✓ |
+| Admin console login | — | — | ⊘ governance panel only | ✓ | ✓ | ✓ |
+
+**Hard invariants (enforced in `GovernanceService.assertSheriffTargetable`,
+executed at action time — never from a cached queue row):**
+
+1. Sheriff's commission is `ACTIVE`, unexpired.
+2. Target's resolved geo is inside the commission's jurisdiction.
+3. Target user's `role === 'USER'` (any staff role → reject).
+4. Target holds no active `SheriffCommission` (sheriff ≠ sheriff).
+5. Target `profile.residencyLevel !== 'DIPLOMAT'` (diplomatic immunity).
+6. Target ≠ the acting sheriff (no self-moderation).
+7. Action kind ∈ the sheriff subset: `NOTE, WARNING,
+   VISIBILITY_RESTRICTION, CONTENT_REMOVAL, ACCOUNT_RESTRICTION`
+   (scoped kinds only, mandatory `expiresAt`).
+   `ACCOUNT_SUSPENSION/BAN`, `REINSTATEMENT`, `ESCALATION` —
+   never available to sheriffs.
+
+---
+
+## 4. Database design
+
+```prisma
+enum JurisdictionLevel { COUNTRY ADMIN_AREA LOCALITY }
+
+enum ElectionStatus {
+  SCHEDULED        // created, future window
+  NOMINATIONS      // candidacies open
+  VOTING           // ballots open
+  TALLYING         // closed, awaiting certification
+  CERTIFIED        // sealed; commission(s) issued
+  CHALLENGED       // under challenge review
+  CANCELLED        // voided by electoral admin / global admin
+}
+
+enum CandidacyStatus { NOMINATED ACCEPTED WITHDRAWN REJECTED DISQUALIFIED }
+
+enum CommissionStatus { ACTIVE SUSPENDED REVOKED EXPIRED RESIGNED }
+
+enum ChallengeStatus { OPEN UPHELD REJECTED }
+
+/// A community election for one jurisdiction node.
+model CommunityElection {
+  id               String           @id @default(uuid()) @db.Uuid
+  level            JurisdictionLevel
+  countryId        String           @map("country_id") @db.Uuid
+  adminAreaId      String?          @map("admin_area_id") @db.Uuid
+  localityId       String?          @map("locality_id") @db.Uuid
+  seats            Int              @default(1)
+  status           ElectionStatus   @default(SCHEDULED)
+  nominationsOpenAt  DateTime       @map("nominations_open_at")  @db.Timestamptz
+  nominationsCloseAt DateTime       @map("nominations_close_at") @db.Timestamptz
+  votingOpenAt     DateTime         @map("voting_open_at")  @db.Timestamptz
+  votingCloseAt    DateTime         @map("voting_close_at") @db.Timestamptz
+  createdById      String           @map("created_by_id") @db.Uuid
+  tallySnapshot    Json?            @map("tally_snapshot") @db.JsonB   // counts at close — tamper-evidence
+  certifiedById    String?          @map("certified_by_id") @db.Uuid
+  certifiedAt      DateTime?        @map("certified_at") @db.Timestamptz
+  cancelledReason  String?          @map("cancelled_reason")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  candidacies ElectionCandidacy[]
+  ballots     ElectionBallot[]
+  challenges  ElectionChallenge[]
+  commissions SheriffCommission[]
+
+  @@index([status, votingCloseAt])
+  @@index([countryId, adminAreaId, localityId])
+  @@map("community_elections")
+}
+
+model ElectionCandidacy {
+  id         String          @id @default(uuid()) @db.Uuid
+  electionId String          @map("election_id") @db.Uuid
+  userId     String          @map("user_id") @db.Uuid
+  statement  String?         @db.VarChar(2000)
+  status     CandidacyStatus @default(NOMINATED)
+  decidedById String?        @map("decided_by_id") @db.Uuid   // disqualifier
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  ballots  ElectionBallot[]
+
+  @@unique([electionId, userId])
+  @@index([userId])
+  @@map("election_candidacies")
+}
+
+/// Secret ballot — the voter link exists for uniqueness + fraud review
+/// but is NEVER exposed in any read API (see §9).
+model ElectionBallot {
+  id          String   @id @default(uuid()) @db.Uuid
+  electionId  String   @map("election_id") @db.Uuid
+  candidacyId String   @map("candidacy_id") @db.Uuid
+  voterId     String   @map("voter_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  election  CommunityElection  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  candidacy ElectionCandidacy  @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
+
+  @@unique([electionId, voterId])          // one ballot, enforced in DB
+  @@index([electionId, candidacyId])
+  @@map("election_ballots")
+}
+
+/// The elected office — jurisdiction-bound community moderator.
+model SheriffCommission {
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String           @map("user_id") @db.Uuid
+  electionId  String?          @map("election_id") @db.Uuid   // null = direct appointment
+  level       JurisdictionLevel
+  countryId   String           @map("country_id") @db.Uuid
+  adminAreaId String?          @map("admin_area_id") @db.Uuid
+  localityId  String?          @map("locality_id") @db.Uuid
+  status      CommissionStatus @default(ACTIVE)
+  termStartAt DateTime         @map("term_start_at") @db.Timestamptz
+  termEndsAt  DateTime         @map("term_ends_at") @db.Timestamptz
+  appointedById String         @map("appointed_by_id") @db.Uuid // electoral admin
+  revokedById  String?         @map("revoked_by_id") @db.Uuid
+  revokedAt    DateTime?       @map("revoked_at") @db.Timestamptz
+  revokeReason String?         @map("revoke_reason")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection? @relation(fields: [electionId], references: [id], onDelete: SetNull)
+  actions  SheriffAction[]
+
+  // one ACTIVE commission per user — partial unique index via migration
+  @@index([userId, status])
+  @@index([countryId, adminAreaId, localityId, status])
+  @@map("sheriff_commissions")
+}
+
+/// Links a sheriff-originated ModerationAction back to its commission —
+/// oversight, reversal queries, accountability stats. The action itself
+/// is a normal ModerationAction, so appeals/enforcement reuse the
+/// existing pipeline untouched.
+model SheriffAction {
+  id           String   @id @default(uuid()) @db.Uuid
+  commissionId String   @map("commission_id") @db.Uuid
+  actionId     String   @unique @map("action_id") @db.Uuid      // moderation_actions.id
+  caseId       String   @map("case_id") @db.Uuid                // moderation_cases.id
+  jurisdiction Json     @map("jurisdiction") @db.JsonB          // resolved target geo snapshot
+  reversedById String?  @map("reversed_by_id") @db.Uuid
+  reversedAt   DateTime? @map("reversed_at") @db.Timestamptz
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  commission SheriffCommission @relation(fields: [commissionId], references: [id])
+  action     ModerationAction  @relation(fields: [actionId], references: [id], onDelete: Cascade)
+
+  @@index([commissionId, createdAt])
+  @@map("sheriff_actions")
+}
+
+/// Dispute against an election's conduct or tally.
+model ElectionChallenge {
+  id          String          @id @default(uuid()) @db.Uuid
+  electionId  String          @map("election_id") @db.Uuid
+  challengerId String         @map("challenger_id") @db.Uuid
+  body        String          @db.VarChar(2000)
+  status      ChallengeStatus @default(OPEN)
+  decisionById String?        @map("decision_by_id") @db.Uuid
+  decisionNote String?        @map("decision_note")
+  decidedAt   DateTime?       @map("decided_at") @db.Timestamptz
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+
+  @@index([electionId, status])
+  @@map("election_challenges")
+}
+```
+
+`UserRole` gains **`ELECTORAL_ADMIN`**; `NotificationKind` gains
+**`GOVERNANCE`** (nominations open, voting open, results certified,
+commission issued/suspended/revoked, sheriff-action warnings).
+
+`User` relations: `candidacies`, `ballotsCast` (not exposed),
+`commissions` (public on profile as the "Sheriff of X" badge),
+`electionsCreated`, `challengesFiled`.
+
+`ModerationAction` relations: `sheriffAction SheriffAction?`.
+
+---
+
+## 5. Jurisdiction model
+
+A jurisdiction is one geo node: `{level, countryId, adminAreaId?,
+localityId?}` (`countryId` always populated — the containment root).
+
+`JurisdictionService` resolves any target into its geo chain and tests
+containment **server-side only**:
+
+```
+report target   → report.countryId / adminAreaId / localityId
+comment target  → parent report's geo
+user target     → profile.homeLocalityId → locality.adminAreaId
+                  → area.countryId  (fallback profile.countryId)
+incident target → incident country/adminArea/location chain
+```
+
+Containment: `LOCALITY` commission covers that locality (and its
+landmarks); `ADMIN_AREA` covers the area + descendant areas (`parentId`
+walk) + their localities; `COUNTRY` covers all descendants. Admin-area
+descendants resolved via a bounded recursive CTE or memoized parent
+walk — both already postgis-free string FKs.
+
+Client-submitted jurisdiction hints are ignored entirely — the service
+recomputes from the target row every call.
+
+---
+
+## 6. Election lifecycle
+
+```
+SCHEDULED ──(sweep @ nominationsOpenAt)──▶ NOMINATIONS
+NOMINATIONS ──(sweep @ nominationsCloseAt; ≥1 ACCEPTED candidacy
+               else auto-CANCELLED)──▶ VOTING
+VOTING ──(sweep @ votingCloseAt → write tallySnapshot)──▶ TALLYING
+TALLYING ──(electoral admin: certify)──▶ CERTIFIED
+           └ SheriffCommission rows minted for winners
+TALLYING ──(challenge filed)──▶ CHALLENGED ──(decision)──▶ TALLYING|CANCELLED
+any pre-certification state ──(admin cancel + reason)──▶ CANCELLED
+```
+
+- **Phase transitions** — a `GovernanceSweepService` (`setInterval` tick,
+  same pattern as outbox-relay/briefing) advances due elections inside
+  transactions; every transition writes an `audit_logs` row
+  (`governance.election_*`) + `GOVERNANCE` notifications to followers of
+  that jurisdiction (`GeoFollow`/`AreaFollow` — the fan-out already
+  exists for alerts).
+- **Eligibility** (candidate + voter, checked at action time):
+  `status=ACTIVE`, `role='USER'`, no active commission, no active
+  `ALL_WRITE` restriction, account age ≥ `governance.minAccountAgeDays`
+  (PlatformConfig, default 30), home geo inside jurisdiction
+  (`homeLocalityId` → chain, or verified `countryId` for COUNTRY
+  elections). Staff + diplomats may vote if resident but may not run.
+- **Nomination** — self-nomination + statement; electoral admin may
+  `DISQUALIFY` with reason (audited); candidacy `ACCEPTED` by default.
+- **Ballot** — one per (election, voter), DB-unique, cast only during
+  `VOTING`. Ballot read APIs return counts/aggregates only — never a
+  voter→choice mapping.
+- **Tally** — on `votingCloseAt` the sweep freezes a `tallySnapshot`
+  `{candidacyId: count}` into the election row (tamper evidence) and
+  notifies electoral admins.
+- **Certification** — electoral admin certifies: validates snapshot vs
+  live recount, mints `SheriffCommission`(s) (term =
+  `governance.sheriffTermDays`, default 90), notifies winner +
+  jurisdiction followers, audits. Certification is the **only** path to
+  a commission (except `appointedById` direct appointment for bootstraps
+  — same endpoint, `electionId: null`, audited).
+- **Challenge** — eligible voter files during `TALLYING`; pauses
+  certification; decided by electoral admin (or higher); upheld →
+  `CANCELLED` (and optionally rescheduled), rejected → back to `TALLYING`.
+
+---
+
+## 7. Moderation lifecycle (sheriff track)
+
+```
+community reports / sheriff observation
+        │
+        ▼
+Sheriff opens case in own jurisdiction
+(existing ModerationCase, dedup rules unchanged)
+        │
+        ▼
+sheriffAct() ── GovernanceService checks §3 invariants ──▶
+ModerationService.takeAction()  (unchanged enforcement core)
+        │
+        ▼
+ModerationAction + SheriffAction link (commission, jurisdiction snapshot)
+        │
+        ├─▶ subject notified (GOVERNANCE kind) + may appeal (existing flow)
+        ├─▶ electoral-admin oversight queue (scoped, per jurisdiction)
+        └─▶ reversal path: electoral admin / global staff issue corrective
+            ModerationAction + mark SheriffAction.reversed*
+```
+
+- **Case queue scoping** — `GET /v1/governance/sheriff/cases` filters
+  `ModerationCase` by jurisdiction containment of the target (resolved
+  per row); sheriffs never see the global queue.
+- **Accountability stats** — per commission: actions taken, reversed
+  count, appeals filed/upheld, expiry — surfaced to electoral admins and
+  (publicly, as aggregates) on the jurisdiction page.
+- **Term expiry / suspension / revocation** — sweep expires
+  `termEndsAt`; electoral admins + `MODERATION`-set staff can
+  `SUSPEND`/`REVOKE` (mandatory reason, audited, subject notified).
+  A suspended/revoked commission fails invariant #1 instantly — no
+  caching, no grace.
+- **Recall** — (phase 2) recall election on the same machinery,
+  triggered by challenge threshold or admin.
+
+---
+
+## 8. API + module layout
+
+New `modules/governance/` (registered in `app.module.ts`):
+
+| Endpoint | Guard |
+|---|---|
+| `GET /v1/governance/jurisdictions` — commissions + open elections by geo | `@Public` |
+| `GET /v1/governance/elections?countryId&adminAreaId&localityId` | `@Public` |
+| `GET /v1/governance/elections/:id` — candidacies + tally counts (no voter data) | `@Public` |
+| `POST /v1/governance/elections/:id/nominate` | auth — eligibility-checked |
+| `POST /v1/governance/elections/:id/vote` | auth — one-ballot DB unique |
+| `POST /v1/governance/elections/:id/challenge` | auth — eligible voters |
+| `GET /v1/governance/sheriff/cases` — jurisdiction-scoped queue | active commission |
+| `POST /v1/governance/sheriff/cases/:id/actions` — sheriff subset only | active commission + invariants |
+| `GET /v1/governance/sheriff/record` — own commission + stats | active commission |
+| `POST /v1/governance/admin/elections` — schedule | `@Roles(...ELECTORAL)` |
+| `POST /v1/governance/admin/elections/:id/cancel|disqualify|certify` | `@Roles(...ELECTORAL)` |
+| `POST /v1/governance/admin/challenges/:id/decide` | `@Roles(...ELECTORAL)` |
+| `GET /v1/governance/admin/commissions?…` + `POST …/:id/suspend|revoke` | `@Roles(...ELECTORAL)` |
+| `POST /v1/governance/admin/sheriff-actions/:id/reverse` | `@Roles(...ELECTORAL, ...MODERATION)` |
+
+`staff-roles.ts`: `ELECTORAL = ['PLATFORM_ADMIN', 'ELECTORAL_ADMIN']`.
+
+UI: admin app gains a **Governance** panel (elections, commissions,
+oversight queue, challenges). Web `/community` pages list elections +
+vote UI; profile shows "Sheriff of {jurisdiction}" badge from the
+active commission (read-only). Mobile follows.
+
+---
+
+## 9. Security risks & mitigations
+
+| Risk | Mitigation |
+|---|---|
+| New `UserRole` value tripping `role !== 'USER'` conventions (§1.2 — edit-any-report, media-sign, live staff) | **Commission model for sheriffs** (no role). For `ELECTORAL_ADMIN`: keep diplomatic visibility; tighten `intel.service.ts:459`, `clips.service.ts:308`, `media.service.ts:36`, `live.service.ts:255` from `role === 'USER'` to a named content-staff set (`PLATFORM_ADMIN, MODERATOR, TRUST_SAFETY_LEAD`) — behavior identical for every existing role, closes the leak. |
+| Sheriff reaching `@Roles` endpoints | Impossible — sheriffs keep `role=USER`. |
+| Jurisdiction spoofing via client input | Server resolves containment from the target row on every action; client hints ignored. |
+| Sheriff moderating staff/diplomats/self/other sheriffs | `assertSheriffTargetable` — fresh target read at action time, all 7 invariants, 403 otherwise. |
+| Ballot stuffing / sockpuppets | `@@unique(electionId, voterId)`; eligibility (age, status, no ALL_WRITE, jurisdiction residency); `failedAttempts`-style anomaly detection is a phase-2 hook. |
+| Vote privacy | Ballot APIs return aggregates only; voter link is server-side for fraud review, never serialized. |
+| Election tampering by the certifier | `tallySnapshot` frozen at close; `certify` re-counts and refuses on mismatch; certification + every admin decision audited; challenges pause certification. |
+| Electoral admin self-dealing (running where they officiate) | Recusal rule — electoral admins can't nominate/vote in elections they manage (invariant #3 already blocks candidacy: `role='USER'` required). |
+| Stale commission after expiry/revocation | `isActiveCommission` evaluated fresh per action (`status=ACTIVE AND termEndsAt > now`); sweep backstops expiry transitions. |
+| Sheriff mass-targeting | Per-sheriff rate limit (`rl:sheriff:{commissionId}`) on actions; capped restriction durations; full `SheriffAction` ledger + reversal trail. |
+| Queue snapshot drift (user promoted to diplomat after case opened) | Target checks run at **action time** against current `profile.residencyLevel`/`role`. |
+| `setUserRole` escalation | Unchanged — `PLATFORM`-gated; electoral admins can't reach it. |
+
+---
+
+## 10. Implementation plan
+
+**Phase 0 — foundation (no behavior change)** ✅ landed
+1. `UserRole.ELECTORAL_ADMIN`, `ROLE_RANK` insert, `ELECTORAL` role-set
+   (`staff-roles.ts`; mirrored in `apps/admin/lib/auth.tsx` + grant dropdown).
+2. Tightened the five `role !== 'USER'` sites (§9 row 1) to purpose sets —
+   `CONTENT_STAFF` (intel/clips/media), `DIPLOMATIC_COVERAGE`
+   (diplomatic), `LIVE_STAFF` (live) — zero functional change for existing
+   roles; ELECTORAL_ADMIN is a member of none.
+3. Migration `20270104120000_governance_foundation` — new enums + 6
+   models; generated via `migrate diff` (pre-existing misordered
+   `20260101*` names break shadow replay — see note below); seeds create
+   `electoral@ourintel.local`.
+4. `modules/governance/` skeleton — `GovernanceService` exposes the
+   authority primitives (`activeCommissions`, `commissionCovers`,
+   `assertSheriffTarget`, jurisdiction resolvers) and one read-only
+   endpoint `GET /v1/governance/sheriff/mine`; 22 new specs cover every
+   boundary invariant. No sheriff powers activated.
+
+> **Ops note**: migrations `20260101*_p1x` sort before `init` by name, so
+> `migrate dev`'s shadow replay fails (P3006) — pre-existing. New
+> migrations are generated with `prisma migrate diff
+> --from-schema-datamodel <git-HEAD schema> --to-schema-datamodel
+> schema.prisma`, applied with `db execute`, and recorded with
+> `migrate resolve --applied`.
+
+**Phase 1 — jurisdiction + elections core**
+4. `GovernanceModule`: `JurisdictionService` (containment resolver +
+   tests against the seeded geo tree), `GovernanceSweepService`
+   (phase transitions, term expiry).
+5. `ElectionsService` + public/auth controller: schedule (ELECTORAL),
+   list/get, nominate, vote, challenge — eligibility + one-ballot
+   invariant + tally snapshot.
+6. `certify` → `SheriffCommission` mint + notifications + audit.
+
+**Phase 2 — sheriff operations**
+7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
+   `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`
+   link; reversal endpoint for `ELECTORAL`/MODERATION.
+8. Commission suspend/revoke; accountability stats.
+
+**Phase 3 — surfaces**
+9. Admin app Governance panel (elections, commissions, oversight,
+   challenges) + electoral admin login scope.
+10. Web community pages (election list/detail/vote, jurisdiction
+    commissions, sheriff record on profile); mobile parity.
+
+**Phase 4 — hardening**
+11. Recall elections, anomaly signals, observability dashboards,
+    governance section in admin security logs (`governance.*` actions
+    are already namespaced into the existing filter pattern).
+
+**Invariants under test** (jest, like existing module specs): sheriff
+can't act out-of-jurisdiction / on staff / on diplomats / on self /
+beyond the action subset / after revocation; one ballot per voter;
+certify requires valid tally; electoral admin reaches no admin surface
+beyond `ELECTORAL`; regression — all existing 170 tests stay green.
+
+**Nothing existing is modified in behavior**: role grants, moderation
+pipeline, appeals, diplomatic access, restrictions, notifications all
+keep working exactly as today — governance composes on top.

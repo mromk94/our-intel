@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, type IntelReport, type User } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { CONTENT_STAFF } from '../../common/auth/staff-roles';
 import { recordReputation } from '../../common/reputation';
 import { assertNotRestricted } from '../../common/restrictions';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -456,7 +457,7 @@ export class IntelService {
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Report not found');
-    if (existing.authorId !== user.id && user.role === 'USER') {
+    if (existing.authorId !== user.id && !CONTENT_STAFF.includes(user.role)) {
       throw new ForbiddenException('Only the author can edit this report');
     }
     if (existing.lifecycle === 'DRAFT') {

@@ -31,6 +31,9 @@ enum UserRole {
   MODERATOR
   GEO_ADMIN
   TRUST_SAFETY_LEAD
+  /// Community elections: schedule, certify, commission sheriffs.
+  /// Purpose-scoped — joins no other staff role set.
+  ELECTORAL_ADMIN
   PLATFORM_ADMIN
   SUPER_ADMIN
 }
@@ -287,6 +290,8 @@ enum NotificationKind {
   EMERGENCY
   AI_TRIAGE
   BRIEFING
+  /// Elections, commissions, sheriff actions — community governance.
+  GOVERNANCE
 }
 
 /// Per-follow delivery preference — INSTANT pushes immediately, DIGEST is
@@ -338,81 +343,95 @@ enum ReputationEventKind {
 // ===========================================================================
 
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  email        String     @unique
-  handle       String     @unique
-  passwordHash String     @map("password_hash")
-  phone        String?    @unique
-  role         UserRole   @default(USER)
-  status       UserStatus @default(ACTIVE)
-  locale       String     @default("en") @db.Char(5)
-  emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz
-  phoneVerifiedAt DateTime? @map("phone_verified_at") @db.Timestamptz
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String     @unique
+  handle          String     @unique
+  passwordHash    String     @map("password_hash")
+  phone           String?    @unique
+  role            UserRole   @default(USER)
+  status          UserStatus @default(ACTIVE)
+  locale          String     @default("en") @db.Char(5)
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz
+  phoneVerifiedAt DateTime?  @map("phone_verified_at") @db.Timestamptz
   /// Account lockout — reset on successful login, locked after repeated failures.
-  failedAttempts Int       @default(0) @map("failed_attempts")
-  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz
+  failedAttempts  Int        @default(0) @map("failed_attempts")
+  lockedUntil     DateTime?  @map("locked_until") @db.Timestamptz
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz
 
-  profile        UserProfile?
-  sessions       UserSession[]
-  devices        UserDevice[]
-  preferences    UserPreferences?
-  following      UserFollow[]   @relation("follower")
-  followers      UserFollow[]   @relation("followed")
-  blocksMade     UserBlock[]    @relation("blocker")
-  blocksReceived UserBlock[]    @relation("blocked")
-  mutesMade      UserMute[]     @relation("muter")
-  mutesReceived  UserMute[]     @relation("muted")
-  areaFollows    AreaFollow[]
-  geoFollows     GeoFollow[]
-  categoryFollows CategoryFollow[]
-  incidentFollows IncidentFollow[]
-  reports        IntelReport[]
-  intelViews     IntelView[]
-  broadcasts        LiveBroadcast[] @relation("broadcast_host")
-  broadcastsEnded   LiveBroadcast[] @relation("broadcast_terminator")
-  liveMessages      LiveMessage[]
-  liveMessagesHidden LiveMessage[]  @relation("live_msg_hider")
+  profile            UserProfile?
+  sessions           UserSession[]
+  devices            UserDevice[]
+  preferences        UserPreferences?
+  following          UserFollow[]           @relation("follower")
+  followers          UserFollow[]           @relation("followed")
+  blocksMade         UserBlock[]            @relation("blocker")
+  blocksReceived     UserBlock[]            @relation("blocked")
+  mutesMade          UserMute[]             @relation("muter")
+  mutesReceived      UserMute[]             @relation("muted")
+  areaFollows        AreaFollow[]
+  geoFollows         GeoFollow[]
+  categoryFollows    CategoryFollow[]
+  incidentFollows    IncidentFollow[]
+  reports            IntelReport[]
+  intelViews         IntelView[]
+  broadcasts         LiveBroadcast[]        @relation("broadcast_host")
+  broadcastsEnded    LiveBroadcast[]        @relation("broadcast_terminator")
+  liveMessages       LiveMessage[]
+  liveMessagesHidden LiveMessage[]          @relation("live_msg_hider")
   aiConversations    AiConversation[]
-  aiTriageRequests   AiTriageResult[] @relation("triage_requester")
-  orgsCreated         Organization[]   @relation("org_creator")
-  orgsVerified        Organization[]   @relation("org_verifier")
-  orgMemberships      OrgMember[]      @relation("org_member_user")
-  orgInvites          OrgMember[]      @relation("org_member_inviter")
-  orgApiKeysCreated   OrgApiKey[]      @relation("key_creator")
-  orgApiKeysRevoked   OrgApiKey[]      @relation("key_revoker")
-  orgMonitorsCreated  OrgMonitor[]     @relation("monitor_creator")
-  evidence       IntelEvidence[]
-  updates        IntelUpdate[]
-  confirmations  IntelConfirmation[]
-  revisions      IntelRevision[]
-  comments       Comment[]
-  reactions      Reaction[]
-  bookmarks      Bookmark[]
-  reposts        Repost[]
-  collections    Collection[]
-  notifications  Notification[]
-  messagesSent   Message[]      @relation("sender")
-  memberships    ConversationMember[]
-  reviews        VerificationReview[]  @relation("reviewer")
-  evidenceReviews EvidenceReview[]
-  decisions      VerificationDecision[]
-  moderationCases ModerationCase[]     @relation("reporter")
-  moderationActions ModerationAction[] @relation("moderator")
-  contentReports ContentReport[]       @relation("reporter")
-  auditLogs      AuditLog[]            @relation("actor")
+  aiTriageRequests   AiTriageResult[]       @relation("triage_requester")
+  orgsCreated        Organization[]         @relation("org_creator")
+  orgsVerified       Organization[]         @relation("org_verifier")
+  orgMemberships     OrgMember[]            @relation("org_member_user")
+  orgInvites         OrgMember[]            @relation("org_member_inviter")
+  orgApiKeysCreated  OrgApiKey[]            @relation("key_creator")
+  orgApiKeysRevoked  OrgApiKey[]            @relation("key_revoker")
+  orgMonitorsCreated OrgMonitor[]           @relation("monitor_creator")
+  evidence           IntelEvidence[]
+  updates            IntelUpdate[]
+  confirmations      IntelConfirmation[]
+  revisions          IntelRevision[]
+  comments           Comment[]
+  reactions          Reaction[]
+  bookmarks          Bookmark[]
+  reposts            Repost[]
+  collections        Collection[]
+  notifications      Notification[]
+  messagesSent       Message[]              @relation("sender")
+  memberships        ConversationMember[]
+  reviews            VerificationReview[]   @relation("reviewer")
+  evidenceReviews    EvidenceReview[]
+  decisions          VerificationDecision[]
+  moderationCases    ModerationCase[]       @relation("reporter")
+  moderationActions  ModerationAction[]     @relation("moderator")
+  contentReports     ContentReport[]        @relation("reporter")
+  auditLogs          AuditLog[]             @relation("actor")
   verificationTokens VerificationToken[]
   reputationEvents   ReputationEvent[]
-  accessPoliciesSet  CountryAccessPolicy[] @relation("policy_set_by")
-  restrictions       UserRestriction[]     @relation("restricted_user")
-  restrictionsSet    UserRestriction[]     @relation("restriction_set_by")
-  restrictionsLifted UserRestriction[]     @relation("restriction_lifted_by")
-  appeals            Appeal[]              @relation("appellant")
-  appealsDecided     Appeal[]              @relation("appeal_decider")
-  privilegedAccess   PrivilegedAccessLog[] @relation("privileged_actor")
-  configsUpdated     PlatformConfig[]      @relation("config_updated_by")
+  accessPoliciesSet  CountryAccessPolicy[]  @relation("policy_set_by")
+  restrictions       UserRestriction[]      @relation("restricted_user")
+  restrictionsSet    UserRestriction[]      @relation("restriction_set_by")
+  restrictionsLifted UserRestriction[]      @relation("restriction_lifted_by")
+  appeals            Appeal[]               @relation("appellant")
+  appealsDecided     Appeal[]               @relation("appeal_decider")
+  privilegedAccess   PrivilegedAccessLog[]  @relation("privileged_actor")
+  configsUpdated     PlatformConfig[]       @relation("config_updated_by")
+
+  // Community governance — sheriffs stay USER-role; the commission is
+  // the authority. Electoral admins manage elections via dedicated sets.
+  electionsCreated       CommunityElection[] @relation("election_creator")
+  electionsCertified     CommunityElection[] @relation("election_certifier")
+  candidacies            ElectionCandidacy[] @relation("candidacy_user")
+  candidaciesDecided     ElectionCandidacy[] @relation("candidacy_decider")
+  ballotsCast            ElectionBallot[]    @relation("ballot_voter")
+  challengesFiled        ElectionChallenge[] @relation("challenge_challenger")
+  challengesDecided      ElectionChallenge[] @relation("challenge_decider")
+  commissions            SheriffCommission[] @relation("commission_holder")
+  commissionsAppointed   SheriffCommission[] @relation("commission_appointer")
+  commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
+  sheriffActionsReversed SheriffAction[]     @relation("sheriff_action_reverser")
 
   @@index([status])
   @@map("users")
@@ -420,15 +439,15 @@ model User {
 
 /// Scoped account restriction — e.g. POST_INTEL block. Checked at write time.
 model UserRestriction {
-  id         String          @id @default(uuid()) @db.Uuid
-  userId     String          @map("user_id") @db.Uuid
-  kind       RestrictionKind
-  reason     String?
-  createdById String?        @map("created_by_id") @db.Uuid
-  expiresAt  DateTime?       @map("expires_at") @db.Timestamptz
-  liftedAt   DateTime?       @map("lifted_at") @db.Timestamptz
-  liftedById String?         @map("lifted_by_id") @db.Uuid
-  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  kind        RestrictionKind
+  reason      String?
+  createdById String?         @map("created_by_id") @db.Uuid
+  expiresAt   DateTime?       @map("expires_at") @db.Timestamptz
+  liftedAt    DateTime?       @map("lifted_at") @db.Timestamptz
+  liftedById  String?         @map("lifted_by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
   user      User  @relation("restricted_user", fields: [userId], references: [id], onDelete: Cascade)
   createdBy User? @relation("restriction_set_by", fields: [createdById], references: [id], onDelete: SetNull)
@@ -451,8 +470,8 @@ model Appeal {
   decidedAt    DateTime?    @map("decided_at") @db.Timestamptz
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
 
-  user      User            @relation("appellant", fields: [userId], references: [id], onDelete: Cascade)
-  decidedBy User?           @relation("appeal_decider", fields: [decisionById], references: [id], onDelete: SetNull)
+  user      User              @relation("appellant", fields: [userId], references: [id], onDelete: Cascade)
+  decidedBy User?             @relation("appeal_decider", fields: [decisionById], references: [id], onDelete: SetNull)
   action    ModerationAction? @relation(fields: [actionId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
@@ -488,25 +507,25 @@ model PlatformConfig {
 }
 
 model UserProfile {
-  id             String   @id @default(uuid()) @db.Uuid
-  userId         String   @unique @map("user_id") @db.Uuid
-  displayName    String   @map("display_name")
-  bio            String?
-  avatarUrl      String?  @map("avatar_url")
-  homeLocalityId String?  @map("home_locality_id") @db.Uuid
+  id                String         @id @default(uuid()) @db.Uuid
+  userId            String         @unique @map("user_id") @db.Uuid
+  displayName       String         @map("display_name")
+  bio               String?
+  avatarUrl         String?        @map("avatar_url")
+  homeLocalityId    String?        @map("home_locality_id") @db.Uuid
   /// Declared home country — drives public profile display and the
   /// diplomatic access layer.
-  countryId        String?         @map("country_id") @db.Uuid
-  residencyLevel   ResidencyLevel  @default(UNDECLARED) @map("residency_level")
+  countryId         String?        @map("country_id") @db.Uuid
+  residencyLevel    ResidencyLevel @default(UNDECLARED) @map("residency_level")
   /// Whether residency was verified by a trusted check (future prompt).
   residencyVerified Boolean        @default(false) @map("residency_verified")
-  isVerified     Boolean  @default(false) @map("is_verified")
-  followerCount  Int      @default(0) @map("follower_count")
-  followingCount Int      @default(0) @map("following_count")
-  reportCount    Int      @default(0) @map("report_count")
-  trustScore     Int      @default(0) @map("trust_score")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  isVerified        Boolean        @default(false) @map("is_verified")
+  followerCount     Int            @default(0) @map("follower_count")
+  followingCount    Int            @default(0) @map("following_count")
+  reportCount       Int            @default(0) @map("report_count")
+  trustScore        Int            @default(0) @map("trust_score")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   homeLocality Locality? @relation(fields: [homeLocalityId], references: [id], onDelete: SetNull)
@@ -516,21 +535,21 @@ model UserProfile {
 }
 
 model UserSession {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
   /// SHA-256 hash of the bearer token — raw tokens are never stored.
-  tokenHash String    @unique @map("token_hash")
-  ip        String?
-  userAgent String?   @map("user_agent")
-  deviceId   String?  @map("device_id") @db.Uuid
-  deviceLabel String? @map("device_label")
+  tokenHash    String    @unique @map("token_hash")
+  ip           String?
+  userAgent    String?   @map("user_agent")
+  deviceId     String?   @map("device_id") @db.Uuid
+  deviceLabel  String?   @map("device_label")
   /// Refresh-token rotation: when rotated, this points at the replacing
   /// session. Reuse of a rotated token revokes the whole family.
-  replacedById String? @map("replaced_by_id") @db.Uuid
-  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz
-  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   device UserDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
@@ -543,7 +562,7 @@ model UserSession {
 model UserDevice {
   id         String   @id @default(uuid()) @db.Uuid
   userId     String   @map("user_id") @db.Uuid
-  kind       String   // ios | android | web
+  kind       String // ios | android | web
   pushToken  String?  @map("push_token")
   lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -557,16 +576,16 @@ model UserDevice {
 }
 
 model UserPreferences {
-  id            String   @id @default(uuid()) @db.Uuid
-  userId        String   @unique @map("user_id") @db.Uuid
-  theme         String   @default("dark")
-  language      String   @default("en") @db.Char(5)
-  notifications Json     @default("{}")
-  privacy       Json     @default("{}")
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @map("user_id") @db.Uuid
+  theme           String   @default("dark")
+  language        String   @default("en") @db.Char(5)
+  notifications   Json     @default("{}")
+  privacy         Json     @default("{}")
   /// Interface/feed/media/shortcut preferences (Prompt 13) — merged-patch JSON.
-  personalization Json   @default("{}")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  personalization Json     @default("{}")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -619,36 +638,38 @@ model UserMute {
 
 /// Sovereign states and territories (ISO 3166-1).
 model Country {
-  id           String   @id @default(uuid()) @db.Uuid
-  iso2         String   @unique @db.Char(2)
-  iso3         String   @unique @db.Char(3)
-  numericCode  String?  @unique @db.Char(3) @map("numeric_code")
+  id           String                                        @id @default(uuid()) @db.Uuid
+  iso2         String                                        @unique @db.Char(2)
+  iso3         String                                        @unique @db.Char(3)
+  numericCode  String?                                       @unique @map("numeric_code") @db.Char(3)
   /// External source ID — GeoNames geonameid; keeps imports idempotent.
-  geonameId    Int?     @unique @map("geoname_id")
+  geonameId    Int?                                          @unique @map("geoname_id")
   name         String
-  officialName String?  @map("official_name")
-  continent    String?  @db.Char(2)
+  officialName String?                                       @map("official_name")
+  continent    String?                                       @db.Char(2)
   capital      String?
   population   Int?
   /// ISO 639 language codes spoken/official in this country.
-  languages    String[] @default([])
-  isActive     Boolean  @default(true) @map("is_active")
+  languages    String[]                                      @default([])
+  isActive     Boolean                                       @default(true) @map("is_active")
   boundary     Unsupported("geography(MultiPolygon, 4326)")?
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt    DateTime                                      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime                                      @updatedAt @map("updated_at") @db.Timestamptz
 
-  adminAreas    AdministrativeArea[]
-  localities    Locality[]
-  reports       IntelReport[]
-  incidents     Incident[]
-  organizations Organization[]
-  geoAliases    GeographicAlias[] @relation("country")
+  adminAreas     AdministrativeArea[]
+  localities     Locality[]
+  reports        IntelReport[]
+  incidents      Incident[]
+  organizations  Organization[]
+  geoAliases     GeographicAlias[]    @relation("country")
   liveBroadcasts LiveBroadcast[]
-  geoBoundaries GeographicBoundary[] @relation("country")
-  geoFollows    GeoFollow[]       @relation("geoFollow")
-  profiles      UserProfile[]
-  accessPolicy  CountryAccessPolicy?
-  missions      CommunityMission[]
+  geoBoundaries  GeographicBoundary[] @relation("country")
+  geoFollows     GeoFollow[]          @relation("geoFollow")
+  profiles       UserProfile[]
+  accessPolicy   CountryAccessPolicy?
+  missions       CommunityMission[]
+  elections      CommunityElection[]
+  commissions    SheriffCommission[]
 
   @@map("countries")
 }
@@ -656,34 +677,36 @@ model Country {
 /// First/second-level administrative hierarchy — states, provinces,
 /// governorates, districts. `level` is per-country (no global standard).
 model AdministrativeArea {
-  id        String  @id @default(uuid()) @db.Uuid
-  countryId String  @map("country_id") @db.Uuid
-  parentId  String? @map("parent_id") @db.Uuid
-  geonameId Int?    @unique @map("geoname_id")
-  level     Int     @default(1)
-  name      String
-  code      String?
+  id         String                                        @id @default(uuid()) @db.Uuid
+  countryId  String                                        @map("country_id") @db.Uuid
+  parentId   String?                                       @map("parent_id") @db.Uuid
+  geonameId  Int?                                          @unique @map("geoname_id")
+  level      Int                                           @default(1)
+  name       String
+  code       String?
   /// ISO 3166-2 subdivision code where published (e.g. "NG-LA").
-  isoCode    String? @map("iso_code")
+  isoCode    String?                                       @map("iso_code")
   population Int?
-  boundary  Unsupported("geography(MultiPolygon, 4326)")?
-  center    Unsupported("geography(Point, 4326)")?
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  boundary   Unsupported("geography(MultiPolygon, 4326)")?
+  center     Unsupported("geography(Point, 4326)")?
+  createdAt  DateTime                                      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime                                      @updatedAt @map("updated_at") @db.Timestamptz
 
-  country    Country              @relation(fields: [countryId], references: [id], onDelete: Cascade)
-  parent     AdministrativeArea?  @relation("area_parent", fields: [parentId], references: [id], onDelete: SetNull)
-  children   AdministrativeArea[] @relation("area_parent")
-  localities Locality[]
-  landmarks  Landmark[]
-  reports    IntelReport[]
-  incidents  Incident[]
+  country        Country              @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  parent         AdministrativeArea?  @relation("area_parent", fields: [parentId], references: [id], onDelete: SetNull)
+  children       AdministrativeArea[] @relation("area_parent")
+  localities     Locality[]
+  landmarks      Landmark[]
+  reports        IntelReport[]
+  incidents      Incident[]
   liveBroadcasts LiveBroadcast[]
-  areaFollows AreaFollow[]
-  geoAliases GeographicAlias[]    @relation("adminArea")
-  geoBoundaries GeographicBoundary[] @relation("adminArea")
-  geoFollows   GeoFollow[]        @relation("geoFollow")
-  missions     CommunityMission[]
+  areaFollows    AreaFollow[]
+  geoAliases     GeographicAlias[]    @relation("adminArea")
+  geoBoundaries  GeographicBoundary[] @relation("adminArea")
+  geoFollows     GeoFollow[]          @relation("geoFollow")
+  missions       CommunityMission[]
+  elections      CommunityElection[]
+  commissions    SheriffCommission[]
 
   @@unique([countryId, parentId, name])
   @@index([countryId])
@@ -692,30 +715,32 @@ model AdministrativeArea {
 }
 
 model Locality {
-  id          String   @id @default(uuid()) @db.Uuid
-  countryId   String   @map("country_id") @db.Uuid
-  adminAreaId String?  @map("admin_area_id") @db.Uuid
-  geonameId   Int?     @unique @map("geoname_id")
+  id          String                                 @id @default(uuid()) @db.Uuid
+  countryId   String                                 @map("country_id") @db.Uuid
+  adminAreaId String?                                @map("admin_area_id") @db.Uuid
+  geonameId   Int?                                   @unique @map("geoname_id")
   name        String
-  kind        LocalityKind @default(CITY)
+  kind        LocalityKind                           @default(CITY)
   /// GeoNames feature code (PPL, PPLA, PPLX ...) — finer granularity than kind.
-  featureCode String?  @map("feature_code")
+  featureCode String?                                @map("feature_code")
   population  Int?
   /// IANA timezone (e.g. "Africa/Lagos") — sourced per-locality, since
   /// countries span multiple zones.
   timezone    String?
   location    Unsupported("geography(Point, 4326)")?
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  createdAt   DateTime                               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime                               @updatedAt @map("updated_at") @db.Timestamptz
 
-  country   Country            @relation(fields: [countryId], references: [id], onDelete: Cascade)
-  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
-  landmarks Landmark[]
-  reports   IntelReport[]
+  country        Country             @relation(fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea      AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  landmarks      Landmark[]
+  reports        IntelReport[]
   liveBroadcasts LiveBroadcast[]
-  profiles  UserProfile[]
-  geoAliases GeographicAlias[] @relation("locality")
-  geoFollows GeoFollow[]       @relation("geoFollow")
+  profiles       UserProfile[]
+  geoAliases     GeographicAlias[]   @relation("locality")
+  geoFollows     GeoFollow[]         @relation("geoFollow")
+  elections      CommunityElection[]
+  commissions    SheriffCommission[]
 
   @@index([countryId])
   @@index([adminAreaId])
@@ -724,22 +749,22 @@ model Locality {
 }
 
 model Landmark {
-  id          String  @id @default(uuid()) @db.Uuid
-  adminAreaId String? @map("admin_area_id") @db.Uuid
-  localityId  String? @map("locality_id") @db.Uuid
-  geonameId   Int?    @unique @map("geoname_id")
+  id          String                                 @id @default(uuid()) @db.Uuid
+  adminAreaId String?                                @map("admin_area_id") @db.Uuid
+  localityId  String?                                @map("locality_id") @db.Uuid
+  geonameId   Int?                                   @unique @map("geoname_id")
   name        String
   kind        String?
   /// GeoNames feature code (e.g. "S.MALL", "H.HOSP").
-  featureCode String? @map("feature_code")
+  featureCode String?                                @map("feature_code")
   location    Unsupported("geography(Point, 4326)")?
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  createdAt   DateTime                               @default(now()) @map("created_at") @db.Timestamptz
 
-  adminArea AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
-  locality  Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
-  reports   IntelReport[]
-  geoAliases GeographicAlias[]  @relation("landmark")
-  geoFollows GeoFollow[]        @relation("geoFollow")
+  adminArea  AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality   Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  reports    IntelReport[]
+  geoAliases GeographicAlias[]   @relation("landmark")
+  geoFollows GeoFollow[]         @relation("geoFollow")
 
   @@index([adminAreaId])
   @@index([localityId])
@@ -776,14 +801,14 @@ model GeographicAlias {
 
 /// Versioned boundary store — keeps historical geometries (Prompt 05 feeds it).
 model GeographicBoundary {
-  id          String        @id @default(uuid()) @db.Uuid
-  targetType  GeoTargetType @map("target_type")
-  countryId   String?       @map("country_id") @db.Uuid
-  adminAreaId String?       @map("admin_area_id") @db.Uuid
+  id          String                                       @id @default(uuid()) @db.Uuid
+  targetType  GeoTargetType                                @map("target_type")
+  countryId   String?                                      @map("country_id") @db.Uuid
+  adminAreaId String?                                      @map("admin_area_id") @db.Uuid
   source      String
   boundary    Unsupported("geography(MultiPolygon, 4326)")
-  validFrom   DateTime      @map("valid_from") @db.Timestamptz
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  validFrom   DateTime                                     @map("valid_from") @db.Timestamptz
+  createdAt   DateTime                                     @default(now()) @map("created_at") @db.Timestamptz
 
   country   Country?            @relation("country", fields: [countryId], references: [id], onDelete: Cascade)
   adminArea AdministrativeArea? @relation("adminArea", fields: [adminAreaId], references: [id], onDelete: Cascade)
@@ -811,27 +836,27 @@ model AreaFollow {
 /// Polymorphic target mirrors GeographicAlias: targetType selects which FK
 /// is populated. area_follows remains for the feed's hot path.
 model GeoFollow {
-  id          String        @id @default(uuid()) @db.Uuid
-  userId      String        @map("user_id") @db.Uuid
-  targetType  GeoTargetType @map("target_type")
-  countryId   String?       @map("country_id") @db.Uuid
-  adminAreaId String?       @map("admin_area_id") @db.Uuid
-  localityId  String?       @map("locality_id") @db.Uuid
-  landmarkId  String?       @map("landmark_id") @db.Uuid
+  id           String                @id @default(uuid()) @db.Uuid
+  userId       String                @map("user_id") @db.Uuid
+  targetType   GeoTargetType         @map("target_type")
+  countryId    String?               @map("country_id") @db.Uuid
+  adminAreaId  String?               @map("admin_area_id") @db.Uuid
+  localityId   String?               @map("locality_id") @db.Uuid
+  landmarkId   String?               @map("landmark_id") @db.Uuid
   /// Empty = all categories. Stored as intel_categories.key values.
-  categoryKeys String[]     @default([]) @map("category_keys")
-  frequency   NotificationFrequency @default(INSTANT)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  categoryKeys String[]              @default([]) @map("category_keys")
+  frequency    NotificationFrequency @default(INSTANT)
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz
 
   /// Optional WATCH collection this follow is filed under (Prompt 08).
-  collectionId String?       @map("collection_id") @db.Uuid
+  collectionId String? @map("collection_id") @db.Uuid
 
-  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  country   Country?            @relation("geoFollow", fields: [countryId], references: [id], onDelete: Cascade)
-  adminArea AdministrativeArea? @relation("geoFollow", fields: [adminAreaId], references: [id], onDelete: Cascade)
-  locality  Locality?           @relation("geoFollow", fields: [localityId], references: [id], onDelete: Cascade)
-  landmark  Landmark?           @relation("geoFollow", fields: [landmarkId], references: [id], onDelete: Cascade)
-  collection Collection?        @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  country    Country?            @relation("geoFollow", fields: [countryId], references: [id], onDelete: Cascade)
+  adminArea  AdministrativeArea? @relation("geoFollow", fields: [adminAreaId], references: [id], onDelete: Cascade)
+  locality   Locality?           @relation("geoFollow", fields: [localityId], references: [id], onDelete: Cascade)
+  landmark   Landmark?           @relation("geoFollow", fields: [landmarkId], references: [id], onDelete: Cascade)
+  collection Collection?         @relation(fields: [collectionId], references: [id], onDelete: SetNull)
 
   @@unique([userId, targetType, countryId, adminAreaId, localityId, landmarkId])
   @@index([userId])
@@ -842,12 +867,12 @@ model GeoFollow {
 /// Topic subscriptions — a "topic" is a category (optionally narrowed to a
 /// subcategory) the user wants alerts for, independent of geography.
 model CategoryFollow {
-  id            String   @id @default(uuid()) @db.Uuid
-  userId        String   @map("user_id") @db.Uuid
-  categoryId    String   @map("category_id") @db.Uuid
-  subcategoryId String?  @map("subcategory_id") @db.Uuid
+  id            String                @id @default(uuid()) @db.Uuid
+  userId        String                @map("user_id") @db.Uuid
+  categoryId    String                @map("category_id") @db.Uuid
+  subcategoryId String?               @map("subcategory_id") @db.Uuid
   frequency     NotificationFrequency @default(INSTANT)
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz
 
   user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   category    IntelCategory     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
@@ -863,12 +888,12 @@ model CategoryFollow {
 // ===========================================================================
 
 model IntelCategory {
-  id       String  @id @default(uuid()) @db.Uuid
-  key      String  @unique // matches CategoryKey in design tokens
-  label    String
-  icon     String?
-  position Int     @default(0)
-  isActive Boolean @default(true) @map("is_active")
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique // matches CategoryKey in design tokens
+  label     String
+  icon      String?
+  position  Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   subcategories   IntelSubcategory[]
@@ -882,12 +907,12 @@ model IntelCategory {
 }
 
 model IntelSubcategory {
-  id         String  @id @default(uuid()) @db.Uuid
-  categoryId String  @map("category_id") @db.Uuid
+  id         String   @id @default(uuid()) @db.Uuid
+  categoryId String   @map("category_id") @db.Uuid
   key        String
   label      String
-  position   Int     @default(0)
-  isActive   Boolean @default(true) @map("is_active")
+  position   Int      @default(0)
+  isActive   Boolean  @default(true) @map("is_active")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   category        IntelCategory    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
@@ -902,72 +927,72 @@ model IntelSubcategory {
 /// ALWAYS separate columns — restricted holds the true private coordinates
 /// and is only ever read by privileged flows.
 model IntelReport {
-  id                   String             @id @default(uuid()) @db.Uuid
+  id                 String                                 @id @default(uuid()) @db.Uuid
   /// Human-facing reference, e.g. OI-2026-0042.
-  publicRef            String             @unique @map("public_ref")
-  authorId             String?            @map("author_id") @db.Uuid
-  reportType           IntelReportType    @default(OBSERVATION) @map("report_type")
-  categoryId           String?            @map("category_id") @db.Uuid
-  subcategoryId        String?            @map("subcategory_id") @db.Uuid
-  title                String?
-  description          String
+  publicRef          String                                 @unique @map("public_ref")
+  authorId           String?                                @map("author_id") @db.Uuid
+  reportType         IntelReportType                        @default(OBSERVATION) @map("report_type")
+  categoryId         String?                                @map("category_id") @db.Uuid
+  subcategoryId      String?                                @map("subcategory_id") @db.Uuid
+  title              String?
+  description        String
   /// Nullable while DRAFT — publish validation requires it.
-  countryId            String?            @map("country_id") @db.Uuid
-  adminAreaId          String?            @map("admin_area_id") @db.Uuid
-  localityId           String?            @map("locality_id") @db.Uuid
-  landmarkId           String?            @map("landmark_id") @db.Uuid
+  countryId          String?                                @map("country_id") @db.Uuid
+  adminAreaId        String?                                @map("admin_area_id") @db.Uuid
+  localityId         String?                                @map("locality_id") @db.Uuid
+  landmarkId         String?                                @map("landmark_id") @db.Uuid
   /// Optional street/address refinement shown to moderators.
-  addressText          String?            @map("address_text")
+  addressText        String?                                @map("address_text")
   /// Generalized location shown publicly (can be fuzzed by policy).
   /// Nullable while DRAFT — publish validation requires it.
-  publicLocation       Unsupported("geography(Point, 4326)")? @map("public_location")
+  publicLocation     Unsupported("geography(Point, 4326)")? @map("public_location")
   /// True precise coordinates — restricted access only.
-  restrictedLocation   Unsupported("geography(Point, 4326)")? @map("restricted_location")
-  eventAt              DateTime?          @map("event_at") @db.Timestamptz
-  publishedAt          DateTime?          @map("published_at") @db.Timestamptz
-  verificationStatus   VerificationStatus @default(UNVERIFIED) @map("verification_status")
-  incidentStatus       IncidentStatus     @default(UNKNOWN) @map("incident_status")
-  lifecycle            ReportLifecycle    @default(DRAFT)
-  visibility           Visibility         @default(PUBLIC)
-  anonymousDisplay     Boolean            @default(false) @map("anonymous_display")
+  restrictedLocation Unsupported("geography(Point, 4326)")? @map("restricted_location")
+  eventAt            DateTime?                              @map("event_at") @db.Timestamptz
+  publishedAt        DateTime?                              @map("published_at") @db.Timestamptz
+  verificationStatus VerificationStatus                     @default(UNVERIFIED) @map("verification_status")
+  incidentStatus     IncidentStatus                         @default(UNKNOWN) @map("incident_status")
+  lifecycle          ReportLifecycle                        @default(DRAFT)
+  visibility         Visibility                             @default(PUBLIC)
+  anonymousDisplay   Boolean                                @default(false) @map("anonymous_display")
   /// Sensitivity flags — stricter privileged-access handling. Set by staff.
-  sensitiveTags        SensitivityTag[]   @default([]) @map("sensitive_tags")
+  sensitiveTags      SensitivityTag[]                       @default([]) @map("sensitive_tags")
   /// Clips — a CLIP report may point at the intel report it documents.
-  linkedReportId       String?            @map("linked_report_id") @db.Uuid
+  linkedReportId     String?                                @map("linked_report_id") @db.Uuid
   /// Clips — deduplicated view counter (IntelView backs the count).
-  viewCount            Int                @default(0) @map("view_count")
-  language             String             @default("en") @db.Char(5)
-  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt            DateTime?          @map("deleted_at") @db.Timestamptz
-  deletedBy            String?            @map("deleted_by") @db.Uuid
-  deletionReason       String?            @map("deletion_reason")
+  viewCount          Int                                    @default(0) @map("view_count")
+  language           String                                 @default("en") @db.Char(5)
+  createdAt          DateTime                               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime                               @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt          DateTime?                              @map("deleted_at") @db.Timestamptz
+  deletedBy          String?                                @map("deleted_by") @db.Uuid
+  deletionReason     String?                                @map("deletion_reason")
 
-  author        User?              @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  linkedReport  IntelReport?       @relation("short_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
-  shortLinks    IntelReport[]      @relation("short_link")
-  broadcastLinks LiveBroadcast[]   @relation("broadcast_link")
-  views         IntelView[]
+  author          User?                  @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  linkedReport    IntelReport?           @relation("short_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
+  shortLinks      IntelReport[]          @relation("short_link")
+  broadcastLinks  LiveBroadcast[]        @relation("broadcast_link")
+  views           IntelView[]
   aiTriageResults AiTriageResult[]
-  category      IntelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subcategory   IntelSubcategory?  @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
-  country       Country?           @relation(fields: [countryId], references: [id])
-  adminArea     AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
-  locality      Locality?          @relation(fields: [localityId], references: [id], onDelete: SetNull)
-  landmark      Landmark?          @relation(fields: [landmarkId], references: [id], onDelete: SetNull)
-  media         IntelMedia[]
-  evidence      IntelEvidence[]
-  updates       IntelUpdate[]
-  confirmations IntelConfirmation[]
-  revisions     IntelRevision[]
-  tags          IntelTag[]
-  incidents     IncidentReport[]
-  comments      Comment[]
-  bookmarks     Bookmark[]
-  reposts       Repost[]
+  category        IntelCategory?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory     IntelSubcategory?      @relation(fields: [subcategoryId], references: [id], onDelete: SetNull)
+  country         Country?               @relation(fields: [countryId], references: [id])
+  adminArea       AdministrativeArea?    @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality        Locality?              @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  landmark        Landmark?              @relation(fields: [landmarkId], references: [id], onDelete: SetNull)
+  media           IntelMedia[]
+  evidence        IntelEvidence[]
+  updates         IntelUpdate[]
+  confirmations   IntelConfirmation[]
+  revisions       IntelRevision[]
+  tags            IntelTag[]
+  incidents       IncidentReport[]
+  comments        Comment[]
+  bookmarks       Bookmark[]
+  reposts         Repost[]
   collectionItems CollectionItem[]
-  reviews       VerificationReview[]
-  decisions     VerificationDecision[]
+  reviews         VerificationReview[]
+  decisions       VerificationDecision[]
 
   @@index([countryId, createdAt(sort: Desc)])
   @@index([adminAreaId, createdAt(sort: Desc)])
@@ -981,33 +1006,33 @@ model IntelReport {
 }
 
 model IntelMedia {
-  id               String                 @id @default(uuid()) @db.Uuid
-  reportId         String                 @map("report_id") @db.Uuid
+  id               String                @id @default(uuid()) @db.Uuid
+  reportId         String                @map("report_id") @db.Uuid
   kind             MediaKind
   /// Object-storage key — canonical pointer; `url` is the public/CDN form.
-  storageKey       String?                @map("storage_key")
+  storageKey       String?               @map("storage_key")
   url              String
-  thumbnailUrl     String?                @map("thumbnail_url")
-  mimeType         String?                @map("mime_type")
-  byteSize         Int?                   @map("byte_size")
-  sha256           String?                @db.Char(64)
+  thumbnailUrl     String?               @map("thumbnail_url")
+  mimeType         String?               @map("mime_type")
+  byteSize         Int?                  @map("byte_size")
+  sha256           String?               @db.Char(64)
   width            Int?
   height           Int?
-  durationSec      Float?                 @map("duration_sec")
-  position         Int                    @default(0)
+  durationSec      Float?                @map("duration_sec")
+  position         Int                   @default(0)
   /// Async-processing outputs — rendition ladder [{label,url,width,height,bitrateKbps}]
   /// for adaptive playback; empty until ffmpeg transcode lands.
   renditions       Json?
   /// WebVTT captions object URL (uploaded by the creator or generated).
-  captionUrl       String?                @map("caption_url")
+  captionUrl       String?               @map("caption_url")
   /// Processing provenance — pipeline version, tool set, EXIF policy,
   /// timestamps; written by media-worker after derivative generation.
-  processingMeta   Json?                  @map("processing_meta")
+  processingMeta   Json?                 @map("processing_meta")
   /// Resumable-upload session state (S3 multipart uploadId + part layout);
   /// cleared once the object lands or the session aborts.
-  uploadMeta       Json?                  @map("upload_meta")
-  processingStatus MediaProcessingStatus  @default(PENDING) @map("processing_status")
-  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  uploadMeta       Json?                 @map("upload_meta")
+  processingStatus MediaProcessingStatus @default(PENDING) @map("processing_status")
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz
 
   report           IntelReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
   replayBroadcasts LiveBroadcast[]
@@ -1023,7 +1048,7 @@ model IntelView {
   reportId  String   @map("report_id") @db.Uuid
   viewerId  String?  @map("viewer_id") @db.Uuid
   /// UTC day bucket for per-viewer dedupe.
-  viewedDay DateTime @db.Date @map("viewed_day")
+  viewedDay DateTime @map("viewed_day") @db.Date
   watchMs   Int      @default(0) @map("watch_ms")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
@@ -1048,48 +1073,48 @@ model LiveBroadcast {
 
   /// Geo — raw coordinates are stored but only ever exposed at the
   /// broadcaster-chosen `precision`. HIDDEN exposes nothing at all.
-  countryId   String?       @map("country_id") @db.Uuid
-  adminAreaId String?       @map("admin_area_id") @db.Uuid
-  localityId  String?       @map("locality_id") @db.Uuid
+  countryId   String?      @map("country_id") @db.Uuid
+  adminAreaId String?      @map("admin_area_id") @db.Uuid
+  localityId  String?      @map("locality_id") @db.Uuid
   lat         Float?
   lng         Float?
-  precision   GeoPrecision  @default(LOCALITY)
+  precision   GeoPrecision @default(LOCALITY)
 
-  categoryId    String?         @map("category_id") @db.Uuid
-  linkedReportId String?        @map("linked_report_id") @db.Uuid
-  access        BroadcastAccess @default(PUBLIC)
+  categoryId       String?         @map("category_id") @db.Uuid
+  linkedReportId   String?         @map("linked_report_id") @db.Uuid
+  access           BroadcastAccess @default(PUBLIC)
   /// Sensitive-person protection — hides host identity from non-staff.
-  anonymousDisplay Boolean      @default(false) @map("anonymous_display")
+  anonymousDisplay Boolean         @default(false) @map("anonymous_display")
 
   /// Provider plumbing — room name at the LiveProvider, egress id while
   /// recording, replay pointer once materialized.
-  provider        String   @default("livekit")
-  roomName        String   @map("room_name")
-  egressId        String?  @map("egress_id")
+  provider         String  @default("livekit")
+  roomName         String  @map("room_name")
+  egressId         String? @map("egress_id")
   recordingEnabled Boolean @default(false) @map("recording_enabled")
-  allowReplay     Boolean  @default(true) @map("allow_replay")
-  replayMediaId   String?  @map("replay_media_id") @db.Uuid
-  replayUrl       String?  @map("replay_url")
+  allowReplay      Boolean @default(true) @map("allow_replay")
+  replayMediaId    String? @map("replay_media_id") @db.Uuid
+  replayUrl        String? @map("replay_url")
 
   viewerCount Int @default(0) @map("viewer_count")
   peakViewers Int @default(0) @map("peak_viewers")
 
-  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz
-  endedAt     DateTime? @map("ended_at") @db.Timestamptz
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz
   /// Who terminated it (moderator intervention) and why — audit trail.
-  terminatedById String? @map("terminated_by_id") @db.Uuid
-  terminateReason String? @map("terminate_reason")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  terminatedById  String?   @map("terminated_by_id") @db.Uuid
+  terminateReason String?   @map("terminate_reason")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  host          User          @relation("broadcast_host", fields: [hostId], references: [id])
-  terminatedBy  User?         @relation("broadcast_terminator", fields: [terminatedById], references: [id])
-  country       Country?      @relation(fields: [countryId], references: [id])
-  adminArea     AdministrativeArea? @relation(fields: [adminAreaId], references: [id])
-  locality      Locality?     @relation(fields: [localityId], references: [id])
-  category      IntelCategory? @relation(fields: [categoryId], references: [id])
-  linkedReport  IntelReport?  @relation("broadcast_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
-  replayMedia   IntelMedia?   @relation(fields: [replayMediaId], references: [id], onDelete: SetNull)
-  messages      LiveMessage[]
+  host         User                @relation("broadcast_host", fields: [hostId], references: [id])
+  terminatedBy User?               @relation("broadcast_terminator", fields: [terminatedById], references: [id])
+  country      Country?            @relation(fields: [countryId], references: [id])
+  adminArea    AdministrativeArea? @relation(fields: [adminAreaId], references: [id])
+  locality     Locality?           @relation(fields: [localityId], references: [id])
+  category     IntelCategory?      @relation(fields: [categoryId], references: [id])
+  linkedReport IntelReport?        @relation("broadcast_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
+  replayMedia  IntelMedia?         @relation(fields: [replayMediaId], references: [id], onDelete: SetNull)
+  messages     LiveMessage[]
 
   @@index([status, createdAt])
   @@index([countryId, status])
@@ -1122,26 +1147,26 @@ model LiveMessage {
 /// Provenance is preserved: originals, hashes and review history are never
 /// deleted — dispositions change `status`, the audit trail stays.
 model IntelEvidence {
-  id          String         @id @default(uuid()) @db.Uuid
-  reportId    String         @map("report_id") @db.Uuid
-  submitterId String?        @map("submitter_id") @db.Uuid
-  kind        MediaKind
-  url         String
+  id              String         @id @default(uuid()) @db.Uuid
+  reportId        String         @map("report_id") @db.Uuid
+  submitterId     String?        @map("submitter_id") @db.Uuid
+  kind            MediaKind
+  url             String
   /// Object-storage key when the file went through the media pipeline.
-  storageKey  String?        @map("storage_key")
-  mimeType    String?        @map("mime_type")
-  byteSize    Int?           @map("byte_size")
+  storageKey      String?        @map("storage_key")
+  mimeType        String?        @map("mime_type")
+  byteSize        Int?           @map("byte_size")
   /// SHA-256 of the submitted file — enables duplicate/integrity checks.
-  sha256      String?        @db.Char(64)
-  note        String?
+  sha256          String?        @db.Char(64)
+  note            String?
   /// Uploader opt-out — when false the item is hidden from public
   /// viewers (submitter + staff always retain access).
-  allowPublicView Boolean      @default(true) @map("allow_public_view")
-  status      EvidenceStatus @default(SUBMITTED)
-  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  allowPublicView Boolean        @default(true) @map("allow_public_view")
+  status          EvidenceStatus @default(SUBMITTED)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
-  report    IntelReport     @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  submitter User?           @relation(fields: [submitterId], references: [id], onDelete: SetNull)
+  report    IntelReport      @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  submitter User?            @relation(fields: [submitterId], references: [id], onDelete: SetNull)
   reviews   EvidenceReview[]
 
   @@index([reportId])
@@ -1152,13 +1177,13 @@ model IntelEvidence {
 
 /// Append-only review history for evidence — every disposition is preserved.
 model EvidenceReview {
-  id          String         @id @default(uuid()) @db.Uuid
-  evidenceId  String         @map("evidence_id") @db.Uuid
-  reviewerId  String?        @map("reviewer_id") @db.Uuid
-  fromStatus  EvidenceStatus @map("from_status")
-  toStatus    EvidenceStatus @map("to_status")
-  notes       String?
-  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  id         String         @id @default(uuid()) @db.Uuid
+  evidenceId String         @map("evidence_id") @db.Uuid
+  reviewerId String?        @map("reviewer_id") @db.Uuid
+  fromStatus EvidenceStatus @map("from_status")
+  toStatus   EvidenceStatus @map("to_status")
+  notes      String?
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
 
   evidence IntelEvidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
   reviewer User?         @relation(fields: [reviewerId], references: [id], onDelete: SetNull)
@@ -1207,7 +1232,7 @@ model IntelRevision {
   id        String   @id @default(uuid()) @db.Uuid
   reportId  String   @map("report_id") @db.Uuid
   editorId  String?  @map("editor_id") @db.Uuid
-  diff      Json     // before/after of changed fields
+  diff      Json // before/after of changed fields
   reason    String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
@@ -1280,9 +1305,9 @@ model Incident {
 }
 
 model IncidentReport {
-  id         String @id @default(uuid()) @db.Uuid
-  incidentId String @map("incident_id") @db.Uuid
-  reportId   String @map("report_id") @db.Uuid
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  reportId   String   @map("report_id") @db.Uuid
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   incident Incident    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
@@ -1307,11 +1332,11 @@ model IncidentUpdate {
 }
 
 model IncidentLocation {
-  id         String @id @default(uuid()) @db.Uuid
-  incidentId String @map("incident_id") @db.Uuid
+  id         String                                 @id @default(uuid()) @db.Uuid
+  incidentId String                                 @map("incident_id") @db.Uuid
   label      String?
   location   Unsupported("geography(Point, 4326)")?
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  createdAt  DateTime                               @default(now()) @map("created_at") @db.Timestamptz
 
   incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
 
@@ -1323,11 +1348,11 @@ model IncidentLocation {
 /// frequency mirrors geo/topic follows: INSTANT pushes, DIGEST batches,
 /// MUTED stays followed but silent.
 model IncidentFollow {
-  id         String   @id @default(uuid()) @db.Uuid
-  userId     String   @map("user_id") @db.Uuid
-  incidentId String   @map("incident_id") @db.Uuid
+  id         String                @id @default(uuid()) @db.Uuid
+  userId     String                @map("user_id") @db.Uuid
+  incidentId String                @map("incident_id") @db.Uuid
   frequency  NotificationFrequency @default(INSTANT)
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
@@ -1407,9 +1432,9 @@ model Collection {
   updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz
 
-  owner     User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  items     CollectionItem[]
-  bookmarks Bookmark[]
+  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items      CollectionItem[]
+  bookmarks  Bookmark[]
   geoFollows GeoFollow[]
 
   @@index([ownerId])
@@ -1436,17 +1461,17 @@ model CollectionItem {
 /// Participation is computed live: a viewer's published reports that
 /// match the mission's category/geo window count toward it.
 model CommunityMission {
-  id          String    @id @default(uuid()) @db.Uuid
+  id          String   @id @default(uuid()) @db.Uuid
   title       String
   summary     String
-  categoryId  String?   @map("category_id") @db.Uuid
-  countryId   String?   @map("country_id") @db.Uuid
-  adminAreaId String?   @map("admin_area_id") @db.Uuid
+  categoryId  String?  @map("category_id") @db.Uuid
+  countryId   String?  @map("country_id") @db.Uuid
+  adminAreaId String?  @map("admin_area_id") @db.Uuid
   /// Community goal in reports.
-  goal        Int       @default(10)
-  startsAt    DateTime  @map("starts_at") @db.Timestamptz
-  endsAt      DateTime  @map("ends_at") @db.Timestamptz
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  goal        Int      @default(10)
+  startsAt    DateTime @map("starts_at") @db.Timestamptz
+  endsAt      DateTime @map("ends_at") @db.Timestamptz
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   category  IntelCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   country   Country?            @relation(fields: [countryId], references: [id], onDelete: SetNull)
@@ -1492,8 +1517,8 @@ model VerificationDecision {
   rationale  String
   createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz
 
-  report    IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  decider   User?       @relation(fields: [decidedBy], references: [id], onDelete: SetNull)
+  report  IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  decider User?       @relation(fields: [decidedBy], references: [id], onDelete: SetNull)
 
   @@index([reportId, createdAt])
   @@map("verification_decisions")
@@ -1519,17 +1544,19 @@ model ModerationCase {
 }
 
 model ModerationAction {
-  id          String                @id @default(uuid()) @db.Uuid
-  caseId      String                @map("case_id") @db.Uuid
-  moderatorId String?               @map("moderator_id") @db.Uuid
+  id          String               @id @default(uuid()) @db.Uuid
+  caseId      String               @map("case_id") @db.Uuid
+  moderatorId String?              @map("moderator_id") @db.Uuid
   kind        ModerationActionKind
   reason      String?
-  expiresAt   DateTime?             @map("expires_at") @db.Timestamptz
-  createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt   DateTime?            @map("expires_at") @db.Timestamptz
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz
 
   moderationCase ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
   moderator      User?          @relation("moderator", fields: [moderatorId], references: [id], onDelete: SetNull)
   appeals        Appeal[]
+  /// Set when a sheriff-commission action originated this row.
+  sheriffAction  SheriffAction?
 
   @@index([caseId])
   @@map("moderation_actions")
@@ -1619,7 +1646,7 @@ model Notification {
 model NotificationDelivery {
   id             String         @id @default(uuid()) @db.Uuid
   notificationId String         @map("notification_id") @db.Uuid
-  channel        String         // SOCKET | PUSH
+  channel        String // SOCKET | PUSH
   eventId        String         @map("event_id")
   status         DeliveryStatus @default(QUEUED)
   attempts       Int            @default(0)
@@ -1648,10 +1675,10 @@ model Conversation {
 }
 
 model ConversationMember {
-  id             String   @id @default(uuid()) @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
-  userId         String   @map("user_id") @db.Uuid
-  joinedAt       DateTime @default(now()) @map("joined_at") @db.Timestamptz
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  joinedAt       DateTime  @default(now()) @map("joined_at") @db.Timestamptz
   lastReadAt     DateTime? @map("last_read_at") @db.Timestamptz
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -1663,11 +1690,11 @@ model ConversationMember {
 }
 
 model Message {
-  id             String   @id @default(uuid()) @db.Uuid
-  conversationId String   @map("conversation_id") @db.Uuid
-  senderId       String   @map("sender_id") @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  senderId       String    @map("sender_id") @db.Uuid
   body           String
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -1833,22 +1860,22 @@ enum OrgPlan {
 }
 
 model Organization {
-  id                 String                 @id @default(uuid()) @db.Uuid
+  id                 String                @id @default(uuid()) @db.Uuid
   /// ORG-YYYY-NNNN
-  publicRef          String                 @unique @map("public_ref")
-  slug               String                 @unique
+  publicRef          String                @unique @map("public_ref")
+  slug               String                @unique
   name               String
   kind               OrgKind
   description        String?
   website            String?
-  verificationStatus OrgVerificationStatus  @default(PENDING) @map("verification_status")
-  verifiedAt         DateTime?              @map("verified_at") @db.Timestamptz
-  verifiedById       String?                @map("verified_by_id") @db.Uuid
-  verificationNote   String?                @map("verification_note")
-  countryId          String?                @map("country_id") @db.Uuid
-  createdById        String                 @map("created_by_id") @db.Uuid
-  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+  verificationStatus OrgVerificationStatus @default(PENDING) @map("verification_status")
+  verifiedAt         DateTime?             @map("verified_at") @db.Timestamptz
+  verifiedById       String?               @map("verified_by_id") @db.Uuid
+  verificationNote   String?               @map("verification_note")
+  countryId          String?               @map("country_id") @db.Uuid
+  createdById        String                @map("created_by_id") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz
 
   country      Country?         @relation(fields: [countryId], references: [id], onDelete: SetNull)
   createdBy    User             @relation("org_creator", fields: [createdById], references: [id])
@@ -1863,12 +1890,12 @@ model Organization {
 }
 
 model OrgMember {
-  id         String   @id @default(uuid()) @db.Uuid
-  orgId      String   @map("org_id") @db.Uuid
-  userId     String   @map("user_id") @db.Uuid
-  role       OrgRole  @default(VIEWER)
-  invitedById String? @map("invited_by_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  role        OrgRole  @default(VIEWER)
+  invitedById String?  @map("invited_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   user      User         @relation("org_member_user", fields: [userId], references: [id], onDelete: Cascade)
@@ -1882,26 +1909,26 @@ model OrgMember {
 /// Hashed API credentials for the Intelligence API. The plaintext key is
 /// shown exactly once at creation; only sha256(key) is stored.
 model OrgApiKey {
-  id         String    @id @default(uuid()) @db.Uuid
-  orgId      String    @map("org_id") @db.Uuid
-  name       String
+  id          String    @id @default(uuid()) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  name        String
   /// oi_live_/oi_test_ + 8-char prefix — lookup index, never the secret.
-  prefix     String    @unique
-  keyHash    String    @map("key_hash") @db.Char(64)
+  prefix      String    @unique
+  keyHash     String    @map("key_hash") @db.Char(64)
   /// Allowed endpoint scopes, e.g. ["intel:read","geo:read","stats:read"].
-  scopes     String[]
-  ratePerMin Int       @default(60) @map("rate_per_min")
-  dailyQuota Int       @default(10000) @map("daily_quota")
-  expiresAt  DateTime? @map("expires_at") @db.Timestamptz
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
-  revokedById String?  @map("revoked_by_id") @db.Uuid
-  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
-  createdById String   @map("created_by_id") @db.Uuid
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  scopes      String[]
+  ratePerMin  Int       @default(60) @map("rate_per_min")
+  dailyQuota  Int       @default(10000) @map("daily_quota")
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+  revokedById String?   @map("revoked_by_id") @db.Uuid
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
-  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  createdBy User         @relation("key_creator", fields: [createdById], references: [id])
-  revokedBy User?        @relation("key_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  org       Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy User          @relation("key_creator", fields: [createdById], references: [id])
+  revokedBy User?         @relation("key_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
   usageLogs ApiUsageLog[]
 
   @@index([orgId])
@@ -1931,13 +1958,13 @@ model ApiUsageLog {
 /// A saved intelligence view — saved location, category monitor or fully
 /// custom filter; the dashboard's persistent lenses.
 model OrgMonitor {
-  id         String   @id @default(uuid()) @db.Uuid
-  orgId      String   @map("org_id") @db.Uuid
-  name       String
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  name        String
   /// {countryId?, adminAreaId?, localityId?, categoryKey?, verification?[], keywords?}
-  filter     Json     @db.JsonB
-  createdById String  @map("created_by_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  filter      Json     @db.JsonB
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   createdBy User         @relation("monitor_creator", fields: [createdById], references: [id])
@@ -1950,19 +1977,215 @@ model OrgMonitor {
 /// provider customer/subscription id is linked; the platform stores no
 /// card data. Quotas gate the Intelligence API.
 model OrgSubscription {
-  id                 String    @id @default(uuid()) @db.Uuid
-  orgId              String    @unique @map("org_id") @db.Uuid
-  plan               OrgPlan   @default(FREE)
-  status             String    @default("ACTIVE")
+  id                String    @id @default(uuid()) @db.Uuid
+  orgId             String    @unique @map("org_id") @db.Uuid
+  plan              OrgPlan   @default(FREE)
+  status            String    @default("ACTIVE")
   /// External billing ref (e.g. Stripe sub id) — the integration seam.
-  billingExternalId  String?   @map("billing_external_id")
-  monthlyQuota       Int       @default(1000) @map("monthly_quota")
-  periodStart        DateTime  @default(now()) @map("period_start") @db.Timestamptz
-  periodEnd          DateTime? @map("period_end") @db.Timestamptz
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  billingExternalId String?   @map("billing_external_id")
+  monthlyQuota      Int       @default(1000) @map("monthly_quota")
+  periodStart       DateTime  @default(now()) @map("period_start") @db.Timestamptz
+  periodEnd         DateTime? @map("period_end") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@map("org_subscriptions")
+}
+
+// ===========================================================================
+// COMMUNITY GOVERNANCE — democratic sheriff elections + scoped moderation.
+// Sheriff authority is a COMMISSION, never a UserRole: users keep role=USER
+// and every action is re-validated against commission + jurisdiction
+// server-side (GovernanceService). Elections are administered exclusively
+// by ELECTORAL_ADMIN (and PLATFORM_ADMIN+).
+// ===========================================================================
+
+enum JurisdictionLevel {
+  COUNTRY
+  ADMIN_AREA
+  LOCALITY
+}
+
+enum ElectionStatus {
+  SCHEDULED
+  NOMINATIONS
+  VOTING
+  TALLYING
+  CERTIFIED
+  CHALLENGED
+  CANCELLED
+}
+
+enum CandidacyStatus {
+  NOMINATED
+  ACCEPTED
+  WITHDRAWN
+  REJECTED
+  DISQUALIFIED
+}
+
+enum CommissionStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+  EXPIRED
+  RESIGNED
+}
+
+enum ChallengeStatus {
+  OPEN
+  UPHELD
+  REJECTED
+}
+
+/// A community election for one jurisdiction node.
+model CommunityElection {
+  id                 String            @id @default(uuid()) @db.Uuid
+  level              JurisdictionLevel
+  countryId          String            @map("country_id") @db.Uuid
+  adminAreaId        String?           @map("admin_area_id") @db.Uuid
+  localityId         String?           @map("locality_id") @db.Uuid
+  seats              Int               @default(1)
+  status             ElectionStatus    @default(SCHEDULED)
+  nominationsOpenAt  DateTime          @map("nominations_open_at") @db.Timestamptz
+  nominationsCloseAt DateTime          @map("nominations_close_at") @db.Timestamptz
+  votingOpenAt       DateTime          @map("voting_open_at") @db.Timestamptz
+  votingCloseAt      DateTime          @map("voting_close_at") @db.Timestamptz
+  createdById        String            @map("created_by_id") @db.Uuid
+  /// Counts frozen at voting close — tamper evidence for certification.
+  tallySnapshot      Json?             @map("tally_snapshot") @db.JsonB
+  certifiedById      String?           @map("certified_by_id") @db.Uuid
+  certifiedAt        DateTime?         @map("certified_at") @db.Timestamptz
+  cancelledReason    String?           @map("cancelled_reason")
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  country     Country             @relation(fields: [countryId], references: [id])
+  adminArea   AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality    Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  createdBy   User                @relation("election_creator", fields: [createdById], references: [id])
+  certifiedBy User?               @relation("election_certifier", fields: [certifiedById], references: [id], onDelete: SetNull)
+  candidacies ElectionCandidacy[]
+  ballots     ElectionBallot[]
+  challenges  ElectionChallenge[]
+  commissions SheriffCommission[]
+
+  @@index([status, votingCloseAt])
+  @@index([countryId, adminAreaId, localityId])
+  @@map("community_elections")
+}
+
+model ElectionCandidacy {
+  id          String          @id @default(uuid()) @db.Uuid
+  electionId  String          @map("election_id") @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  statement   String?         @db.VarChar(2000)
+  status      CandidacyStatus @default(NOMINATED)
+  decidedById String?         @map("decided_by_id") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  election  CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  user      User              @relation("candidacy_user", fields: [userId], references: [id])
+  decidedBy User?             @relation("candidacy_decider", fields: [decidedById], references: [id], onDelete: SetNull)
+  ballots   ElectionBallot[]
+
+  @@unique([electionId, userId])
+  @@index([userId])
+  @@map("election_candidacies")
+}
+
+/// Secret ballot — the voter link exists for uniqueness + fraud review but
+/// is NEVER exposed in any read API (counts/aggregates only).
+model ElectionBallot {
+  id          String   @id @default(uuid()) @db.Uuid
+  electionId  String   @map("election_id") @db.Uuid
+  candidacyId String   @map("candidacy_id") @db.Uuid
+  voterId     String   @map("voter_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  election  CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  candidacy ElectionCandidacy @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
+  voter     User              @relation("ballot_voter", fields: [voterId], references: [id])
+
+  @@unique([electionId, voterId])
+  @@index([electionId, candidacyId])
+  @@map("election_ballots")
+}
+
+/// The elected office — a jurisdiction-bound community moderator on an
+/// ordinary USER account. One ACTIVE commission per user (partial unique
+/// index added by migration).
+model SheriffCommission {
+  id            String            @id @default(uuid()) @db.Uuid
+  userId        String            @map("user_id") @db.Uuid
+  electionId    String?           @map("election_id") @db.Uuid
+  level         JurisdictionLevel
+  countryId     String            @map("country_id") @db.Uuid
+  adminAreaId   String?           @map("admin_area_id") @db.Uuid
+  localityId    String?           @map("locality_id") @db.Uuid
+  status        CommissionStatus  @default(ACTIVE)
+  termStartAt   DateTime          @map("term_start_at") @db.Timestamptz
+  termEndsAt    DateTime          @map("term_ends_at") @db.Timestamptz
+  appointedById String            @map("appointed_by_id") @db.Uuid
+  revokedById   String?           @map("revoked_by_id") @db.Uuid
+  revokedAt     DateTime?         @map("revoked_at") @db.Timestamptz
+  revokeReason  String?           @map("revoke_reason")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  user        User                @relation("commission_holder", fields: [userId], references: [id])
+  election    CommunityElection?  @relation(fields: [electionId], references: [id], onDelete: SetNull)
+  country     Country             @relation(fields: [countryId], references: [id])
+  adminArea   AdministrativeArea? @relation(fields: [adminAreaId], references: [id], onDelete: SetNull)
+  locality    Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
+  appointedBy User                @relation("commission_appointer", fields: [appointedById], references: [id])
+  revokedBy   User?               @relation("commission_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  actions     SheriffAction[]
+
+  @@index([userId, status])
+  @@index([countryId, adminAreaId, localityId, status])
+  @@map("sheriff_commissions")
+}
+
+/// Links a sheriff-originated ModerationAction back to its commission —
+/// oversight, reversal queries, accountability stats. The action itself is
+/// a normal ModerationAction: appeals and enforcement reuse the existing
+/// pipeline untouched.
+model SheriffAction {
+  id           String    @id @default(uuid()) @db.Uuid
+  commissionId String    @map("commission_id") @db.Uuid
+  actionId     String    @unique @map("action_id") @db.Uuid
+  caseId       String    @map("case_id") @db.Uuid
+  /// Resolved target geo chain at action time — the jurisdiction proof.
+  jurisdiction Json      @db.JsonB
+  reversedById String?   @map("reversed_by_id") @db.Uuid
+  reversedAt   DateTime? @map("reversed_at") @db.Timestamptz
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  commission SheriffCommission @relation(fields: [commissionId], references: [id])
+  action     ModerationAction  @relation(fields: [actionId], references: [id], onDelete: Cascade)
+  reversedBy User?             @relation("sheriff_action_reverser", fields: [reversedById], references: [id], onDelete: SetNull)
+
+  @@index([commissionId, createdAt])
+  @@map("sheriff_actions")
+}
+
+/// Dispute against an election's conduct or tally — pauses certification.
+model ElectionChallenge {
+  id           String          @id @default(uuid()) @db.Uuid
+  electionId   String          @map("election_id") @db.Uuid
+  challengerId String          @map("challenger_id") @db.Uuid
+  body         String          @db.VarChar(2000)
+  status       ChallengeStatus @default(OPEN)
+  decisionById String?         @map("decision_by_id") @db.Uuid
+  decisionNote String?         @map("decision_note")
+  decidedAt    DateTime?       @map("decided_at") @db.Timestamptz
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  election   CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  challenger User              @relation("challenge_challenger", fields: [challengerId], references: [id])
+  decidedBy  User?             @relation("challenge_decider", fields: [decisionById], references: [id], onDelete: SetNull)
+
+  @@index([electionId, status])
+  @@map("election_challenges")
 }

@@ -114,6 +114,7 @@ async function seedUsers() {
     { email: 'reviewer@ourintel.local', handle: 'reviewer', role: 'VERIFICATION_REVIEWER' as const, name: 'Dev Reviewer' },
     { email: 'geo@ourintel.local', handle: 'geoadmin', role: 'GEO_ADMIN' as const, name: 'Dev Geo Admin' },
     { email: 'tslead@ourintel.local', handle: 'tslead', role: 'TRUST_SAFETY_LEAD' as const, name: 'Dev T&S Lead' },
+    { email: 'electoral@ourintel.local', handle: 'electoral', role: 'ELECTORAL_ADMIN' as const, name: 'Dev Electoral Admin' },
     { email: 'root@ourintel.local', handle: 'super', role: 'SUPER_ADMIN' as const, name: 'Dev Super Admin' },
   ];
   for (const u of users) {
