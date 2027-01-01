@@ -3,8 +3,8 @@ import {
   Injectable, NotFoundException,
 } from '@nestjs/common';
 import type {
-  ModerationActionKind, ModerationCase, Prisma, RestrictionKind,
-  SheriffCommission, UserRole,
+  ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseStatus,
+  Prisma, RestrictionKind, SheriffCommission, TargetType, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -51,13 +51,22 @@ export class SheriffService {
    * jurisdiction snapshot (audit-grade), and where the case sits in the
    * overlap order (primary = smallest covering commission overall).
    */
-  async queue(userId: string, opts: { take?: number } = {}) {
+  async queue(userId: string, opts: {
+    take?: number;
+    reason?: ContentReportReason;
+    status?: ModerationCaseStatus;
+    targetType?: TargetType;
+  } = {}) {
     const mine = await this.governance.activeCommissions(userId);
     if (!mine.length) throw new ForbiddenException('No active commission');
     const take = Math.min(opts.take ?? 25, 50);
 
     const cases = await this.prisma.moderationCase.findMany({
-      where: { status: { in: ['OPEN', 'TRIAGED'] } },
+      where: {
+        status: opts.status ? opts.status : { in: ['OPEN', 'TRIAGED'] },
+        ...(opts.reason ? { reason: opts.reason } : {}),
+        ...(opts.targetType ? { targetType: opts.targetType } : {}),
+      },
       orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
       take: take * 3, // over-fetch — unrouted cases are filtered out
       include: { reporter: { select: { handle: true } } },
@@ -89,6 +98,303 @@ export class SheriffService {
       });
     }
     return { items, commissions: mine.map((c) => ({ id: c.id, level: c.level })) };
+  }
+
+  // ------------------------------------------------------ dashboard
+
+  /**
+   * Command overview — the real numbers behind the dashboard tiles.
+   * One bounded scan routes recent cases once and buckets covered ones
+   * by status; escalations + open appeals are measured against the
+   * covered set, not guessed. Dev-scale honest — a dedicated geo index
+   * is the follow-up when case volume outgrows the scan cap.
+   */
+  async overview(userId: string) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const mineIds = new Set(mine.map((c) => c.id));
+
+    const scanned = await this.prisma.moderationCase.findMany({
+      where: { status: { in: ['OPEN', 'TRIAGED', 'RESOLVED', 'DISMISSED'] } },
+      orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+      take: 400,
+      select: { id: true, status: true },
+    });
+    const coveredIds: string[] = [];
+    const buckets = { pending: 0, active: 0, resolved: 0 };
+    for (const kase of scanned) {
+      const route = await this.jurisdiction.routeCase(kase.id);
+      if (route.unrouted) continue;
+      const covered = [route.primary, ...route.escalations]
+        .some((c) => c && mineIds.has(c.id));
+      if (!covered) continue;
+      coveredIds.push(kase.id);
+      if (kase.status === 'OPEN') buckets.pending++;
+      else if (kase.status === 'TRIAGED') buckets.active++;
+      else buckets.resolved++;
+    }
+
+    const [escalatedCases, outstandingAppeals, announcements] = coveredIds.length
+      ? await Promise.all([
+          this.prisma.moderationCase.count({
+            where: { id: { in: coveredIds }, actions: { some: { kind: 'ESCALATION' } } },
+          }),
+          this.prisma.appeal.count({
+            where: { status: 'OPEN', action: { caseId: { in: coveredIds } } },
+          }),
+          this.prisma.communityAnnouncement.count({ where: { authorId: userId } }),
+        ])
+      : [0, 0, await this.prisma.communityAnnouncement.count({ where: { authorId: userId } })];
+
+    return {
+      commissions: mine.map((c) => ({
+        id: c.id, level: c.level, status: c.status,
+        countryId: c.countryId, adminAreaId: c.adminAreaId, localityId: c.localityId,
+        isCaretaker: c.isCaretaker, commissionRef: c.commissionRef,
+        certificationRef: c.certificationRef,
+        termStartAt: c.termStartAt, termEndsAt: c.termEndsAt, electionId: c.electionId,
+      })),
+      cases: {
+        ...buckets,
+        escalated: escalatedCases,
+        scanned: scanned.length, // honesty — counts are exact within the scan bound
+      },
+      outstandingAppeals,
+      announcements,
+    };
+  }
+
+  /**
+   * Case detail — everything a covering sheriff needs to judge, with the
+   * same scoping rule as the queue: the case must resolve into one of the
+   * caller's commissions. Appeal bodies stay confidential (appellant →
+   * reviewer channel); status + decision surfaces instead.
+   */
+  async caseDetail(userId: string, caseId: string) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const kase = await this.prisma.moderationCase.findUnique({
+      where: { id: caseId },
+      include: {
+        reporter: { select: { handle: true } },
+        actions: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            moderator: { select: { handle: true, role: true } },
+            sheriffAction: { select: { commissionId: true, reversedAt: true } },
+          },
+        },
+      },
+    });
+    if (!kase) throw new NotFoundException('Case not found');
+    const route = await this.jurisdiction.routeCase(caseId);
+    if (route.unrouted || !route.snapshot.node) {
+      throw new ForbiddenException('Case has no resolvable jurisdiction');
+    }
+    const mineIds = new Set(mine.map((c) => c.id));
+    const covering = [route.primary, ...route.escalations]
+      .filter((c): c is SheriffCommission => c !== null)
+      .find((c) => mineIds.has(c.id));
+    if (!covering) {
+      throw new ForbiddenException('No active commission covers this case’s jurisdiction');
+    }
+
+    const actionIds = kase.actions.map((a) => a.id);
+    const appeals = actionIds.length
+      ? await this.prisma.appeal.findMany({
+          where: { actionId: { in: actionIds } },
+          select: { id: true, actionId: true, status: true, decisionNote: true, decidedAt: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+
+    return {
+      case: {
+        id: kase.id, targetType: kase.targetType, targetId: kase.targetId,
+        reason: kase.reason, status: kase.status, priority: kase.priority,
+        createdAt: kase.createdAt, resolvedAt: kase.resolvedAt,
+        reporter: kase.reporter,
+      },
+      jurisdiction: route.snapshot,
+      commission: { id: covering.id, level: covering.level, isCaretaker: covering.isCaretaker },
+      conflict: kase.reporterId === userId,
+      target: await this.targetPreview(kase.targetType, kase.targetId),
+      // Applicable policy is stamped on every action — the charter audit trail.
+      actions: kase.actions.map((a) => ({
+        id: a.id, kind: a.kind, reason: a.reason, expiresAt: a.expiresAt,
+        policyKeys: a.policyKeys, createdAt: a.createdAt,
+        moderator: a.sheriffAction ? a.moderator : null, // staff actors stay anonymous to sheriffs
+        sheriffCommissionId: a.sheriffAction?.commissionId ?? null,
+        reversedAt: a.sheriffAction?.reversedAt ?? null,
+      })),
+      appeals: appeals.map((a) => ({
+        id: a.id, actionId: a.actionId, status: a.status,
+        decisionNote: a.decisionNote, decidedAt: a.decidedAt, createdAt: a.createdAt,
+      })),
+    };
+  }
+
+  /** Confidential-respecting content preview for a case target. */
+  private async targetPreview(targetType: TargetType, targetId: string) {
+    switch (targetType) {
+      case 'REPORT': {
+        const r = await this.prisma.intelReport.findUnique({
+          where: { id: targetId },
+          select: {
+            publicRef: true, title: true, description: true, createdAt: true,
+            author: { select: { handle: true } },
+          },
+        });
+        return r ? {
+          kind: 'REPORT', publicRef: r.publicRef, title: r.title,
+          excerpt: r.description.slice(0, 400), createdAt: r.createdAt,
+          authorHandle: r.author?.handle ?? null,
+        } : { kind: 'REPORT', missing: true };
+      }
+      case 'COMMENT': {
+        const c = await this.prisma.comment.findUnique({
+          where: { id: targetId },
+          select: { body: true, status: true, createdAt: true, author: { select: { handle: true } } },
+        });
+        return c ? {
+          kind: 'COMMENT', excerpt: c.body.slice(0, 400), status: c.status,
+          createdAt: c.createdAt, authorHandle: c.author?.handle ?? null,
+        } : { kind: 'COMMENT', missing: true };
+      }
+      case 'USER': {
+        const u = await this.prisma.user.findUnique({
+          where: { id: targetId },
+          select: { handle: true, role: true, status: true, createdAt: true },
+        });
+        return u ? {
+          kind: 'USER', handle: u.handle, role: u.role, status: u.status, createdAt: u.createdAt,
+        } : { kind: 'USER', missing: true };
+      }
+      default:
+        return { kind: targetType, id: targetId };
+    }
+  }
+
+  /**
+   * Appeals outstanding in the caller's jurisdiction — appeal bodies are
+   * confidential to the reviewer channel; sheriffs see which of their
+   * cases/actions are under appeal and the outcome once decided.
+   */
+  async appeals(userId: string) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const mineIds = new Set(mine.map((c) => c.id));
+
+    const rows = await this.prisma.appeal.findMany({
+      where: { actionId: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        action: { select: { caseId: true, kind: true } },
+      },
+    });
+    const items: Array<{
+      id: string; status: string; createdAt: Date; decidedAt: Date | null;
+      decisionNote: string | null; caseId: string; actionKind: string;
+      commission: { id: string; level: string };
+    }> = [];
+    for (const row of rows) {
+      if (!row.action) continue;
+      const route = await this.jurisdiction.routeCase(row.action.caseId);
+      if (route.unrouted) continue;
+      const covering = [route.primary, ...route.escalations]
+        .filter((c): c is SheriffCommission => c !== null)
+        .find((c) => mineIds.has(c.id));
+      if (!covering) continue;
+      items.push({
+        id: row.id, status: row.status, createdAt: row.createdAt,
+        decidedAt: row.decidedAt, decisionNote: row.decisionNote,
+        caseId: row.action.caseId, actionKind: row.action.kind,
+        commission: { id: covering.id, level: covering.level },
+      });
+    }
+    return { items };
+  }
+
+  /**
+   * Community announcement — an authorized notice published under the
+   * commission's office, always labelled as coming from a community
+   * Sheriff (never staff or corporate admin). Writes to the commission's
+   * node only; followers are notified through the normal pipeline.
+   */
+  async announce(userId: string, input: {
+    body: string;
+    commissionId?: string;
+    expiresInDays?: number;
+  }) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const commission = input.commissionId
+      ? mine.find((c) => c.id === input.commissionId)
+      : mine.length === 1 ? mine[0] : undefined;
+    if (!commission) {
+      throw new BadRequestException(
+        mine.length > 1
+          ? 'You hold multiple commissions — commissionId must name the issuing office'
+          : 'commissionId must name one of your active commissions',
+      );
+    }
+    const body = input.body.trim();
+    if (body.length < 10) {
+      throw new BadRequestException('Announcements need at least 10 characters of substance');
+    }
+    const row = await this.prisma.communityAnnouncement.create({
+      data: {
+        commissionId: commission.id, authorId: userId,
+        level: commission.level, countryId: commission.countryId,
+        adminAreaId: commission.adminAreaId, localityId: commission.localityId,
+        body,
+        expiresAt: input.expiresInDays
+          ? new Date(Date.now() + Math.min(Math.max(input.expiresInDays, 1), 30) * 86400e3)
+          : null,
+      },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: userId, action: 'governance.announcement_posted',
+        targetType: 'COMMISSION', targetId: commission.id,
+        metadata: { announcementId: row.id, level: commission.level },
+      },
+    });
+    return { announcement: this.publicAnnouncement(row, commission) };
+  }
+
+  /** Announcements the caller has issued (any commission, any status). */
+  async announcements(userId: string) {
+    const mine = await this.governance.activeCommissions(userId);
+    if (!mine.length) throw new ForbiddenException('No active commission');
+    const rows = await this.prisma.communityAnnouncement.findMany({
+      where: { authorId: userId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { commission: { select: { id: true, level: true, commissionRef: true, isCaretaker: true } } },
+    });
+    return {
+      items: rows.map((r) => this.publicAnnouncement(r, r.commission as SheriffCommission)),
+    };
+  }
+
+  private publicAnnouncement(
+    a: { id: string; body: string; createdAt: Date; expiresAt: Date | null; level: string },
+    c: { id: string; level: string; commissionRef?: string | null; isCaretaker?: boolean },
+  ) {
+    return {
+      id: a.id, body: a.body, createdAt: a.createdAt, expiresAt: a.expiresAt,
+      level: a.level,
+      // The label is the law — announcements are sheriff notices, not
+      // platform statements. The UI renders this verbatim.
+      issuedBy: 'community_sheriff' as const,
+      commission: {
+        id: c.id, level: c.level,
+        commissionRef: c.commissionRef ?? null,
+        caretaker: c.isCaretaker ?? false,
+      },
+    };
   }
 
   // ------------------------------------------------------------- act

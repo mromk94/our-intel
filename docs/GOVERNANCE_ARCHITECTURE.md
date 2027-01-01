@@ -828,6 +828,27 @@ active commission (read-only). Mobile follows.
     notified → vacant seat → succession alarm; `mine` →
     `isSheriff:false` instantly.
 
+**Phase 3c — Sheriff Command dashboard (PROMPT 12)** ✅ landed
+9c. Web `/sheriff` rebuilt as a tabbed command workspace: Overview
+    (real counts — a bounded route-scan buckets covered cases by status;
+    escalations + open appeals measured against the covered set),
+    Queue (reason/status/target filters over ContentReportReason +
+    ModerationCaseStatus), case detail (content preview, policy-stamped
+    action history, appeal status — appellant bodies stay confidential,
+    staff actors anonymized), Appeals, Announcements, Activity (ledger
+    grouped by kind), Commission (appointment record + accountability).
+    New endpoints: `sheriff/overview|cases/:id|appeals|announcements`
+    (GET+POST) + queue filters. Every endpoint resolves through
+    `activeCommissions` — suspended/revoked/expired commissions 403
+    instantly (live-verified on all four routes).
+10. `CommunityAnnouncement` — a notice issued under a commission's
+    node by its holder, always `issuedBy: 'community_sheriff'` +
+    commissionRef publicly. Coverage is structural (COUNTRY ⊇ AREA ⊇
+    LOCALITY); `jurisdictions` surfaces live notices to the community
+    and the elections page renders them labelled "Community Sheriff".
+    Audited (`governance.announcement_posted`); optional ≤30d expiry;
+    multi-commission holders must name the issuing office.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

@@ -5,15 +5,20 @@ import { Button, EmptyState, Input, Modal, Select, useToast } from '@our-intel/u
 import { api, getToken } from '../../../lib/api';
 import { ScreenStub } from '../../../components/screen-stub';
 
-interface Mine {
-  isSheriff: boolean;
-  permissions: string[];
-  commissions: {
-    id: string; level: string; status: string; isCaretaker: boolean;
-    countryId: string; adminAreaId: string | null; localityId: string | null;
-    termStartAt: string; termEndsAt: string; electionId: string | null;
-    commissionRef: string | null; certificationRef: string | null;
-  }[];
+// ---------------------------------------------------------------- types
+
+interface CommissionInfo {
+  id: string; level: string; status: string; isCaretaker: boolean;
+  countryId: string; adminAreaId: string | null; localityId: string | null;
+  termStartAt: string; termEndsAt: string; electionId: string | null;
+  commissionRef: string | null; certificationRef: string | null;
+}
+
+interface Overview {
+  commissions: CommissionInfo[];
+  cases: { pending: number; active: number; resolved: number; escalated: number; scanned: number };
+  outstandingAppeals: number;
+  announcements: number;
 }
 
 interface QueueItem {
@@ -27,6 +32,40 @@ interface QueueItem {
   conflict: boolean;
 }
 
+interface CaseDetail {
+  case: QueueItem['case'] & { resolvedAt: string | null };
+  jurisdiction: { node?: { countryId?: string; adminAreaId?: string | null; localityId?: string | null } };
+  commission: { id: string; level: string; isCaretaker: boolean };
+  conflict: boolean;
+  target: {
+    kind: string; missing?: boolean; excerpt?: string; title?: string | null;
+    publicRef?: string; authorHandle?: string | null; handle?: string;
+    role?: string; status?: string; createdAt?: string;
+  };
+  actions: {
+    id: string; kind: string; reason: string | null; expiresAt: string | null;
+    policyKeys: string[]; createdAt: string;
+    moderator: { handle: string; role: string } | null;
+    sheriffCommissionId: string | null; reversedAt: string | null;
+  }[];
+  appeals: {
+    id: string; actionId: string; status: string;
+    decisionNote: string | null; decidedAt: string | null; createdAt: string;
+  }[];
+}
+
+interface AppealItem {
+  id: string; status: string; createdAt: string; decidedAt: string | null;
+  decisionNote: string | null; caseId: string; actionKind: string;
+  commission: { id: string; level: string };
+}
+
+interface Notice {
+  id: string; body: string; createdAt: string; expiresAt: string | null;
+  level: string; issuedBy: string;
+  commission: { id: string; level: string; commissionRef: string | null; caretaker: boolean };
+}
+
 interface LedgerEntry {
   id: string; caseId: string; commissionId: string;
   createdAt: string; reversedAt: string | null;
@@ -38,6 +77,31 @@ interface Stats {
   byKind: Record<string, number>;
 }
 
+// ---------------------------------------------------------------- constants
+
+const TABS = ['Overview', 'Queue', 'Appeals', 'Announcements', 'Activity', 'Commission'] as const;
+type Tab = (typeof TABS)[number];
+
+const REASONS = [
+  { value: '', label: 'All reasons' },
+  { value: 'SPAM', label: 'Spam' },
+  { value: 'HARASSMENT', label: 'Harassment' },
+  { value: 'FALSE_INFORMATION', label: 'Suspected misinformation' },
+  { value: 'VIOLENCE', label: 'Violence' },
+  { value: 'DANGEROUS_CONTENT', label: 'Dangerous content' },
+  { value: 'PRIVACY', label: 'Privacy' },
+  { value: 'COPYRIGHT', label: 'Copyright' },
+  { value: 'OTHER', label: 'Other / community disputes' },
+];
+
+const TARGET_FILTERS = [
+  { value: '', label: 'All targets' },
+  { value: 'REPORT', label: 'Reported intel' },
+  { value: 'COMMENT', label: 'Reported comments' },
+  { value: 'USER', label: 'Reported accounts' },
+  { value: 'INCIDENT', label: 'Incidents' },
+];
+
 const KINDS = [
   { value: 'NOTE', label: 'Note — record context on the case' },
   { value: 'WARNING', label: 'Warning — formal notice to the member' },
@@ -47,58 +111,149 @@ const KINDS = [
   { value: 'ACCOUNT_RESTRICTION', label: 'Account restriction' },
 ];
 
-const fmt = (iso: string | null) =>
+const STATUS_FILTERS = [
+  { value: '', label: 'Open + triaged' },
+  { value: 'OPEN', label: 'Open (pending)' },
+  { value: 'TRIAGED', label: 'Triaged (active)' },
+  { value: 'RESOLVED', label: 'Resolved' },
+  { value: 'DISMISSED', label: 'Dismissed' },
+];
+
+const fmt = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-const fmtD = (iso: string) => new Date(iso).toLocaleDateString();
+const fmtD = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString() : '—';
+const reasonLabel = (r: string) => REASONS.find((x) => x.value === r)?.label ?? r;
+
+const tile = (label: string, value: React.ReactNode, hint?: string) => (
+  <div className="oi-card" style={{ padding: '14px 16px' }} key={label}>
+    <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>{label}</div>
+    <div style={{ fontSize: 26, fontWeight: 700, marginTop: 4 }}>{value}</div>
+    {hint ? <div className="oi-meta" style={{ marginTop: 2 }}>{hint}</div> : null}
+  </div>
+);
 
 /**
- * The sheriff console — where a commissioned member exercises the office.
- * Every action is jurisdiction-checked, policy-gated, and lands in a public
- * oversight ledger; the member's own record and reversal rate are visible.
+ * Sheriff Command — the elected community moderation workspace. Every
+ * number is live from the governance API; access is gated on an ACTIVE,
+ * in-term commission (suspended/revoked/expired commissions get nothing).
  */
-export default function SheriffConsolePage() {
+export default function SheriffCommandPage() {
   const { toast } = useToast();
-  const [mine, setMine] = useState<Mine | null>(null);
-  const [queue, setQueue] = useState<QueueItem[] | null>(null);
-  const [ledger, setLedger] = useState<LedgerEntry[] | null>(null);
-  const [stats, setStats] = useState<Stats | null>(null);
+  const [tab, setTab] = useState<Tab>('Overview');
   const [signedIn, setSignedIn] = useState(false);
-  const [actOn, setActOn] = useState<QueueItem | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [noAccess, setNoAccess] = useState(false);
+
+  const [reason, setReason] = useState('');
+  const [statusF, setStatusF] = useState('');
+  const [targetF, setTargetF] = useState('');
+  const [queue, setQueue] = useState<QueueItem[] | null>(null);
+
+  const [detail, setDetail] = useState<CaseDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [actOn, setActOn] = useState<QueueItem['case'] | null>(null);
+  const [actCommission, setActCommission] = useState<QueueItem['commission'] | null>(null);
   const [form, setForm] = useState({ kind: 'NOTE', reason: '' });
-  const [resign, setResign] = useState<Mine['commissions'][number] | null>(null);
+
+  const [appeals, setAppeals] = useState<AppealItem[] | null>(null);
+  const [notices, setNotices] = useState<Notice[] | null>(null);
+  const [noticeBody, setNoticeBody] = useState('');
+  const [noticeDays, setNoticeDays] = useState('');
+  const [noticeCommission, setNoticeCommission] = useState('');
+
+  const [ledger, setLedger] = useState<LedgerEntry[] | null>(null);
+  const [ledgerKind, setLedgerKind] = useState('');
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [resign, setResign] = useState<CommissionInfo | null>(null);
   const [resignReason, setResignReason] = useState('');
 
   useEffect(() => setSignedIn(!!getToken()), []);
 
-  const load = useCallback(() => {
-    void api.get<Mine>('/v1/governance/sheriff/mine').then((r) => {
-      if (!r.ok || !r.data) { setMine({ isSheriff: false, permissions: [], commissions: [] }); return; }
-      setMine(r.data);
-      if (!r.data.isSheriff) return;
-      void api.get<{ items: QueueItem[] }>('/v1/governance/sheriff/queue').then((q) => {
-        if (q.ok && q.data) setQueue(q.data.items);
-      });
-      void api.get<LedgerEntry[]>('/v1/governance/sheriff/actions/mine').then((l) => {
-        if (l.ok && Array.isArray(l.data)) setLedger(l.data);
-      });
-      if (r.data.commissions[0]) {
-        void api.get<Stats>(`/v1/governance/sheriff/commissions/${r.data.commissions[0].id}/accountability`).then((s) => {
-          if (s.ok && s.data) setStats(s.data);
-        });
-      }
+  // ------------------------------------------------------------- loads
+
+  const loadOverview = useCallback(() => {
+    void api.get<Overview>('/v1/governance/sheriff/overview').then((r) => {
+      if (r.ok && r.data) { setOverview(r.data); setNoAccess(false); }
+      else setNoAccess(true);
     });
   }, []);
-  useEffect(load, [load]);
+
+  const loadQueue = useCallback(() => {
+    const q = new URLSearchParams();
+    if (reason) q.set('reason', reason);
+    if (statusF) q.set('status', statusF);
+    if (targetF) q.set('targetType', targetF);
+    void api.get<{ items: QueueItem[] }>(`/v1/governance/sheriff/queue?${q}`).then((r) => {
+      if (r.ok && r.data) setQueue(r.data.items);
+      else if (r.error) toast(r.error, 'error');
+    });
+  }, [reason, statusF, targetF, toast]);
+
+  const loadAppeals = useCallback(() => {
+    void api.get<{ items: AppealItem[] }>('/v1/governance/sheriff/appeals').then((r) => {
+      if (r.ok && r.data) setAppeals(r.data.items);
+    });
+  }, []);
+
+  const loadNotices = useCallback(() => {
+    void api.get<{ items: Notice[] }>('/v1/governance/sheriff/announcements').then((r) => {
+      if (r.ok && r.data) setNotices(r.data.items);
+    });
+  }, []);
+
+  const loadActivity = useCallback(() => {
+    void api.get<LedgerEntry[]>('/v1/governance/sheriff/actions/mine').then((l) => {
+      if (l.ok && Array.isArray(l.data)) setLedger(l.data);
+    });
+  }, []);
+
+  useEffect(() => { if (signedIn) loadOverview(); }, [signedIn, loadOverview]);
+  useEffect(() => { if (signedIn && tab === 'Queue') loadQueue(); }, [signedIn, tab, loadQueue]);
+  useEffect(() => { if (signedIn && tab === 'Appeals') loadAppeals(); }, [signedIn, tab, loadAppeals]);
+  useEffect(() => { if (signedIn && tab === 'Announcements') loadNotices(); }, [signedIn, tab, loadNotices]);
+  useEffect(() => {
+    if (!signedIn || (tab !== 'Activity' && tab !== 'Commission')) return;
+    loadActivity();
+    const first = overview?.commissions[0];
+    if (first) {
+      void api.get<Stats>(`/v1/governance/sheriff/commissions/${first.id}/accountability`).then((s) => {
+        if (s.ok && s.data) setStats(s.data);
+      });
+    }
+  }, [signedIn, tab, loadActivity, overview]);
+
+  // ------------------------------------------------------------ actions
+
+  const openDetail = async (caseId: string) => {
+    setDetailLoading(true);
+    const r = await api.get<CaseDetail>(`/v1/governance/sheriff/cases/${caseId}`);
+    setDetailLoading(false);
+    if (r.ok && r.data) setDetail(r.data);
+    else toast(r.error ?? 'Cannot open case', 'error');
+  };
 
   const doAct = async () => {
     if (!actOn) return;
-    const r = await api.post(`/v1/governance/sheriff/cases/${actOn.case.id}/act`, {
+    const r = await api.post(`/v1/governance/sheriff/cases/${actOn.id}/act`, {
       kind: form.kind, reason: form.reason || undefined,
     });
     if (!r.ok) return toast(r.error ?? 'Action refused', 'error');
     toast('Action recorded — it is in the public oversight ledger', 'success');
-    setActOn(null); setForm({ kind: 'NOTE', reason: '' });
-    setQueue(null); setLedger(null); load();
+    setActOn(null); setDetail(null); setForm({ kind: 'NOTE', reason: '' });
+    setQueue(null); loadQueue(); loadOverview();
+  };
+
+  const doAnnounce = async () => {
+    const r = await api.post<{ announcement: Notice }>('/v1/governance/sheriff/announcements', {
+      body: noticeBody,
+      ...(noticeCommission ? { commissionId: noticeCommission } : {}),
+      ...(noticeDays ? { expiresInDays: Number(noticeDays) } : {}),
+    });
+    if (!r.ok) return toast(r.error ?? 'Announcement refused', 'error');
+    toast('Published — labelled as a community Sheriff notice', 'success');
+    setNoticeBody(''); setNoticeDays('');
+    loadNotices(); loadOverview();
   };
 
   const doResign = async () => {
@@ -107,100 +262,219 @@ export default function SheriffConsolePage() {
     if (!r.ok) return toast(r.error ?? 'Resignation failed', 'error');
     toast('Commission resigned — electoral administration has been notified', 'success');
     setResign(null); setResignReason('');
-    setQueue(null); setLedger(null); setMine(null); load();
+    setOverview(null); loadOverview();
   };
+
+  // ------------------------------------------------------------- gates
 
   if (!signedIn) {
     return (
-      <ScreenStub title="Sheriff console" purpose="Commissioned community moderation.">
-        <EmptyState title="Sign in required" body="The sheriff console is only available to elected commission holders." />
+      <ScreenStub title="Sheriff Command" purpose="Elected community moderation workspace.">
+        <EmptyState title="Sign in required" body="Sheriff Command is only available to elected commission holders." />
+      </ScreenStub>
+    );
+  }
+  if (noAccess) {
+    return (
+      <ScreenStub title="Sheriff Command" purpose="Elected community moderation workspace.">
+        <EmptyState
+          title="No active commission"
+          body="Sheriffs are elected by their community — watch the elections page for the next contest in your jurisdiction. Suspended, revoked, and expired commissions cannot access this dashboard."
+        />
       </ScreenStub>
     );
   }
 
+  const primary = overview?.commissions[0];
+  const filteredLedger = (ledger ?? []).filter((a) => !ledgerKind || a.action?.kind === ledgerKind);
+
+  // ------------------------------------------------------------- render
+
   return (
     <ScreenStub
-      title="Sheriff console"
-      purpose="Your commission, your scoped case queue, and your public record."
+      title="Sheriff Command"
+      purpose="Community moderation under an elected commission — scoped, inspectable, accountable."
+      actions={
+        <nav style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {TABS.map((t) => (
+            <Button key={t} size="sm" variant={tab === t ? 'primary' : 'ghost'} onClick={() => setTab(t)}>{t}</Button>
+          ))}
+        </nav>
+      }
     >
-      {!mine ? <p className="oi-meta">Loading your commission…</p> : !mine.isSheriff ? (
-        <EmptyState
-          title="No active commission"
-          body="Sheriffs are elected by their community — watch the elections page for the next contest in your jurisdiction."
-        />
-      ) : (
+      {!overview ? <p className="oi-meta">Loading your command…</p> : null}
+
+      {/* ================================ OVERVIEW ================================ */}
+      {overview && tab === 'Overview' && (
         <div style={{ display: 'grid', gap: 'var(--oi-space-5)' }}>
-          {/* ---- commission ---- */}
           <section className="oi-card" style={{ display: 'grid', gap: 8 }}>
-            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>YOUR COMMISSION</div>
-            {mine.commissions.map((c) => (
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>MY JURISDICTION · CURRENT APPOINTMENT</div>
+            {overview.commissions.map((c) => (
               <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="oi-badge">{c.level}</span>
                 {c.isCaretaker ? (
                   <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>caretaker</span>
                 ) : null}
                 {c.commissionRef ? <span className="oi-meta" style={{ fontFamily: 'monospace' }}>{c.commissionRef}</span> : null}
-                <span className="oi-meta">term {fmtD(c.termStartAt)} → {fmtD(c.termEndsAt)}</span>
-                <Button size="sm" variant="ghost" style={{ marginLeft: 'auto' }} onClick={() => { setResign(c); setResignReason(''); }}>
-                  Resign
-                </Button>
+                <span className="oi-meta">
+                  {c.localityId ?? c.adminAreaId ?? c.countryId} · term {fmtD(c.termStartAt)} → {fmtD(c.termEndsAt)}
+                </span>
+                <span className="oi-meta" style={{ marginLeft: 'auto' }}>
+                  {Math.max(0, Math.ceil((new Date(c.termEndsAt).getTime() - Date.now()) / 86400e3))} days left
+                </span>
               </div>
             ))}
-            {stats ? (
-              <div className="oi-meta" style={{ borderTop: '1px solid var(--oi-border-subtle)', paddingTop: 8 }}>
-                Public record: {stats.totalActions} action{stats.totalActions === 1 ? '' : 's'} ·
-                {' '}{stats.reversedActions} reversed ({Math.round(stats.reversalRate * 100)}%)
-              </div>
-            ) : null}
           </section>
 
-          {/* ---- queue ---- */}
-          <section className="oi-card">
-            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
-              CASE QUEUE — ROUTED TO YOUR JURISDICTION
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+            {tile('Pending cases', overview.cases.pending, 'awaiting triage')}
+            {tile('Active cases', overview.cases.active, 'under investigation')}
+            {tile('Resolved', overview.cases.resolved, 'closed in scope')}
+            {tile('Escalated', overview.cases.escalated, 'handed to staff')}
+            {tile('Open appeals', overview.outstandingAppeals, 'under review')}
+            {tile('Notices', overview.announcements, 'published by you')}
+          </div>
+          <p className="oi-meta">
+            Counts reflect the {overview.cases.scanned} most recent moderation cases scanned against your commission’s jurisdiction.
+          </p>
+        </div>
+      )}
+
+      {/* ================================= QUEUE ================================== */}
+      {overview && tab === 'Queue' && (
+        <div style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Select value={reason} onChange={(e) => setReason(e.target.value)}
+              options={REASONS.map((r) => ({ value: r.value, label: r.label }))} />
+            <Select value={statusF} onChange={(e) => setStatusF(e.target.value)}
+              options={STATUS_FILTERS.map((s) => ({ value: s.value, label: s.label }))} />
+            <Select value={targetF} onChange={(e) => setTargetF(e.target.value)}
+              options={TARGET_FILTERS.map((t) => ({ value: t.value, label: t.label }))} />
+          </div>
+          {!queue ? <p className="oi-meta">Loading…</p> : queue.length === 0 ? (
+            <EmptyState title="Queue clear" body="No matching cases in your jurisdiction." />
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {queue.map((q) => (
+                <div key={q.case.id} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                  padding: '10px 12px', borderRadius: 'var(--oi-radius-md)',
+                  border: '1px solid var(--oi-border-subtle)',
+                }}>
+                  <span className="oi-badge">{reasonLabel(q.case.reason)}</span>
+                  <span className="oi-badge" style={{ color: 'var(--oi-text-tertiary)' }}>{q.case.status.toLowerCase()}</span>
+                  <span className="oi-meta">
+                    {q.case.targetType.toLowerCase()} · filed by @{q.case.reporter?.handle ?? 'system'} · {fmt(q.case.createdAt)}
+                  </span>
+                  {q.conflict ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>you filed this</span> : null}
+                  {q.commission.id !== q.primaryCommissionId ? <span className="oi-meta">escalation</span> : null}
+                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                    <Button size="sm" variant="ghost" onClick={() => void openDetail(q.case.id)}>Details</Button>
+                    <Button size="sm" variant="secondary" disabled={q.conflict || !['OPEN', 'TRIAGED'].includes(q.case.status)}
+                      onClick={() => { setActOn(q.case); setActCommission(q.commission); setForm({ kind: 'NOTE', reason: '' }); }}>
+                      Act
+                    </Button>
+                  </span>
+                </div>
+              ))}
             </div>
-            {!queue ? <p className="oi-meta">Loading…</p> : queue.length === 0 ? (
-              <EmptyState title="Queue clear" body="No open cases in your jurisdiction right now." />
+          )}
+        </div>
+      )}
+
+      {/* ================================ APPEALS ================================= */}
+      {overview && tab === 'Appeals' && (
+        <section className="oi-card">
+          <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
+            APPEALS IN YOUR JURISDICTION — appellant statements are confidential to the reviewer channel
+          </div>
+          {!appeals ? <p className="oi-meta">Loading…</p> : appeals.length === 0 ? (
+            <EmptyState title="No appeals" body="Appeals filed against actions in your jurisdiction appear here." />
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {appeals.map((a) => (
+                <div key={a.id} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                  padding: '10px 12px', borderRadius: 'var(--oi-radius-md)',
+                  border: '1px solid var(--oi-border-subtle)',
+                }}>
+                  <span className="oi-badge" style={{
+                    color: a.status === 'OPEN' ? 'var(--oi-warn, #d9a441)' : 'var(--oi-text-tertiary)',
+                    borderColor: 'currentColor',
+                  }}>{a.status.toLowerCase()}</span>
+                  <span style={{ fontWeight: 600 }}>{a.actionKind}</span>
+                  <span className="oi-meta">case {a.caseId.slice(0, 8)} · {a.commission.level.toLowerCase()} · filed {fmt(a.createdAt)}</span>
+                  {a.decisionNote ? <span className="oi-meta" style={{ flexBasis: '100%' }}>Decision: {a.decisionNote}</span> : null}
+                  <span style={{ marginLeft: 'auto' }}>
+                    <Button size="sm" variant="ghost" onClick={() => void openDetail(a.caseId)}>Open case</Button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ============================ ANNOUNCEMENTS =============================== */}
+      {overview && tab === 'Announcements' && (
+        <div style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
+          <section className="oi-card" style={{ display: 'grid', gap: 10 }}>
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>
+              NEW COMMUNITY NOTICE — published under your commission, labelled “Community Sheriff”
+            </div>
+            {overview.commissions.length > 1 ? (
+              <Select
+                value={noticeCommission}
+                onChange={(e) => setNoticeCommission(e.target.value)}
+                options={[
+                  { value: '', label: 'Choose the issuing commission…' },
+                  ...overview.commissions.map((c) => ({
+                    value: c.id,
+                    label: `${c.level} · ${c.localityId ?? c.adminAreaId ?? c.countryId}${c.isCaretaker ? ' (caretaker)' : ''}`,
+                  })),
+                ]}
+              />
+            ) : null}
+            <textarea
+              className="oi-input" placeholder="What does your community need to know?"
+              style={{ minHeight: 90, resize: 'vertical' }}
+              value={noticeBody} onChange={(e) => setNoticeBody(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Input
+                placeholder="Expires in days (optional, ≤30)"
+                value={noticeDays} onChange={(e) => setNoticeDays(e.target.value)}
+                style={{ maxWidth: 240 }}
+              />
+              <Button onClick={() => void doAnnounce()} disabled={noticeBody.trim().length < 10}>
+                Publish notice
+              </Button>
+            </div>
+            <p className="oi-meta">
+              Notices are issued under your commission reference and shown to the community as a
+              Sheriff notice — never as Global Admin or OUR INTEL corporate administration.
+            </p>
+          </section>
+
+          <section className="oi-card">
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>YOUR NOTICES</div>
+            {!notices ? <p className="oi-meta">Loading…</p> : notices.length === 0 ? (
+              <EmptyState title="No notices yet" body="Community notices you publish appear here." />
             ) : (
               <div style={{ display: 'grid', gap: 8 }}>
-                {queue.map((q) => (
-                  <div key={q.case.id} style={{
-                    display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                {notices.map((n) => (
+                  <div key={n.id} style={{
                     padding: '10px 12px', borderRadius: 'var(--oi-radius-md)',
-                    border: '1px solid var(--oi-border-subtle)',
+                    border: '1px solid var(--oi-border-subtle)', borderLeft: '3px solid var(--oi-accent)',
                   }}>
-                    <span className="oi-badge">{q.case.reason}</span>
-                    <span className="oi-meta">
-                      {q.case.targetType.toLowerCase()} · filed by @{q.case.reporter?.handle ?? 'system'} · {fmt(q.case.createdAt)}
-                    </span>
-                    {q.conflict ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>you filed this — cannot act</span> : null}
-                    {q.commission.id !== q.primaryCommissionId ? <span className="oi-meta">escalation</span> : null}
-                    <span style={{ marginLeft: 'auto' }}>
-                      <Button size="sm" variant="secondary" disabled={q.conflict} onClick={() => { setActOn(q); setForm({ kind: 'NOTE', reason: '' }); }}>
-                        Act
-                      </Button>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* ---- ledger ---- */}
-          <section className="oi-card">
-            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
-              YOUR ACTIONS — PUBLIC LEDGER
-            </div>
-            {!ledger ? <p className="oi-meta">Loading…</p> : ledger.length === 0 ? (
-              <EmptyState title="No actions yet" body="Actions you take on routed cases appear here — publicly inspectable." />
-            ) : (
-              <div style={{ display: 'grid', gap: 6 }}>
-                {ledger.map((a) => (
-                  <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 13 }}>
-                    <span className="oi-meta" style={{ minWidth: 130 }}>{fmt(a.createdAt)}</span>
-                    <span style={{ fontWeight: 600 }}>{a.action?.kind ?? '—'}</span>
-                    <span className="oi-meta" style={{ flex: 1 }}>{a.action?.reason ?? ''}</span>
-                    {a.reversedAt ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>reversed</span> : null}
+                    <div className="oi-caption" style={{ color: 'var(--oi-accent)', marginBottom: 4 }}>
+                      Community Sheriff{n.commission.caretaker ? ' (caretaker)' : ''} · {n.commission.level.toLowerCase()}
+                      {n.commission.commissionRef ? ` · ${n.commission.commissionRef}` : ''}
+                    </div>
+                    <div style={{ fontSize: 14 }}>{n.body}</div>
+                    <div className="oi-meta" style={{ marginTop: 4 }}>
+                      {fmt(n.createdAt)}{n.expiresAt ? ` · expires ${fmtD(n.expiresAt)}` : ''}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -209,9 +483,173 @@ export default function SheriffConsolePage() {
         </div>
       )}
 
-      {/* ---- act ---- */}
+      {/* =============================== ACTIVITY ================================= */}
+      {overview && tab === 'Activity' && (
+        <div style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {['', 'WARNING', 'ESCALATION', 'CONTENT_REMOVAL', 'VISIBILITY_RESTRICTION', 'NOTE'].map((k) => (
+              <Button key={k || 'all'} size="sm" variant={ledgerKind === k ? 'primary' : 'ghost'}
+                onClick={() => setLedgerKind(k)}>
+                {k === '' ? 'All actions' : k === 'WARNING' ? 'Warnings' : k === 'ESCALATION' ? 'Escalations' : k.toLowerCase().replace(/_/g, ' ')}
+              </Button>
+            ))}
+          </div>
+          <section className="oi-card">
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
+              YOUR ACTIONS — PUBLIC LEDGER
+            </div>
+            {!ledger ? <p className="oi-meta">Loading…</p> : filteredLedger.length === 0 ? (
+              <EmptyState title="No actions" body="Actions you take on routed cases appear here — publicly inspectable." />
+            ) : (
+              <div style={{ display: 'grid', gap: 6 }}>
+                {filteredLedger.map((a) => (
+                  <div key={a.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 13, flexWrap: 'wrap' }}>
+                    <span className="oi-meta" style={{ minWidth: 130 }}>{fmt(a.createdAt)}</span>
+                    <span style={{ fontWeight: 600 }}>{a.action?.kind ?? '—'}</span>
+                    <span className="oi-meta" style={{ flex: 1, minWidth: 120 }}>{a.action?.reason ?? ''}</span>
+                    {a.reversedAt ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>reversed</span> : null}
+                    <Button size="sm" variant="ghost" onClick={() => void openDetail(a.caseId)}>Case</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ============================== COMMISSION ================================ */}
+      {overview && tab === 'Commission' && (
+        <div style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
+          <section className="oi-card" style={{ display: 'grid', gap: 10 }}>
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>APPOINTMENT RECORD</div>
+            {overview.commissions.map((c) => (
+              <div key={c.id} style={{
+                display: 'grid', gap: 4, padding: '10px 12px',
+                borderRadius: 'var(--oi-radius-md)', border: '1px solid var(--oi-border-subtle)',
+              }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="oi-badge">{c.level}</span>
+                  {c.isCaretaker ? (
+                    <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>caretaker — limited authority</span>
+                  ) : (
+                    <span className="oi-badge" style={{ color: 'var(--oi-success, #2da56f)', borderColor: 'currentColor' }}>elected</span>
+                  )}
+                  <span style={{ marginLeft: 'auto' }}>
+                    <Button size="sm" variant="ghost" onClick={() => { setResign(c); setResignReason(''); }}>Resign</Button>
+                  </span>
+                </div>
+                <span className="oi-meta" style={{ fontFamily: 'monospace' }}>
+                  {c.commissionRef ?? 'no ref'}{c.certificationRef ? ` · certified ${c.certificationRef}` : ''}
+                </span>
+                <span className="oi-meta">
+                  jurisdiction {c.localityId ?? c.adminAreaId ?? c.countryId} ·
+                  term {fmtD(c.termStartAt)} → {fmtD(c.termEndsAt)} ·
+                  {c.electionId ? ` election ${c.electionId.slice(0, 8)}` : ' direct appointment'}
+                </span>
+              </div>
+            ))}
+          </section>
+
+          {stats ? (
+            <section className="oi-card" style={{ display: 'grid', gap: 8 }}>
+              <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>PERFORMANCE — PUBLIC ACCOUNTABILITY</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+                {tile('Actions taken', stats.totalActions)}
+                {tile('Reversed', stats.reversedActions)}
+                {tile('Reversal rate', `${Math.round(stats.reversalRate * 100)}%`)}
+              </div>
+              {Object.keys(stats.byKind).length > 0 ? (
+                <div className="oi-meta">
+                  {Object.entries(stats.byKind).map(([k, n]) => `${k.toLowerCase().replace(/_/g, ' ')}: ${n}`).join(' · ')}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      )}
+
+      {/* ============================ case detail ============================ */}
       <Modal
-        open={!!actOn} onClose={() => setActOn(null)} title={`Act on ${actOn?.case.targetType.toLowerCase() ?? ''} case`}
+        open={!!detail || detailLoading} onClose={() => setDetail(null)}
+        title={detail ? `${reasonLabel(detail.case.reason)} — ${detail.case.targetType.toLowerCase()} case` : 'Loading case…'}
+        footer={detail && !detail.conflict && ['OPEN', 'TRIAGED'].includes(detail.case.status) ? (
+          <>
+            <Button variant="ghost" onClick={() => setDetail(null)}>Close</Button>
+            <Button onClick={() => { setActOn(detail.case); setActCommission(detail.commission); setDetail(null); setForm({ kind: 'NOTE', reason: '' }); }}>
+              Act on this case
+            </Button>
+          </>
+        ) : undefined}
+      >
+        {!detail ? <p className="oi-meta">Loading…</p> : (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className="oi-badge">{detail.case.status}</span>
+              <span className="oi-badge" style={{ color: 'var(--oi-text-tertiary)' }}>priority {detail.case.priority}</span>
+              {detail.conflict ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)' }}>you filed this — oversight only</span> : null}
+            </div>
+
+            {detail.target.missing ? (
+              <p className="oi-meta">The reported {detail.case.targetType.toLowerCase()} is no longer available.</p>
+            ) : (
+              <div style={{ padding: '10px 12px', borderRadius: 'var(--oi-radius-md)', background: 'var(--oi-surface-2, rgba(255,255,255,0.03))' }}>
+                <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 4 }}>
+                  REPORTED {detail.case.targetType}
+                  {detail.target.publicRef ? ` · ${detail.target.publicRef}` : ''}
+                </div>
+                {detail.target.title ? <div style={{ fontWeight: 600 }}>{detail.target.title}</div> : null}
+                {detail.target.excerpt ? <div style={{ fontSize: 14 }}>{detail.target.excerpt}</div> : null}
+                {detail.target.handle ? <div className="oi-meta">@{detail.target.handle}{detail.target.role ? ` · ${detail.target.role}` : ''}</div> : null}
+                {detail.target.authorHandle ? <div className="oi-meta">by @{detail.target.authorHandle}</div> : null}
+              </div>
+            )}
+
+            <div className="oi-meta">
+              Filed by @{detail.case.reporter?.handle ?? 'system'} · {fmt(detail.case.createdAt)}
+              {detail.case.resolvedAt ? ` · resolved ${fmt(detail.case.resolvedAt)}` : ''}
+            </div>
+
+            <div>
+              <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 6 }}>CASE HISTORY — POLICY-STAMPED</div>
+              {detail.actions.length === 0 ? <p className="oi-meta">No actions yet.</p> : (
+                <div style={{ display: 'grid', gap: 6 }}>
+                  {detail.actions.map((a) => (
+                    <div key={a.id} style={{ fontSize: 13, display: 'grid', gap: 2 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                        <span className="oi-meta" style={{ minWidth: 120 }}>{fmt(a.createdAt)}</span>
+                        <span style={{ fontWeight: 600 }}>{a.kind}</span>
+                        {a.moderator ? <span className="oi-meta">@{a.moderator.handle}</span> : <span className="oi-meta">staff</span>}
+                        {a.reversedAt ? <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)' }}>reversed</span> : null}
+                      </div>
+                      {a.reason ? <div className="oi-meta">{a.reason}</div> : null}
+                      {a.policyKeys.length ? (
+                        <div className="oi-meta" style={{ fontFamily: 'monospace', fontSize: 11 }}>
+                          {a.policyKeys.join(' · ')}
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {detail.appeals.length > 0 ? (
+              <div>
+                <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 6 }}>APPEALS</div>
+                {detail.appeals.map((a) => (
+                  <div key={a.id} className="oi-meta" style={{ fontSize: 13 }}>
+                    {a.status} · filed {fmt(a.createdAt)}{a.decisionNote ? ` — ${a.decisionNote}` : ''}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </Modal>
+
+      {/* ================================ act ==================================== */}
+      <Modal
+        open={!!actOn} onClose={() => setActOn(null)} title={`Act on ${actOn?.targetType.toLowerCase() ?? ''} case`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setActOn(null)}>Cancel</Button>
@@ -223,7 +661,7 @@ export default function SheriffConsolePage() {
           <Select
             value={form.kind}
             onChange={(e) => setForm({ ...form, kind: e.target.value })}
-            options={(actOn?.commission.isCaretaker ? KINDS.filter((k) => k.value !== 'ACCOUNT_RESTRICTION') : KINDS)
+            options={(actCommission?.isCaretaker ? KINDS.filter((k) => k.value !== 'ACCOUNT_RESTRICTION') : KINDS)
               .map((k) => ({ value: k.value, label: k.label }))}
           />
           <textarea
@@ -234,12 +672,12 @@ export default function SheriffConsolePage() {
           <p className="oi-meta">
             Your commission, jurisdiction, and the action are permanently recorded and
             can be reversed by oversight. Staff and fellow sheriffs are beyond your reach.
-            {actOn?.commission.isCaretaker ? ' Caretaker commissions cannot issue account restrictions.' : ''}
+            {actCommission?.isCaretaker ? ' Caretaker commissions cannot issue account restrictions.' : ''}
           </p>
         </div>
       </Modal>
 
-      {/* ---- resign ---- */}
+      {/* =============================== resign ================================ */}
       <Modal
         open={!!resign} onClose={() => setResign(null)} title="Resign your commission"
         footer={

@@ -436,6 +436,7 @@ model User {
   commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
   commissionsSuspended   SheriffCommission[] @relation("commission_suspender")
   sheriffActionsReversed SheriffAction[]     @relation("sheriff_action_reverser")
+  announcementsAuthored  CommunityAnnouncement[] @relation("announcement_author")
 
   // Civic Charter — authorship + amendment workflow.
   charterVersionsAuthorized CharterVersion[]   @relation("charter_authorizer")
@@ -2266,6 +2267,7 @@ model SheriffCommission {
   suspendedBy User?               @relation("commission_suspender", fields: [suspendedById], references: [id], onDelete: SetNull)
   followUpElection CommunityElection? @relation("caretaker_followup", fields: [followUpElectionId], references: [id], onDelete: SetNull)
   actions     SheriffAction[]
+  announcements CommunityAnnouncement[]
 
   @@index([userId, status])
   @@index([countryId, adminAreaId, localityId, status])
@@ -2293,6 +2295,28 @@ model SheriffAction {
 
   @@index([commissionId, createdAt])
   @@map("sheriff_actions")
+}
+
+/// A notice issued by a commissioned community Sheriff to their
+/// jurisdiction — always labelled as coming from a community Sheriff,
+/// never Global Admin or corporate administration (Article XV).
+model CommunityAnnouncement {
+  id           String            @id @default(uuid()) @db.Uuid
+  commissionId String            @map("commission_id") @db.Uuid
+  authorId     String            @map("author_id") @db.Uuid
+  level        JurisdictionLevel
+  countryId    String            @map("country_id") @db.Uuid
+  adminAreaId  String?           @map("admin_area_id") @db.Uuid
+  localityId   String?           @map("locality_id") @db.Uuid
+  body         String            @db.VarChar(2000)
+  expiresAt    DateTime?         @map("expires_at") @db.Timestamptz
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  commission SheriffCommission @relation(fields: [commissionId], references: [id])
+  author     User              @relation("announcement_author", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([countryId, adminAreaId, localityId, createdAt])
+  @@map("community_announcements")
 }
 
 /// Dispute against an election's conduct or tally — pauses certification.

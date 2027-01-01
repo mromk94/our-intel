@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import type { RestrictionKind, User } from '@prisma/client';
+import type { ContentReportReason, ModerationCaseStatus, RestrictionKind, TargetType, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -19,6 +19,15 @@ class JurisdictionsQuery {
 
 class QueueQuery {
   @IsOptional() @IsInt() @Min(1) @Max(50) take?: number;
+  @IsOptional() @IsString() reason?: ContentReportReason;
+  @IsOptional() @IsString() status?: ModerationCaseStatus;
+  @IsOptional() @IsString() targetType?: TargetType;
+}
+
+class AnnounceDto {
+  @IsString() @IsNotEmpty() @MaxLength(2000) body!: string;
+  @IsOptional() @IsString() commissionId?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(30) expiresInDays?: number;
 }
 
 class SheriffActDto {
@@ -60,11 +69,48 @@ export class GovernanceController {
     return this.governance.mine(user);
   }
 
+  @Get('sheriff/overview')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Command dashboard — real case/appeal/announcement metrics for the caller’s jurisdiction' })
+  overview(@CurrentUser() user: User) {
+    return this.sheriff.overview(user.id);
+  }
+
   @Get('sheriff/queue')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Moderation cases routed to the caller’s commission jurisdiction' })
   queue(@CurrentUser() user: User, @Query() q: QueueQuery) {
-    return this.sheriff.queue(user.id, { take: q.take });
+    return this.sheriff.queue(user.id, {
+      take: q.take, reason: q.reason, status: q.status, targetType: q.targetType,
+    });
+  }
+
+  @Get('sheriff/cases/:id')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Case detail — content preview, history, policy trail (covered jurisdictions only)' })
+  caseDetail(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.sheriff.caseDetail(user.id, id);
+  }
+
+  @Get('sheriff/appeals')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Appeals on actions in the caller’s jurisdiction (bodies confidential)' })
+  appeals(@CurrentUser() user: User) {
+    return this.sheriff.appeals(user.id);
+  }
+
+  @Get('sheriff/announcements')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Announcements the caller has issued under their commission' })
+  myAnnouncements(@CurrentUser() user: User) {
+    return this.sheriff.announcements(user.id);
+  }
+
+  @Post('sheriff/announcements')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Publish a community announcement — labelled as community Sheriff, never corporate' })
+  announce(@CurrentUser() user: User, @Body() dto: AnnounceDto) {
+    return this.sheriff.announce(user.id, dto);
   }
 
   @Post('sheriff/cases/:id/act')

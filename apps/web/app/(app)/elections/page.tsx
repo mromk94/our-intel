@@ -21,6 +21,12 @@ interface JurisdictionComm {
   holder: { handle: string; profile: { displayName: string | null; avatarUrl: string | null } | null };
 }
 
+interface SheriffNotice {
+  id: string; body: string; createdAt: string; expiresAt: string | null;
+  level: string; issuedBy: string;
+  sheriff: { handle: string; displayName: string | null; commissionRef: string | null; caretaker: boolean };
+}
+
 const STATUS_TONE: Record<string, string> = {
   NOMINATIONS: 'var(--oi-warn, #d9a441)', VOTING: 'var(--oi-accent)',
   TALLYING: 'var(--oi-warn, #d9a441)', CHALLENGED: 'var(--oi-danger)',
@@ -47,7 +53,9 @@ export default function ElectionsPage() {
   const [status, setStatus] = useState('VOTING');
   const [items, setItems] = useState<Election[] | null>(null);
   const [signedIn, setSignedIn] = useState(false);
-  const [home, setHome] = useState<{ commissions: JurisdictionComm[]; elections: Election[] } | null>(null);
+  const [home, setHome] = useState<{
+    commissions: JurisdictionComm[]; elections: Election[]; announcements?: SheriffNotice[];
+  } | null>(null);
   const [sheriff, setSheriff] = useState(false);
 
   useEffect(() => setSignedIn(!!getToken()), []);
@@ -68,7 +76,9 @@ export default function ElectionsPage() {
       const q = p.homeLocalityId
         ? `localityId=${p.homeLocalityId}`
         : `countryId=${p.countryId}`;
-      const j = await api.get<{ commissions: JurisdictionComm[]; elections: Election[] }>(`/v1/governance/jurisdictions?${q}`);
+      const j = await api.get<{
+        commissions: JurisdictionComm[]; elections: Election[]; announcements?: SheriffNotice[];
+      }>(`/v1/governance/jurisdictions?${q}`);
       if (j.ok && j.data) setHome(j.data);
     });
     void api.get<{ isSheriff: boolean }>('/v1/governance/sheriff/mine').then((r) => {
@@ -84,11 +94,24 @@ export default function ElectionsPage() {
         <Link href="/sheriff"><Button size="sm">Sheriff console</Button></Link>
       ) : undefined}
     >
-      {home && (home.commissions.length > 0 || home.elections.length > 0) && (
+      {home && (home.commissions.length > 0 || home.elections.length > 0 || (home.announcements?.length ?? 0) > 0) && (
         <section className="oi-card" style={{ marginBottom: 'var(--oi-space-6)' }}>
           <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
             YOUR COMMUNITY
           </div>
+          {(home.announcements ?? []).map((a) => (
+            <div key={a.id} style={{
+              padding: '10px 12px', marginBottom: 8, borderRadius: 'var(--oi-radius-md)',
+              border: '1px solid var(--oi-border-subtle)', borderLeft: '3px solid var(--oi-accent)',
+            }}>
+              <div className="oi-caption" style={{ color: 'var(--oi-accent)', marginBottom: 4 }}>
+                Community Sheriff{a.sheriff.caretaker ? ' (caretaker)' : ''} · @{a.sheriff.handle}
+                {a.sheriff.commissionRef ? ` · ${a.sheriff.commissionRef}` : ''}
+              </div>
+              <div style={{ fontSize: 14 }}>{a.body}</div>
+              <div className="oi-meta" style={{ marginTop: 4 }}>{fmtD(a.createdAt)}</div>
+            </div>
+          ))}
           {home.commissions.map((c) => (
             <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
               <span style={{ fontSize: 14 }}>

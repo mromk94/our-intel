@@ -40,13 +40,18 @@ const routed = (over = {}) => ({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const makePrisma = () => {
   const p: any = {
-    moderationCase: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+    moderationCase: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     sheriffCommission: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
     sheriffAction: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
     intelReport: { findUnique: jest.fn() },
     comment: { findUnique: jest.fn() },
     user: { findUnique: jest.fn() },
     userProfile: { findUnique: jest.fn() },
+    appeal: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+    communityAnnouncement: {
+      create: jest.fn(), count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     auditLog: { create: jest.fn() },
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(p)),
   };
@@ -274,6 +279,118 @@ describe('SheriffService — accountability', () => {
     expect(out.reversedActions).toBe(1);
     expect(out.reversalRate).toBeCloseTo(1 / 3);
     expect(out.byKind.CONTENT_REMOVAL).toBe(2);
+  });
+});
+
+describe('SheriffService — command dashboard (PROMPT 12)', () => {
+  it('overview 403s without an active commission (expired/suspended/revoked)', async () => {
+    const { s, gov } = svc();
+    gov.activeCommissions.mockResolvedValue([]);
+    await expect(s.overview('u1')).rejects.toThrow(ForbiddenException);
+    await expect(s.appeals('u1')).rejects.toThrow(ForbiddenException);
+    await expect(s.announcements('u1')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('overview counts only covered cases across status buckets', async () => {
+    const { s, prisma, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.moderationCase.findMany.mockResolvedValue([
+      { id: 'c-open', status: 'OPEN' },
+      { id: 'c-tri', status: 'TRIAGED' },
+      { id: 'c-res', status: 'RESOLVED' },
+      { id: 'c-out', status: 'OPEN' },
+    ]);
+    jur.routeCase
+      .mockResolvedValueOnce(routed())                                    // covered OPEN
+      .mockResolvedValueOnce(routed())                                    // covered TRIAGED
+      .mockResolvedValueOnce(routed())                                    // covered RESOLVED
+      .mockResolvedValueOnce(routed({ primary: commission({ id: 'other', userId: 'x' }) })); // not mine
+    prisma.appeal.count.mockResolvedValue(2);
+    const out = await s.overview('sheriff-1');
+    expect(out.cases).toMatchObject({ pending: 1, active: 1, resolved: 1, scanned: 4 });
+    expect(out.outstandingAppeals).toBe(2);
+    expect(out.commissions[0].commissionRef).toBeDefined();
+  });
+
+  it('caseDetail refuses an uncovered jurisdiction, never leaks the case', async () => {
+    const { s, prisma, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.moderationCase.findUnique.mockResolvedValue({ ...modCase(), reporter: null, actions: [] });
+    jur.routeCase.mockResolvedValue(routed({ primary: commission({ id: 'other', userId: 'x' }) }));
+    await expect(s.caseDetail('sheriff-1', 'case-1')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('caseDetail returns preview, policy trail, and appeal status (bodies withheld)', async () => {
+    const { s, prisma, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.moderationCase.findUnique.mockResolvedValue({
+      ...modCase(), reporter: { handle: 'filer-1' },
+      actions: [{
+        id: 'act-1', kind: 'WARNING', reason: 'first notice', expiresAt: null,
+        policyKeys: ['sheriff.jurisdiction_bound'], createdAt: new Date(),
+        moderator: { handle: 'sheriff-1', role: 'USER' },
+        sheriffAction: { commissionId: 'comm-1', reversedAt: null },
+      }],
+    });
+    jur.routeCase.mockResolvedValue(routed());
+    prisma.intelReport.findUnique.mockResolvedValue({
+      publicRef: 'IR-9', title: 'Market fraud', description: 'fake stalls'.repeat(50),
+      createdAt: new Date(), author: { handle: 'author-1' },
+    });
+    prisma.appeal.findMany.mockResolvedValue([
+      { id: 'ap-1', actionId: 'act-1', status: 'OPEN', decisionNote: null, decidedAt: null, createdAt: new Date() },
+    ]);
+    const out = await s.caseDetail('sheriff-1', 'case-1');
+    expect(out.commission.id).toBe('comm-1');
+    expect(out.target).toMatchObject({ kind: 'REPORT', publicRef: 'IR-9', authorHandle: 'author-1' });
+    expect(out.actions[0].policyKeys).toContain('sheriff.jurisdiction_bound');
+    expect(out.appeals[0].status).toBe('OPEN');
+    expect((out.appeals[0] as Record<string, unknown>).body).toBeUndefined(); // confidential
+  });
+
+  it('appeals are scoped to covered cases only', async () => {
+    const { s, prisma, gov, jur } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.appeal.findMany.mockResolvedValue([
+      { id: 'ap-1', status: 'OPEN', createdAt: new Date(), decidedAt: null, decisionNote: null,
+        action: { caseId: 'case-1', kind: 'WARNING' } },
+      { id: 'ap-2', status: 'OPEN', createdAt: new Date(), decidedAt: null, decisionNote: null,
+        action: { caseId: 'case-2', kind: 'ACCOUNT_RESTRICTION' } },
+    ]);
+    jur.routeCase
+      .mockResolvedValueOnce(routed())
+      .mockResolvedValueOnce(routed({ primary: commission({ id: 'other', userId: 'x' }) }));
+    const out = await s.appeals('sheriff-1');
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0].caseId).toBe('case-1');
+    expect((out.items[0] as Record<string, unknown>).body).toBeUndefined();
+  });
+
+  it('announce writes to the commission node labelled community_sheriff + audits', async () => {
+    const { s, prisma, gov } = svc();
+    const comm = commission({ level: 'LOCALITY' });
+    gov.activeCommissions.mockResolvedValue([comm]);
+    prisma.communityAnnouncement.create.mockImplementation((args: { data: Record<string, unknown> }) =>
+      Promise.resolve({ id: 'ann-1', createdAt: new Date(), expiresAt: null, ...args.data }));
+    const out = await s.announce('sheriff-1', { body: 'Market-day safety sweep on Saturday — keep stalls clear.' });
+    const data = prisma.communityAnnouncement.create.mock.calls[0][0].data;
+    expect(data.level).toBe('LOCALITY');
+    expect(data.localityId).toBe('lagos');
+    expect(data.authorId).toBe('sheriff-1');
+    expect(out.announcement.issuedBy).toBe('community_sheriff');
+    expect(out.announcement.commission.caretaker).toBe(false);
+    expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.announcement_posted');
+  });
+
+  it('announce refuses thin bodies and ambiguous multi-commission posts', async () => {
+    const { s, gov } = svc();
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    await expect(s.announce('sheriff-1', { body: 'hi' })).rejects.toThrow(/10 characters/);
+    gov.activeCommissions.mockResolvedValue([
+      commission(), commission({ id: 'comm-2', level: 'ADMIN_AREA' }),
+    ]);
+    await expect(s.announce('sheriff-1', { body: 'long enough body here' }))
+      .rejects.toThrow(/multiple commissions/);
   });
 });
 

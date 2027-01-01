@@ -224,7 +224,7 @@ export class ElectionsService {
       ...(node.localityId ? { localityId: node.localityId } : {}),
     };
     const now = new Date();
-    const [commissions, elections] = await Promise.all([
+    const [commissions, elections, announcements] = await Promise.all([
       this.prisma.sheriffCommission.findMany({
         where: { ...where, status: 'ACTIVE', termEndsAt: { gt: now } },
         include: {
@@ -243,6 +243,42 @@ export class ElectionsService {
         orderBy: { createdAt: 'desc' },
         take: 50,
       }),
+      // Sheriff notices live on the commission's node — announcements from
+      // wider nodes cover narrower scopes, so a locality sees its own,
+      // its area's, and its country's notices. Always labelled sheriff.
+      // Requires a concrete node — a bare query returns no announcements.
+      !node.countryId ? Promise.resolve([]) : this.prisma.communityAnnouncement.findMany({
+        where: {
+          countryId: node.countryId,
+          AND: [
+            { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+            {
+              // An announcement covers the queried node when its own node
+              // contains it: COUNTRY covers everything in the country,
+              // AREA requires the same adminAreaId, LOCALITY is exact.
+              OR: [
+                { level: 'COUNTRY' as const },
+                ...(node.adminAreaId
+                  ? [{ level: 'ADMIN_AREA' as const, adminAreaId: node.adminAreaId }]
+                  : []),
+                ...(node.localityId
+                  ? [{ level: 'LOCALITY' as const, localityId: node.localityId }]
+                  : []),
+              ],
+            },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        include: {
+          commission: {
+            select: {
+              commissionRef: true, isCaretaker: true,
+              user: { select: { handle: true, profile: { select: { displayName: true } } } },
+            },
+          },
+        },
+      }),
     ]);
     return {
       commissions: commissions.map((c) => ({
@@ -251,6 +287,16 @@ export class ElectionsService {
         holder: c.user,
       })),
       elections: elections.map((e) => this.publicElection(e)),
+      announcements: announcements.map((a) => ({
+        id: a.id, body: a.body, createdAt: a.createdAt, expiresAt: a.expiresAt,
+        level: a.level, issuedBy: 'community_sheriff' as const,
+        sheriff: {
+          handle: a.commission.user.handle,
+          displayName: a.commission.user.profile?.displayName ?? null,
+          commissionRef: a.commission.commissionRef,
+          caretaker: a.commission.isCaretaker,
+        },
+      })),
     };
   }
 

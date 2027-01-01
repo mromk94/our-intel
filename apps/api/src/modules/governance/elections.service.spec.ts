@@ -63,6 +63,7 @@ const makePrisma = () => {
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
   sheriffAction: { findMany: jest.fn().mockResolvedValue([]) },
   moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
+  communityAnnouncement: { findMany: jest.fn().mockResolvedValue([]) },
   auditLog: { create: jest.fn() },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(Object.fromEntries(
@@ -894,6 +895,37 @@ describe('ElectionsService — lifecycle', () => {
       const out = await s.certify(admin, 'e1');
       expect((prismaTx.sheriffCommission as { create: jest.Mock }).create).not.toHaveBeenCalled();
       expect(out.skipped[0].reason).toMatch(/another jurisdiction/);
+    });
+  });
+
+  describe('jurisdictions — sheriff announcements (PROMPT 12)', () => {
+    it('queries notices whose node covers the queried node', async () => {
+      const { s, prisma } = svc();
+      prisma.communityAnnouncement.findMany.mockResolvedValue([{
+        id: 'ann-1', body: 'Market sweep Saturday', createdAt: new Date(), expiresAt: null,
+        level: 'COUNTRY',
+        commission: {
+          commissionRef: 'OI-C-1', isCaretaker: false,
+          user: { handle: 'devuser', profile: { displayName: 'Dev User' } },
+        },
+      }]);
+      const out = await s.jurisdictions({ countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' });
+      const where = prisma.communityAnnouncement.findMany.mock.calls[0][0].where;
+      expect(where.countryId).toBe('ng');
+      // coverage OR: COUNTRY always; AREA + LOCALITY only with concrete ids
+      const coverOr = where.AND[1].OR;
+      expect(coverOr).toContainEqual({ level: 'COUNTRY' });
+      expect(coverOr).toContainEqual({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
+      expect(coverOr).toContainEqual({ level: 'LOCALITY', localityId: 'lagos' });
+      expect(out.announcements[0].issuedBy).toBe('community_sheriff');
+      expect(out.announcements[0].sheriff.handle).toBe('devuser');
+    });
+
+    it('returns no announcements on a bare (node-less) query', async () => {
+      const { s, prisma } = svc();
+      const out = await s.jurisdictions({});
+      expect(prisma.communityAnnouncement.findMany).not.toHaveBeenCalled();
+      expect(out.announcements).toEqual([]);
     });
   });
 
