@@ -72,3 +72,5 @@ export { StatCard } from './components/StatCard';
 export type { StatCardProps } from './components/StatCard';
 export { MapMarker } from './components/MapMarker';
 export type { MapMarkerProps } from './components/MapMarker';
+
+export * from './components/icons';

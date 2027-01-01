@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from './Button';
+import { IAlert, ICircleOpen } from './icons';
 
 export interface StateViewProps {
   icon?: ReactNode;
@@ -9,7 +10,7 @@ export interface StateViewProps {
 }
 
 /** Empty state — explains absence, offers the way forward when one exists. */
-export function EmptyState({ icon = '◌', title, body, action }: StateViewProps) {
+export function EmptyState({ icon = <ICircleOpen size={30} />, title, body, action }: StateViewProps) {
   return (
     <div className="oi-empty" role="status">
       <span className="oi-empty__icon" aria-hidden="true">{icon}</span>
@@ -25,7 +26,7 @@ export function EmptyState({ icon = '◌', title, body, action }: StateViewProps
 }
 
 /** Error state — explains failure and always offers retry where possible. */
-export function ErrorState({ icon = '⚠', title = 'Something went wrong', body, action }: StateViewProps) {
+export function ErrorState({ icon = <IAlert size={30} />, title = 'Something went wrong', body, action }: StateViewProps) {
   return (
     <div className="oi-error" role="alert">
       <span className="oi-error__icon" aria-hidden="true">{icon}</span>

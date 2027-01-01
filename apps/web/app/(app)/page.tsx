@@ -9,7 +9,11 @@ import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types
 import { ScreenStub } from '../../components/screen-stub';
 import { Brand } from '../../components/logo';
 import { VariantImg } from '../../components/media';
-import { IBell, IGlobe, IPeople, ISearch } from '../../components/icons';
+import {
+  IAlert, IArrowUp, IBell, IBookmark, ICheck, ICheckCircle, IGlobe,
+  IInbox, IMessages, IMore, IPeople, IPin, IRefresh, IRepost, ISearch,
+  ISort, IUpvote,
+} from '../../components/icons';
 import Link from 'next/link';
 import { Hint, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
@@ -293,7 +297,9 @@ export default function HomePage() {
       setLooping(true);
       void load(segment, true).finally(() => {
         setLooping(false);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        // Instant jump — a smooth scroll would force every skipped
+        // content-visibility slot to render in one pass (jank burst).
+        window.scrollTo({ top: 0, behavior: 'auto' });
       });
     }, { rootMargin: '600px' });
     io.observe(el);
@@ -408,7 +414,9 @@ export default function HomePage() {
           onClick={() => setSort(sort === 'ranked' ? 'new' : 'ranked')}
           title="Toggle chronological sorting"
         >
-          {sort === 'ranked' ? '⇅ Ranked' : '⇅ Latest'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <ISort size={13} /> {sort === 'ranked' ? 'Ranked' : 'Latest'}
+          </span>
         </button>
       </div>
 
@@ -416,7 +424,7 @@ export default function HomePage() {
       {prefs.shortcuts.length > 0 && (
         <nav className="oi-pins" aria-label="Pinned shortcuts">
           {prefs.shortcuts.map((s) => (
-            <Link key={s.label} href={s.href}>📌 {s.label}</Link>
+            <Link key={s.label} href={s.href}><IPin size={12} /> {s.label}</Link>
           ))}
         </nav>
       )}
@@ -445,7 +453,7 @@ export default function HomePage() {
               <span className="oi-strip__kicker">Topic</span>
               <span className="oi-strip__title">{t.topic}</span>
               <span className="oi-strip__meta">
-                {t.reports} reports{t.confirmations > 0 ? ` · ✓${t.confirmations}` : ''}
+                {t.reports} reports{t.confirmations > 0 ? ` · ${t.confirmations} confirmed` : ''}
               </span>
             </button>
           ))}
@@ -465,7 +473,9 @@ export default function HomePage() {
           }}
           onClick={jumpToLatest}
         >
-          ↑ {newReports} new report{newReports === 1 ? '' : 's'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IArrowUp size={13} strokeWidth={2} /> {newReports} new report{newReports === 1 ? '' : 's'}
+          </span>
         </button>
       )}
 
@@ -476,12 +486,14 @@ export default function HomePage() {
           onClick={jumpToLatest}
           aria-label="Jump to latest"
         >
-          ↑ Latest
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <IArrowUp size={13} strokeWidth={2} /> Latest
+          </span>
         </button>
       )}
 
       {error && (
-        <EmptyState icon="⚠" title="Feed unavailable" body={error}
+        <EmptyState icon={<IAlert size={30} />} title="Feed unavailable" body={error}
           action={{ label: 'Retry', onPress: () => void load(segment, true) }} />
       )}
       {refreshing && items.length > 0 && <p className="oi-caption">Refreshing…</p>}
@@ -492,7 +504,7 @@ export default function HomePage() {
       )}
       {staleAt && (
         <p className="oi-netbar__stale" role="status">
-          📥 Showing saved reports from {cacheAge(staleAt)} — may be out of date.
+          <IInbox size={13} /> Showing saved reports from {cacheAge(staleAt)} — may be out of date.
         </p>
       )}
 
@@ -513,7 +525,9 @@ export default function HomePage() {
         </>
       )}
 
-      <div className={`oi-stack oi-stagger${prefs.feed.density === 'compact' ? ' oi-density-compact' : ''}`} style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
+      {/* No oi-stagger here — the entrance animation on content-visibility
+          slots re-fires as each card scrolls into view (scroll jank). */}
+      <div className={`oi-stack${prefs.feed.density === 'compact' ? ' oi-density-compact' : ''}`} style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
         {items.map((c) => {
           const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
           // Constrained connections / lite devices: fewer images, thumbnails only.
@@ -574,21 +588,26 @@ export default function HomePage() {
                   <>
                     <ActionBtn active={c.viewer?.reactions.includes('UPVOTE')} disabled={!signedIn}
                       onClick={() => void act(c.id, 'react')}>
-                      ▲ {c.stats.reactions > 0 ? c.stats.reactions : 'React'}
+                      <IUpvote size={14} /> {c.stats.reactions > 0 ? c.stats.reactions : 'React'}
                     </ActionBtn>
                     <ActionBtn disabled={!signedIn} onClick={(e) => { e.stopPropagation(); void act(c.id, 'confirm'); }}>
-                      ✓ Confirm
+                      <ICheck size={14} strokeWidth={2} /> Confirm
                     </ActionBtn>
-                    <ActionBtn onClick={() => router.push(`/intel/${c.id}`)}>💬 {c.stats.comments || ''}</ActionBtn>
+                    <ActionBtn onClick={() => router.push(`/intel/${c.id}`)}>
+                      <IMessages size={14} /> {c.stats.comments || ''}
+                    </ActionBtn>
                     <ActionBtn active={c.viewer?.reposted} disabled={!signedIn}
                       onClick={(e) => { e.stopPropagation(); void act(c.id, 'repost'); }}>
-                      ↻ {c.stats.reposts > 0 ? c.stats.reposts : 'Repost'}
+                      <IRepost size={14} /> {c.stats.reposts > 0 ? c.stats.reposts : 'Repost'}
                     </ActionBtn>
-                    <ActionBtn active={c.viewer?.bookmarked} disabled={!signedIn}
+                    <ActionBtn active={c.viewer?.bookmarked} disabled={!signedIn} aria-label="Save report"
                       onClick={(e) => { e.stopPropagation(); void act(c.id, 'bookmark'); }}>
-                      🔖
+                      <IBookmark size={14} />
                     </ActionBtn>
-                    <ActionBtn onClick={(e) => { e.stopPropagation(); router.push(`/intel/${c.id}`); }}>⋯</ActionBtn>
+                    <ActionBtn aria-label="More actions"
+                      onClick={(e) => { e.stopPropagation(); router.push(`/intel/${c.id}`); }}>
+                      <IMore size={14} />
+                    </ActionBtn>
                   </>
                 }
               />
@@ -600,7 +619,15 @@ export default function HomePage() {
       <div ref={sentinelRef} />
       {!cursor && items.length > 0 && (
         <p className="oi-caption" style={{ textAlign: 'center', padding: 'var(--oi-space-4)' }}>
-          {looping ? '↺ Checking for new reports…' : '✓ You’re caught up — keep scrolling for the latest'}
+          {looping ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <IRefresh size={12} /> Checking for new reports…
+            </span>
+          ) : (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <ICheckCircle size={12} /> You’re caught up — keep scrolling for the latest
+            </span>
+          )}
         </p>
       )}
       {cursor && (
@@ -641,15 +668,16 @@ export default function HomePage() {
 }
 
 function ActionBtn({
-  children, active, disabled, onClick,
+  children, active, disabled, onClick, ...rest
 }: {
   children: React.ReactNode;
   active?: boolean;
   disabled?: boolean;
   onClick?: (e: React.MouseEvent) => void;
-}) {
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
+      {...rest}
       onClick={(e) => { e.stopPropagation(); onClick?.(e); }}
       disabled={disabled}
       className="oi-caption oi-press"
@@ -658,6 +686,7 @@ function ActionBtn({
         color: active ? 'var(--oi-accent-primary)' : 'var(--oi-text-secondary)',
         padding: '7px 10px', borderRadius: 'var(--oi-radius-md)',
         opacity: disabled ? 0.5 : 1, fontWeight: 500,
+        display: 'inline-flex', alignItems: 'center', gap: 5,
       }}
     >
       {children}

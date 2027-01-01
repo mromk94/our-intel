@@ -1,12 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { EmptyState, FilterChip } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { onEvent } from '../../../lib/realtime';
-import { IBell } from '../../../components/icons';
+import {
+  IAlert, IBell, ICheckCircle, ICheck, IDigest, IExclaimCircle, IFeed,
+  IMessages, IPin, IProfile, IRepost, IUpvote,
+} from '../../../components/icons';
 
 interface NotificationItem {
   id: string;
@@ -19,11 +23,21 @@ interface NotificationItem {
   createdAt: string;
 }
 
-const KIND_ICON: Record<string, string> = {
-  REPORT_UPDATE: '📄', CONFIRMATION: '✓', COMMENT: '💬', REPLY: '↩',
-  FOLLOW: '👤', SYSTEM: 'ℹ', INCIDENT: '⚠', REACTION: '▲', REPOST: '↻',
-  VERIFICATION: '🛡', LOCATION_ALERT: '📍', TOPIC_ALERT: '🏷',
-  INCIDENT_RESOLVED: '✅', EMERGENCY: '🚨',
+const KIND_ICON: Record<string, () => ReactNode> = {
+  REPORT_UPDATE: () => <IFeed size={16} />,
+  CONFIRMATION: () => <ICheck size={16} />,
+  COMMENT: () => <IMessages size={16} />,
+  REPLY: () => <IMessages size={16} />,
+  FOLLOW: () => <IProfile size={16} />,
+  SYSTEM: () => <IExclaimCircle size={16} />,
+  INCIDENT: () => <IAlert size={16} />,
+  REACTION: () => <IUpvote size={16} />,
+  REPOST: () => <IRepost size={16} />,
+  VERIFICATION: () => <ICheckCircle size={16} />,
+  LOCATION_ALERT: () => <IPin size={16} />,
+  TOPIC_ALERT: () => <IDigest size={16} />,
+  INCIDENT_RESOLVED: () => <ICheckCircle size={16} />,
+  EMERGENCY: () => <IAlert size={16} />,
 };
 
 const FILTERS = [
@@ -158,7 +172,9 @@ export default function NotificationsPage() {
               }}
               onClick={() => void open(n)}
             >
-              <span aria-hidden="true">{KIND_ICON[n.kind] ?? 'ℹ'}</span>
+              <span aria-hidden="true" style={{ display: 'inline-flex', color: 'var(--oi-text-secondary)', alignSelf: 'center' }}>
+                {(KIND_ICON[n.kind] ?? KIND_ICON.SYSTEM)()}
+              </span>
               <span className="oi-stack" style={{ flex: 1, gap: 2 }}>
                 <span className="oi-body-sm" style={{ fontWeight: n.readAt ? 400 : 600 }}>{n.title}</span>
                 {n.body && <span className="oi-caption">{n.body}</span>}

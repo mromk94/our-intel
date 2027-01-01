@@ -2,6 +2,7 @@
 
 import { forwardRef } from 'react';
 import type { InputHTMLAttributes } from 'react';
+import { IX } from './icons';
 
 export interface SearchFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   /** Called when the clear affordance is used. */
@@ -28,8 +29,8 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
       <input ref={ref} type="search" value={value} {...rest} />
       {hasValue && onClear && (
         <button type="button" aria-label="Clear search" onClick={onClear}
-          style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 14, padding: 4 }}>
-          ✕
+          style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 4, display: 'inline-flex' }}>
+          <IX size={12} />
         </button>
       )}
     </div>

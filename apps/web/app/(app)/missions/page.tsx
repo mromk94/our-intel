@@ -7,6 +7,7 @@ import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
 import { IMissions } from '../../../components/icons';
+import { IAlert, ICheckCircle, inlineIcon } from '../../../components/icons';
 
 interface Mission {
   id: string;
@@ -50,7 +51,7 @@ export default function MissionsPage() {
     <ScreenStub title="Missions" purpose="Community missions — report what's happening where you are.">
       {loading && <p className="oi-caption">Loading missions…</p>}
       {error && (
-        <EmptyState icon="⚠" title="Missions unavailable" body={error}
+        <EmptyState icon={<IAlert size={30} />} title="Missions unavailable" body={error}
           action={{ label: 'Retry', onPress: () => location.reload() }} />
       )}
       {!loading && !error && missions.length === 0 && (
@@ -85,7 +86,7 @@ export default function MissionsPage() {
               </div>
               <div className="oi-row" style={{ justifyContent: 'space-between', marginTop: 'var(--oi-space-2)', alignItems: 'center' }}>
                 <span className="oi-caption">
-                  {done ? '✓ Goal reached — keep them coming' : `${m.reports} of ${m.goal} reports`}
+                  {done ? <><ICheckCircle size={13} style={inlineIcon} /> Goal reached — keep them coming</> : `${m.reports} of ${m.goal} reports`}
                 </span>
                 <Button variant="secondary" size="sm" onClick={() => router.push('/report')}>
                   Add a report

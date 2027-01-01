@@ -8,6 +8,7 @@ import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
 import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
 import { optimizeImage, uploadMedia, type MediaKind, type UploadHandle } from '../../../lib/upload';
+import { ICamera, ICheck, ICheckCircle, IClips, IInbox, IMic, IPin, IX } from '../../../components/icons';
 
 const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
@@ -416,7 +417,7 @@ export default function ReportPage() {
         <button className="oi-suggest" onClick={() => { set('title', sug.titleSuggestion!); dismiss('title'); }}>
           <span className="oi-suggest__tag">Suggested headline</span>
           {sug.titleSuggestion}
-          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('title'); }}>✕</span>
+          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('title'); }}><IX size={12} /></span>
         </button>
       )}
       <input
@@ -471,7 +472,7 @@ export default function ReportPage() {
           <div className="composer-types">
             {recentGeo.map((h) => (
               <button key={`${h.type}-${h.id}`} className="oi-chip"
-                onClick={() => applyGeoHit(h)}>📍 {h.name}</button>
+                onClick={() => applyGeoHit(h)}><IPin size={13} /> {h.name}</button>
             ))}
           </div>
         </div>
@@ -583,7 +584,7 @@ export default function ReportPage() {
           </span>
           {sug.classification.category.label}
           {sug.classification.subcategories[0] ? ` → ${sug.classification.subcategories[0].label}` : ''}
-          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('category'); }}>✕</span>
+          <span className="oi-suggest__dismiss" onClick={(e) => { e.stopPropagation(); dismiss('category'); }}><IX size={12} /></span>
         </button>
       )}
       <CategorySelector
@@ -604,7 +605,7 @@ export default function ReportPage() {
         onDrop={(e) => { e.preventDefault(); setDragOver(false); Array.from(e.dataTransfer.files).forEach(attach); }}
         onClick={() => fileInput.current?.click()}
       >
-        <span className="composer-dropzone__icon" aria-hidden="true">📷</span>
+        <span className="composer-dropzone__icon" aria-hidden="true"><ICamera size={26} /></span>
         <span className="oi-body-sm" style={{ fontWeight: 600 }}>Drop files or tap to add</span>
         <span className="oi-caption">Photos · video · audio — verified server-side</span>
       </div>
@@ -617,7 +618,7 @@ export default function ReportPage() {
           <div key={i} className="composer-media">
             {m.previewUrl
               ? <img className="composer-media__thumb" src={m.previewUrl} alt="" />
-              : <span className="composer-media__thumb composer-media__thumb--icon">{m.name.match(/\.(mp4|mov|webm)$/i) ? '🎬' : '🎙'}</span>}
+              : <span className="composer-media__thumb composer-media__thumb--icon">{m.name.match(/\.(mp4|mov|webm)$/i) ? <IClips size={18} /> : <IMic size={18} />}</span>}
             <div className="composer-media__info">
               <span className="oi-body-sm composer-media__name">
                 {m.name}
@@ -629,9 +630,9 @@ export default function ReportPage() {
                 </span>
               )}
             </div>
-            <span className={`oi-caption composer-media__status${m.status === 'failed' ? ' composer-media__status--failed' : ''}`}>
+            <span style={{ display: 'inline-flex', alignItems: 'center' }} className={`oi-caption composer-media__status${m.status === 'failed' ? ' composer-media__status--failed' : ''}`}>
               {m.status === 'failed' ? (m.error ?? 'failed')
-                : m.status === 'ready' ? '✓'
+                : m.status === 'ready' ? <ICheck size={14} strokeWidth={2.2} />
                 : m.status === 'uploading' ? `${m.progress}%`
                 : m.status === 'optimizing' ? 'optimizing…'
                 : `${m.status}…`}
@@ -642,7 +643,7 @@ export default function ReportPage() {
                 m.handle?.cancel();
                 setMedia((ms) => ms.filter((x) => x !== m));
               }}
-            >✕</button>
+            ><IX size={12} /></button>
           </div>
         ))}
       </div>
@@ -655,7 +656,7 @@ export default function ReportPage() {
         <div className="oi-suggest oi-suggest--block">
           <div className="oi-row" style={{ justifyContent: 'space-between' }}>
             <span className="oi-suggest__tag">Possibly part of an ongoing situation</span>
-            <span className="oi-suggest__dismiss" onClick={() => dismiss('incidents')}>✕</span>
+            <span className="oi-suggest__dismiss" onClick={() => dismiss('incidents')}><IX size={12} /></span>
           </div>
           {sug.relatedIncidents.map((i) => (
             <div key={i.id} className="oi-caption" style={{ marginTop: 6 }}>
@@ -678,7 +679,7 @@ export default function ReportPage() {
         </p>
       </div>
       {publishFailures.map((f, i) => (
-        <p key={i} className="oi-caption" style={{ color: 'var(--oi-danger)' }}>✗ {f}</p>
+        <p key={i} className="oi-caption" style={{ color: 'var(--oi-danger)', display: 'flex', alignItems: 'center', gap: 5 }}><IX size={11} /> {f}</p>
       ))}
       <p className="oi-caption">
         Publishing starts verification — the community and automated checks support your report.
@@ -688,7 +689,7 @@ export default function ReportPage() {
     // 5 — Published / queued ---------------------------------------------------------
     queued ? (
       <div key="5q" className="composer-step composer-done">
-        <span className="composer-done__check" aria-hidden="true" style={{ fontSize: 28 }}>📥</span>
+        <span className="composer-done__check" aria-hidden="true" style={{ display: 'inline-flex' }}><IInbox size={28} /></span>
         <h2 className="composer-hero" style={{ textAlign: 'center' }}>
           {queued.status === 'failed' ? 'Saved — needs attention' : 'Saved on this device'}
         </h2>
@@ -715,7 +716,7 @@ export default function ReportPage() {
     ) : (
       <div key="5" className="composer-step composer-done">
         <span className="composer-done__ring" aria-hidden="true" />
-        <span className="composer-done__check oi-pop" aria-hidden="true">✓</span>
+        <span className="composer-done__check oi-pop" aria-hidden="true" style={{ display: 'inline-flex' }}><ICheckCircle size={28} /></span>
         <h2 className="composer-hero" style={{ textAlign: 'center' }}>Report published</h2>
         <p className="composer-done__ref">{published?.publicRef}</p>
         <p className="oi-caption" style={{ textAlign: 'center', maxWidth: 320 }}>

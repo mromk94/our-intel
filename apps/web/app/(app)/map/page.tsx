@@ -12,6 +12,7 @@ import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
 import { perf } from '../../../lib/perf';
 import { ISearch } from '../../../components/icons';
+import { ICheck, IX, inlineIcon } from '../../../components/icons';
 
 /**
  * Basemap: CARTO Dark Matter raster tiles for the dark intelligence theme.
@@ -409,7 +410,7 @@ export default function MapPage() {
             aria-label="Search for a place"
           />
           {geoQuery && (
-            <button aria-label="Clear" onClick={() => { setGeoQuery(''); setGeoHits([]); }}>✕</button>
+            <button aria-label="Clear" onClick={() => { setGeoQuery(''); setGeoHits([]); }}><IX size={13} /></button>
           )}
           {geoHits.length > 0 && (
             <div className="map-search__results" role="listbox">
@@ -502,7 +503,7 @@ export default function MapPage() {
                   {flagEmoji(h.country_iso2)} {h.area_name ?? h.country_iso2 ?? 'Unknown'} · {h.report_count} reports
                 </span>
                 <span title="Confirmed/verified — separate from volume" style={{ color: 'var(--oi-accent-primary)' }}>
-                  {h.confirmed_count > 0 ? `${h.confirmed_count}✓` : `${h.verified_count}v`}
+                  {h.confirmed_count > 0 ? <>{h.confirmed_count}<ICheck size={11} style={inlineIcon} /></> : `${h.verified_count} verified`}
                 </span>
               </div>
             ))}
@@ -549,7 +550,7 @@ export default function MapPage() {
                 </button>
               )}
               <button className="map-preview__close" aria-label="Close"
-                onClick={() => setPreview(null)}>✕</button>
+                onClick={() => setPreview(null)}><IX size={13} /></button>
             </div>
           </div>
         )}

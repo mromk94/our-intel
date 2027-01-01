@@ -1267,3 +1267,26 @@ same draft/media pipeline, friendlier surface.
   religion, ethnicity); only explicit follows + interaction signals.
 - **Verified**: 170/170 API tests, api/web tsc, next build,
   flutter analyze, PATCH+boost+comment reactions live.
+
+## OUR INTEL 2.0 — PROMPT 14: Polish + cross-device QA
+
+- **Feed jank fix** — `.oi-stagger` removed from feed wrapper: its
+  `oi-rise` entrance animation was deferred by `content-visibility`
+  and re-fired per-card during scroll. Loop scroll now `behavior:
+  'auto'` (smooth forced all skipped slots to render at once).
+- **Icon consolidation** — single source of truth: `packages/ui/
+  src/components/icons.tsx` (~35 stroke glyphs incl. action icons +
+  play/pause/volume/mic). `apps/web/components/icons.tsx` is a
+  re-export shim. Shared components (CommentItem, IntelCard, StatCard,
+  VerificationBadge, StateViews, ProfileCard, SearchField) + all web
+  pages + admin swept — emoji count 0. Fixed corrupted `�` glyph in
+  IntelCard stats row. `Svg` helper now honors `style` prop.
+- **Settings build fix** — server component had `onClick` rows;
+  converted to `<Link>`s (32-route build green).
+- **Disproven**: onboarding modal overflow = headless Chrome 500px
+  min-viewport artifact (CDP-verified centered); `map/points` 404 =
+  wrong URL (markers/density/hotspots); `usePrefs` safe.
+- **Auth note** — login DTO field is `identity` (email or handle).
+- **Doc** — docs/design/P14-QA-REPORT.md: issue table, endpoint sweep,
+  a11y + viewport + network matrix, known issues, remediation list.
+  Screenshots in docs/design/after/p14-*.png.

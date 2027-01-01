@@ -5,6 +5,7 @@ import { Button, EmptyState, FilterChip } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
+import { IAlert, IX } from '../../../components/icons';
 
 type GeoType = 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
 
@@ -128,7 +129,7 @@ export default function CollectionsPage() {
   return (
     <ScreenStub title="Collections" purpose="Saved report sets and places you're keeping an eye on.">
       {loading && <p className="oi-caption">Loading…</p>}
-      {error && <EmptyState icon="⚠" title="Collections unavailable" body={error}
+      {error && <EmptyState icon={<IAlert size={30} />} title="Collections unavailable" body={error}
         action={{ label: 'Retry', onPress: () => location.reload() }} />}
 
       {/* ---- create ---- */}
@@ -177,7 +178,7 @@ export default function CollectionsPage() {
                       {flagEmoji(f.country?.iso2)} {followName(f).name}
                       <button type="button" aria-label={`Stop watching ${followName(f).name}`}
                         style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-text-tertiary)', padding: '0 0 0 4px' }}
-                        onClick={() => void removeArea(c.id, f.id)}>✕</button>
+                        onClick={() => void removeArea(c.id, f.id)}><IX size={12} /></button>
                     </span>
                   ))}
                 </div>

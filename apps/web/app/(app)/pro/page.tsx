@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
+import { ICheck, inlineIcon } from '../../../components/icons';
 
 interface Org {
   org: {
@@ -67,7 +68,7 @@ export default function ProPage() {
               <Link key={org.publicRef} href={`/pro/${org.publicRef}`} className="pro-card">
                 <div className="pro-card-top">
                   <strong>{org.name}</strong>
-                  {org.verificationStatus === 'VERIFIED' && <span className="pro-verified">✓ verified</span>}
+                  {org.verificationStatus === 'VERIFIED' && <span className="pro-verified"><ICheck size={11} strokeWidth={2.4} style={inlineIcon} /> verified</span>}
                   {org.verificationStatus === 'PENDING' && <span className="pro-pending">pending review</span>}
                 </div>
                 <p className="pro-card-meta">

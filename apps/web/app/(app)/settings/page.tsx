@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { ScreenStub } from '../../../components/screen-stub';
 import { TourRestartLink } from '../../../components/plain-ux';
 import { DataSaverRow, PerfModeCard, PerfStatsCard } from '../../../components/data-saver';
@@ -19,27 +20,30 @@ export default function SettingsPage() {
         <DataSaverRow />
         <PerfModeCard />
         <PerfStatsCard />
-        {items.map(([name, meta, href]) => (
-          <div
-            key={name}
-            className="oi-row"
-            style={{
-              justifyContent: 'space-between',
-              padding: 'var(--oi-space-4) 0',
-              borderBottom: '1px solid var(--oi-border-subtle)',
-              cursor: href ? 'pointer' : undefined,
-            }}
-            onClick={href ? () => (location.href = href) : undefined}
-            role={href ? 'link' : undefined}
-          >
-            <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
-              <span className="oi-card-title">{name}</span>
-              <span className="oi-caption">{meta}</span>
-              {name === 'Help' && <TourRestartLink />}
-            </div>
-            <span aria-hidden="true" style={{ color: 'var(--oi-text-tertiary)' }}>→</span>
-          </div>
-        ))}
+        {items.map(([name, meta, href]) => {
+          const inner = (
+            <>
+              <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
+                <span className="oi-card-title">{name}</span>
+                <span className="oi-caption">{meta}</span>
+                {name === 'Help' && <TourRestartLink />}
+              </div>
+              <span aria-hidden="true" style={{ color: 'var(--oi-text-tertiary)' }}>→</span>
+            </>
+          );
+          const style = {
+            justifyContent: 'space-between',
+            padding: 'var(--oi-space-4) 0',
+            borderBottom: '1px solid var(--oi-border-subtle)',
+            cursor: href ? 'pointer' : undefined,
+            textDecoration: 'none', color: 'inherit',
+          } as const;
+          return href ? (
+            <Link key={name} href={href} className="oi-row" style={style}>{inner}</Link>
+          ) : (
+            <div key={name} className="oi-row" style={style}>{inner}</div>
+          );
+        })}
       </div>
     </ScreenStub>
   );

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GLOSSARY, type GlossaryKey } from '../lib/plain';
 import { getPrefs } from '../lib/prefs';
+import { IBulb, ICheckCircle, IFeed, IGlobe, IMap, IX } from './icons';
 
 /**
  * Plain-UX primitives:
@@ -24,7 +25,7 @@ export function Hint({ id, children }: { id: string; children: React.ReactNode }
   if (hidden) return null;
   return (
     <p className="oi-hint" role="note">
-      <span className="oi-hint__icon" aria-hidden="true">💡</span>
+      <span className="oi-hint__icon" aria-hidden="true"><IBulb size={16} /></span>
       <span>{children}</span>
       <button
         className="oi-hint__dismiss"
@@ -33,7 +34,7 @@ export function Hint({ id, children }: { id: string; children: React.ReactNode }
           setHidden(true);
           try { localStorage.setItem(`oi-hint-${id}`, '1'); } catch { /* noop */ }
         }}
-      >✕</button>
+      ><IX size={12} /></button>
     </p>
   );
 }
@@ -60,24 +61,24 @@ export function Term({ of, children }: { of: GlossaryKey; children: React.ReactN
 }
 
 // ---------------------------------------------------------- Onboarding ----
-const SLIDES = [
+const SLIDES: { icon: React.ReactNode; title: string; body: string }[] = [
   {
-    icon: '🌍',
+    icon: <IGlobe size={30} />,
     title: 'Welcome to Our Intel',
     body: 'Real reports from real people about what is happening around the world — confirmed by the community, not by clicks.',
   },
   {
-    icon: '🧭',
+    icon: <IMap size={30} />,
     title: 'Discover what matters to you',
     body: 'Browse the map or the feed to see reports from any country, state, or city. Follow places and people to keep their reports in your feed.',
   },
   {
-    icon: '📝',
+    icon: <IFeed size={30} />,
     title: 'Share what you see',
     body: 'Tap Report and describe what happened. Picking a location helps neighbours find your report — your exact position is never required.',
   },
   {
-    icon: '✅',
+    icon: <ICheckCircle size={30} />,
     title: 'How trust works',
     body: 'Reports start unverified. They build trust when other people independently confirm them and evidence is reviewed. You control what notifications you get in Settings.',
   },

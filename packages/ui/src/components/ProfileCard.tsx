@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ICheck } from './icons';
 
 export interface AvatarProps {
   src?: string | null;
@@ -47,8 +48,8 @@ export function ProfileCard({ name, handle, avatarUrl, meta, verified, action, o
         <p className="oi-profile-card__name">
           {name}
           {verified && (
-            <span title="Verified account" style={{ color: 'var(--oi-accent-primary)', marginLeft: 6 }} aria-label="Verified account">
-              ✓
+            <span title="Verified account" style={{ color: 'var(--oi-accent-primary)', marginLeft: 6, display: 'inline-flex' }} aria-label="Verified account">
+              <ICheck size={12} strokeWidth={2.4} />
             </span>
           )}
         </p>

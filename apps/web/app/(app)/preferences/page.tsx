@@ -6,6 +6,7 @@ import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
 import { usePrefs, updatePrefs, type Prefs, type Shortcut } from '../../../lib/prefs';
+import { IPin, IProfile, IX, inlineIcon } from '../../../components/icons';
 
 interface GeoFollowRow {
   id: string;
@@ -118,7 +119,7 @@ export default function PreferencesPage() {
     <ScreenStub title="Preferences" purpose="What you follow and how Our Intel looks and leans for you.">
       {notice && <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)' }}>{notice}</p>}
       {!signedIn && (
-        <EmptyState icon="👤" title="Sign in to personalize"
+        <EmptyState icon={<IProfile size={30} />} title="Sign in to personalize"
           body="Followed places, topics and feed defaults are saved to your account. You can still set display options on this device."
           action={{ label: 'Sign in', onPress: () => (location.href = '/auth/login') }} />
       )}
@@ -147,7 +148,7 @@ export default function PreferencesPage() {
             {geoFollows.map((f) => (
               <div key={f.id} className="oi-row" style={{ justifyContent: 'space-between' }}>
                 <span>{f.target?.name ?? f.targetType} <span className="oi-caption">{f.targetType.toLowerCase().replace('_', ' ')} · alerts {f.frequency.toLowerCase()}</span></span>
-                <button className="oi-comment__action" onClick={() => void unfollowGeo(f)}>✕</button>
+                <button className="oi-comment__action" onClick={() => void unfollowGeo(f)}><IX size={12} /></button>
               </div>
             ))}
             {geoFollows.length === 0 && <p className="oi-caption">Nothing yet — search above to follow your area.</p>}
@@ -219,8 +220,8 @@ export default function PreferencesPage() {
       <div className="oi-stack" style={{ gap: 4 }}>
         {prefs.shortcuts.map((s) => (
           <div key={s.label} className="oi-row" style={{ justifyContent: 'space-between' }}>
-            <span>📌 {s.label} <span className="oi-caption">{s.href}</span></span>
-            <button className="oi-comment__action" onClick={() => void removeShortcut(s.label)}>✕</button>
+            <span><IPin size={12} style={inlineIcon} /> {s.label} <span className="oi-caption">{s.href}</span></span>
+            <button className="oi-comment__action" onClick={() => void removeShortcut(s.label)}><IX size={12} /></button>
           </div>
         ))}
       </div>

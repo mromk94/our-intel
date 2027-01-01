@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../lib/api';
+import { IBookmark, ICheck, IMessages, IPause, IPlay, IShare, IVolume, IVolumeOff, IX } from './icons';
 
 export interface StreamInfo {
   url: string;
@@ -140,18 +141,18 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
       )}
 
       {!playing && active && (
-        <button className="clip-play-hint" onClick={togglePlay} aria-label="Play">▶</button>
+        <button className="clip-play-hint" onClick={togglePlay} aria-label="Play"><IPlay size={20} /></button>
       )}
 
       {/* Right action rail */}
       <div className="clip-actions">
-        <button onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '⏸' : '▶'}</button>
-        <button onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? '🔇' : '🔊'}</button>
-        <button onClick={openComments} aria-label="Comments">💬 {clip._count.comments}</button>
+        <button onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <IPause size={18} /> : <IPlay size={18} />}</button>
+        <button onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <IVolumeOff size={18} /> : <IVolume size={18} />}</button>
+        <button onClick={openComments} aria-label="Comments"><IMessages size={16} /> {clip._count.comments}</button>
         <button onClick={toggleBookmark} aria-label="Bookmark" style={{ opacity: bookmarked ? 1 : 0.65 }}>
-          {bookmarked ? '🔖' : '⌑'}
+          <IBookmark size={16} style={bookmarked ? { fill: 'currentColor' } : undefined} />
         </button>
-        <button onClick={share} aria-label="Share">{shared ? '✓' : '↗'}</button>
+        <button onClick={share} aria-label="Share">{shared ? <ICheck size={16} /> : <IShare size={16} />}</button>
         <button
           onClick={() => {
             const choice = window.prompt('Report this video:\n1 = False information\n2 = Harassment\n3 = Violence\n4 = Dangerous content\n5 = Copyright\n6 = Privacy');
@@ -195,7 +196,7 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
         <div className="clip-comments">
           <header>
             <strong>Comments</strong>
-            <button onClick={() => setCommentsOpen(false)} aria-label="Close">✕</button>
+            <button onClick={() => setCommentsOpen(false)} aria-label="Close"><IX size={14} /></button>
           </header>
           <div className="clip-comments-list">
             {comments.length === 0 ? <p className="clip-dim">No comments yet.</p> : null}

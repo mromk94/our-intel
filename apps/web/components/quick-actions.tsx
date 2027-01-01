@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import {
   IBookmark,
   IBolt,
+  IX,
   IMap,
   IPin,
   IPlus,
@@ -109,7 +110,7 @@ export function QuickActions() {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        {open ? '✕' : <IBolt size={22} strokeWidth={1.8} />}
+        {open ? <IX size={20} strokeWidth={1.8} /> : <IBolt size={22} strokeWidth={1.8} />}
       </button>
     </div>
   );

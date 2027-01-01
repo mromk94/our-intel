@@ -12,6 +12,9 @@ import { friendlyError } from '../../../../lib/plain';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline';
 import { VariantImg, pickVideoSrc } from '../../../../components/media';
 import { useNetwork } from '../../../../lib/net';
+import {
+  IAlert, IBookmark, ICheckCircle, IFlag, IInbox, IPin, IRepost, IShare, IUpvote,
+} from '../../../../components/icons';
 
 interface ReportDetail {
   id: string;
@@ -315,7 +318,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   if (error) {
     return (
       <ScreenStub title="Report" purpose="Full report view.">
-        <EmptyState icon="⚠" title="Couldn't load this report" body={error}
+        <EmptyState icon={<IAlert size={30} />} title="Couldn't load this report" body={error}
           action={{ label: 'Back to feed', onPress: () => router.push('/') }} />
       </ScreenStub>
     );
@@ -328,7 +331,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
     <ScreenStub title="Report" purpose={`${report.publicRef} — full report, interactions and discussion.`}>
       {staleAt && (
         <p className="oi-netbar__stale" role="status">
-          📥 Saved copy from {cacheAge(staleAt)} — may be out of date.
+          <IInbox size={13} /> Saved copy from {cacheAge(staleAt)} — may be out of date.
         </p>
       )}
       <LocationHeader
@@ -353,8 +356,8 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
                 : null;
         if (!target) return null;
         return followedArea ? (
-          <p className="oi-caption" style={{ marginTop: 'var(--oi-space-2)' }}>
-            ✓ You&rsquo;re following {target.name} — new reports here will reach you.
+          <p className="oi-caption" style={{ marginTop: 'var(--oi-space-2)', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <ICheckCircle size={12} /> You&rsquo;re following {target.name} — new reports here will reach you.
           </p>
         ) : (
           <p className="oi-caption" style={{ marginTop: 'var(--oi-space-2)' }}>
@@ -390,7 +393,11 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       <WhyStatus id={id} signedIn={signedIn} onAppealed={(m) => { setNotice(m); setTimeout(() => setNotice(null), 3500); }} />
 
       <p className="oi-body">{report.description}</p>
-      {report.addressText && <p className="oi-meta">📍 {report.addressText}</p>}
+      {report.addressText && (
+        <p className="oi-meta" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          <IPin size={13} /> {report.addressText}
+        </p>
+      )}
 
       {report.media && report.media.length > 0 && (
         <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-3)', margin: 'var(--oi-space-4) 0' }}>
@@ -417,19 +424,35 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
           disabled={!signedIn || viewer?.confirmed}
           title={signedIn ? 'Confirms carry more weight with evidence — this is not a like' : 'Sign in to confirm'}
         >
-          {viewer?.confirmed ? '✓ Confirmed' : 'Confirm what you saw'}
+          {viewer?.confirmed ? 'Confirmed' : 'Confirm what you saw'}
         </Button>
         <Button variant="secondary" onClick={() => doAct('react')} disabled={!signedIn}>
-          {viewer?.reactions.includes('UPVOTE') ? '▲ Upvoted' : '▲ Upvote'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IUpvote size={14} /> {viewer?.reactions.includes('UPVOTE') ? 'Upvoted' : 'Upvote'}
+          </span>
         </Button>
         <Button variant="secondary" onClick={() => doAct('repost')} disabled={!signedIn}>
-          {viewer?.reposted ? '↻ Reposted' : '↻ Repost'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IRepost size={14} /> {viewer?.reposted ? 'Reposted' : 'Repost'}
+          </span>
         </Button>
         <Button variant="ghost" onClick={() => doAct('bookmark')} disabled={!signedIn}>
-          {viewer?.bookmarked ? '🔖 Saved' : '🔖 Save'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IBookmark size={14} /> {viewer?.bookmarked ? 'Saved' : 'Save'}
+          </span>
         </Button>
-        <Button variant="ghost" onClick={share}>🔗 Share</Button>
-        {signedIn && <Button variant="ghost" onClick={reportContent}>🚩 Report</Button>}
+        <Button variant="ghost" onClick={share}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IShare size={14} /> Share
+          </span>
+        </Button>
+        {signedIn && (
+          <Button variant="ghost" onClick={reportContent}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IFlag size={14} /> Report
+            </span>
+          </Button>
+        )}
       </div>
       {notice && <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)' }}>{notice}</p>}
       {!signedIn && <p className="oi-caption"><a href="/login">Sign in</a> to confirm, react, save or discuss.</p>}

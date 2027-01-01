@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Avatar, Button, EmptyState, LocationPill, StatCard, useToast } from '@our-intel/ui';
 import { api, getToken, setToken } from '../../../lib/api';
 import { IFeed, IProfile } from '../../../components/icons';
+import { ICheck, inlineIcon } from '../../../components/icons';
 
 interface MeProfile {
   displayName?: string;
@@ -169,14 +170,14 @@ export default function ProfilePage() {
         </Link>
         <StatCard
           label="Residency"
-          value={p?.residencyVerified ? `✓ ${p.residencyLevel}` : (p?.residencyLevel ?? '—')}
+          value={p?.residencyVerified ? `${p.residencyLevel} (verified)` : (p?.residencyLevel ?? '—')}
         />
       </div>
 
       <p className="oi-meta">
-        {me?.emailVerifiedAt ? '✓ Email verified' : 'Email unverified'}
+        {me?.emailVerifiedAt ? <><ICheck size={12} strokeWidth={2.2} style={inlineIcon} /> Email verified</> : 'Email unverified'}
         {' · '}
-        {me?.phoneVerifiedAt ? '✓ Phone verified' : 'Phone unverified'}
+        {me?.phoneVerifiedAt ? <><ICheck size={12} strokeWidth={2.2} style={inlineIcon} /> Phone verified</> : 'Phone unverified'}
         {' · '}Joined {me ? new Date(me.createdAt).toLocaleDateString() : ''}
       </p>
 

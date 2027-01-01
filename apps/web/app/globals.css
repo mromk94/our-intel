@@ -981,6 +981,7 @@ body {
 .oi-netbar__stale {
   font-size: 12px; color: var(--oi-text-tertiary);
   margin: 0 0 var(--oi-space-3);
+  display: flex; align-items: center; gap: 6px;
 }
 
 /* Data Saver toggle row */

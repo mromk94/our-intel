@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
 import { onEvent } from '../../../lib/realtime';
+import { ICheck, inlineIcon } from '../../../components/icons';
 
 interface Broadcast {
   id: string;
@@ -126,7 +127,7 @@ export default function LivePage() {
               <h3>{b.title}</h3>
               <p className="live-card-meta">
                 {b.host ? `@${b.host.handle}` : 'Anonymous correspondent'}
-                {b.host?.profile?.isVerified ? ' ✓' : ''}
+                {b.host?.profile?.isVerified && <> <ICheck size={12} strokeWidth={2.2} style={inlineIcon} /></>}
                 {' · '}{[b.locality?.name, b.adminArea?.name, b.country?.name].filter(Boolean).join(', ') || 'Location hidden'}
               </p>
               <div className="live-card-tags">

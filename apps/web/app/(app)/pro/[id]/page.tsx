@@ -128,7 +128,7 @@ export default function OrgDashboardPage() {
           <h1>{org.name}</h1>
           <p className="pro-dim">
             {org.publicRef} · {org.kind} · {org.country?.name ?? 'global'} ·{' '}
-            {org.verificationStatus === 'VERIFIED' ? '✓ verified' : org.verificationStatus.toLowerCase()} ·{' '}
+            {org.verificationStatus === 'VERIFIED' ? 'verified' : org.verificationStatus.toLowerCase()} ·{' '}
             plan {org.subscription?.plan ?? 'FREE'}
           </p>
         </div>

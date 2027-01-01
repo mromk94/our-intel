@@ -4,6 +4,7 @@ import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types
 import { LocationHeader } from './LocationHeader';
 import { VerificationBadge } from './VerificationBadge';
 import { StatusIndicator } from './StatusIndicator';
+import { ICheck, ICheckCircle, IEvidence, IMessages, IRefresh } from './icons';
 
 export type IntelCardVariant =
   | 'standard'
@@ -124,7 +125,11 @@ export function IntelCard({ intel, onPress, variant = 'standard', plainStatus = 
             </span>
             <span className="oi-intel-card__author-name">
               {intel.author.displayName ?? intel.author.username}
-              {intel.author.verified && <span className="oi-intel-card__verified" title="Verified account"> ✓</span>}
+              {intel.author.verified && (
+                <span className="oi-intel-card__verified" title="Verified account">
+                  <ICheck size={11} strokeWidth={2.2} />
+                </span>
+              )}
             </span>
             <span className="oi-intel-card__handle">@{intel.author.username}</span>
           </>
@@ -151,17 +156,17 @@ export function IntelCard({ intel, onPress, variant = 'standard', plainStatus = 
 
       <div className="oi-intel-card__stats">
         <span className="oi-intel-card__stat oi-intel-card__stat--accent" title="Independent confirmations">
-          ✓ {intel.stats.confirmations} confirmation{intel.stats.confirmations === 1 ? '' : 's'}
+          <ICheckCircle size={13} /> {intel.stats.confirmations} confirmation{intel.stats.confirmations === 1 ? '' : 's'}
         </span>
         {intel.stats.updates > 0 && (
           <span className={`oi-intel-card__stat${variant === 'incident' ? ' oi-intel-card__stat--accent' : ''}`}>
-            ↻ {intel.stats.updates} update{intel.stats.updates === 1 ? '' : 's'}
+            <IRefresh size={13} /> {intel.stats.updates} update{intel.stats.updates === 1 ? '' : 's'}
           </span>
         )}
         {typeof intel.evidence === 'number' && intel.evidence > 0 && (
-          <span className="oi-intel-card__stat">� {intel.evidence} evidence</span>
+          <span className="oi-intel-card__stat"><IEvidence size={13} /> {intel.evidence} evidence</span>
         )}
-        <span className="oi-intel-card__stat">💬 {intel.stats.comments}</span>
+        <span className="oi-intel-card__stat"><IMessages size={13} /> {intel.stats.comments}</span>
       </div>
 
       {actions && <div className="oi-intel-card__actions">{actions}</div>}

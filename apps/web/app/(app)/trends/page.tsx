@@ -6,6 +6,7 @@ import { EmptyState, FilterChip, StatCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { ILive } from '../../../components/icons';
+import { IAlert, IArrowUp, IGlobe, inlineIcon } from '../../../components/icons';
 
 interface Scope {
   level: 'global' | 'country' | 'adminArea' | 'locality';
@@ -130,7 +131,7 @@ function TrendsPageInner() {
       {/* ---- scope breadcrumb ---- */}
       {pulse && pulse.scope.level !== 'global' && (
         <nav className="oi-crumbs" aria-label="Location">
-          <button type="button" onClick={() => drillUp('global')}>🌍 Global</button>
+          <button type="button" onClick={() => drillUp('global')}><IGlobe size={14} style={inlineIcon} /> Global</button>
           {pulse.scope.path.slice(0, -1).map((seg, i) => (
             <span key={seg}>
               <span className="sep" aria-hidden="true">›</span>
@@ -207,7 +208,7 @@ function TrendsPageInner() {
               </span>
             </div>
             <span className="oi-caption" title="Fresh share of weekly volume">
-              {t.freshReports}↑ in window
+              {t.freshReports}<IArrowUp size={11} style={inlineIcon} /> in window
             </span>
           </div>
         ))}
@@ -250,7 +251,7 @@ function TrendsPageInner() {
               <>
                 <p className="oi-overline" style={{ marginTop: 'var(--oi-space-3)' }}>Limitations</p>
                 {summary.limitations.map((l, i) => (
-                  <p key={i} className="oi-caption" style={{ color: 'var(--oi-warning, #b45309)' }}>⚠ {l}</p>
+                  <p key={i} className="oi-caption" style={{ color: 'var(--oi-warning, #b45309)' }}><IAlert size={12} style={inlineIcon} /> {l}</p>
                 ))}
               </>
             )}

@@ -7,6 +7,7 @@ import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
+import { IAlert, ICheckCircle, IMissions, inlineIcon } from '../../../components/icons';
 
 interface DigestReport {
   id: string;
@@ -69,7 +70,7 @@ export default function DigestPage() {
       </Hint>
 
       {loading && <p className="oi-caption">Putting the week together…</p>}
-      {error && <EmptyState icon="⚠" title="Digest unavailable" body={error}
+      {error && <EmptyState icon={<IAlert size={30} />} title="Digest unavailable" body={error}
         action={{ label: 'Retry', onPress: () => location.reload() }} />}
 
       {d && (
@@ -79,7 +80,7 @@ export default function DigestPage() {
               Covering {new Date(d.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} — today
             </span>
             <Button variant={d.optedIn ? 'secondary' : 'primary'} size="sm" onClick={toggle}>
-              {d.optedIn ? '✓ Getting the weekly digest' : 'Get this weekly'}
+              {d.optedIn ? <><ICheckCircle size={13} style={inlineIcon} /> Getting the weekly digest</> : 'Get this weekly'}
             </Button>
           </div>
 
@@ -108,7 +109,7 @@ export default function DigestPage() {
                 <Link key={r.id} href={`/intel/${r.id}`} style={{ textDecoration: 'none' }}
                   className="oi-row" >
                   <span className="oi-card-title" style={{ flex: 1 }}>{r.title ?? r.publicRef}</span>
-                  <span className="oi-caption">✓ {placeOf(r)}</span>
+                  <span className="oi-caption"><ICheckCircle size={12} style={inlineIcon} /> {placeOf(r)}</span>
                 </Link>
               ))}
             </div>
@@ -136,7 +137,7 @@ export default function DigestPage() {
                 {d.missions.map((m) => (
                   <Link key={m.id} href="/missions" style={{ textDecoration: 'none' }}
                     className="oi-row">
-                    <span className="oi-card-title" style={{ flex: 1 }}>🎯 {m.title}</span>
+                    <span className="oi-card-title" style={{ flex: 1 }}><IMissions size={14} style={inlineIcon} /> {m.title}</span>
                     <span className="oi-caption">{m.reports}/{m.goal}</span>
                   </Link>
                 ))}

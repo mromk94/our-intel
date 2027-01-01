@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useNetwork } from '../lib/net';
 import { perf } from '../lib/perf';
 import { outboxList, installOutboxFlush } from '../lib/offline';
+import { IInbox } from './icons';
 
 /**
  * Subtle network status banner (Prompt 09) — sits under the app header.
@@ -56,7 +57,7 @@ export function NetStatus() {
       {msg && <span>{msg}</span>}
       {pending > 0 && (
         <span className="oi-netbar__chip">
-          📥 {pending} report{pending > 1 ? 's' : ''} waiting to send
+          <IInbox size={13} /> {pending} report{pending > 1 ? 's' : ''} waiting to send
         </span>
       )}
       {dataSaver && !msg && pending === 0 && (

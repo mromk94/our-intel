@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import { Avatar } from './ProfileCard';
+import { IBulb, IExclaimCircle, IHeart, IUpvote } from './icons';
 
 export interface CommentData {
   id: string;
@@ -26,11 +28,11 @@ export interface CommentItemProps {
   isReplyLoading?: (id: string) => boolean;
 }
 
-const REACTION_EMOJI: Record<string, string> = {
-  UPVOTE: '▲',
-  SUPPORT: '🤝',
-  INSIGHTFUL: '💡',
-  URGENT: '❗',
+const REACTION_ICON: Record<string, (size: number) => ReactNode> = {
+  UPVOTE: (s) => <IUpvote size={s} />,
+  SUPPORT: (s) => <IHeart size={s} />,
+  INSIGHTFUL: (s) => <IBulb size={s} />,
+  URGENT: (s) => <IExclaimCircle size={s} />,
 };
 
 const REACTION_ORDER = ['UPVOTE', 'SUPPORT', 'INSIGHTFUL', 'URGENT'];
@@ -69,13 +71,17 @@ export function CommentItem({
                 title={kind.charAt(0) + kind.slice(1).toLowerCase()}
                 onClick={() => onReact(comment.id, kind)}
               >
-                {REACTION_EMOJI[kind] ?? '•'} {n > 0 ? n : ''}
+                {REACTION_ICON[kind]?.(14)} {n > 0 ? n : ''}
               </button>
             );
           })}
           {!onReact && totalReactions > 0 && (
             <span className="oi-comment__time">
-              {REACTION_ORDER.filter((k) => counts[k]).map((k) => `${REACTION_EMOJI[k]}${counts[k]}`).join('  ')}
+              {REACTION_ORDER.filter((k) => counts[k]).map((k) => (
+                <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginRight: 10 }}>
+                  {REACTION_ICON[k]?.(12)}{counts[k]}
+                </span>
+              ))}
             </span>
           )}
           {onReply && (

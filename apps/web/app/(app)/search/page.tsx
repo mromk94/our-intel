@@ -8,6 +8,7 @@ import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { ISearch } from '../../../components/icons';
+import { IArrowUp, ICheck, inlineIcon } from '../../../components/icons';
 
 interface SearchReport {
   id: string;
@@ -159,9 +160,9 @@ export default function SearchPage() {
   const interpreted = result?.parsed;
   const interpretation: string[] = [];
   if (interpreted?.resolvedPlace) {
-    interpretation.push(`📍 ${interpreted.resolvedPlace.name} (${interpreted.resolvedPlace.kind.replace(/([A-Z])/g, ' $1').toLowerCase()})`);
+    interpretation.push(`${interpreted.resolvedPlace.name} (${interpreted.resolvedPlace.kind.replace(/([A-Z])/g, ' $1').toLowerCase()})`);
   } else if (interpreted?.placeTerm) {
-    interpretation.push(`📍 "${interpreted.placeTerm}" — no matching place`);
+    interpretation.push(`\"${interpreted.placeTerm}\" — no matching place`);
   }
   if (interpreted?.temporal) interpretation.push(`🕒 ${interpreted.temporal}`);
   if (interpreted?.keywords) interpretation.push(`"${interpreted.keywords}"`);
@@ -242,7 +243,7 @@ export default function SearchPage() {
                 {trendTopics.map((t, i) => (
                   <FilterChip key={`${t.topic}-${i}`} active={false}
                     onClick={() => { setQ(t.topic); void run(t.topic); }}>
-                    ↗ {t.topic}{t.area ? ` · ${t.area}` : ''}
+                    <IArrowUp size={12} style={inlineIcon} /> {t.topic}{t.area ? ` · ${t.area}` : ''}
                   </FilterChip>
                 ))}
               </div>
@@ -312,7 +313,7 @@ export default function SearchPage() {
                 >
                   <span className="oi-card-title">{u.profile?.displayName ?? `@${u.handle}`}</span>
                   <span className="oi-caption" style={{ marginLeft: 8 }}>
-                    @{u.handle}{u.profile?.isVerified ? ' ✓' : ''}
+                    @{u.handle}{u.profile?.isVerified && <> <ICheck size={12} strokeWidth={2.2} style={inlineIcon} /></>}
                   </span>
                 </button>
               ))}

@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { Avatar, Button, EmptyState, LocationPill, StatCard, useToast } from '@our-intel/ui';
 import { api, getToken } from '../../../../lib/api';
 import { IProfile } from '../../../../components/icons';
+import { ICheck, inlineIcon } from '../../../../components/icons';
 
 interface PublicUser {
   id: string;
@@ -91,7 +92,7 @@ export default function PublicProfilePage() {
         <Avatar name={p?.displayName ?? user?.handle ?? '?'} size={56} src={p?.avatarUrl} />
         <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
           <span className="oi-card-title">{p?.displayName ?? user?.handle}</span>
-          <span className="oi-meta">@{user?.handle}{p?.isVerified ? ' ✓' : ''}</span>
+          <span className="oi-meta">@{user?.handle}{p?.isVerified && <> <ICheck size={12} strokeWidth={2.2} style={inlineIcon} /></>}</span>
           {p?.country && (
             <span>
               <LocationPill countryCode={p.country.iso2} label={p.homeLocality?.name ?? p.country.name} />
