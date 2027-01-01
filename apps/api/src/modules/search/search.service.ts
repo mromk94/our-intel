@@ -195,6 +195,10 @@ export class SearchService {
         select: {
           handle: true,
           profile: { select: { displayName: true, avatarUrl: true, isVerified: true } },
+          // Public civic standing — the same emblem fields profile heroes show.
+          reputationAccount: {
+            select: { rank: { select: { key: true, name: true, icon: true, accent: true } } },
+          },
         },
         take: 10,
       }) : Promise.resolve([]),

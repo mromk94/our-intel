@@ -75,6 +75,75 @@ export class ArchiveService {
   }
 
   /**
+   * One jurisdiction's community standing — champions, the local board
+   * preview, milestones and an aggregate contribution summary. Counts are
+   * jurisdiction-wide aggregates only: no individual rows, no evidence,
+   * no identity beyond what the public surfaces already expose.
+   */
+  async community(scope: LeaderboardScope, scopeId: string) {
+    // Resolve the enclosing country so milestone + contribution filters work
+    // for nested scopes too.
+    let countryId: string | null = null;
+    if (scope === 'COUNTRY') countryId = scopeId;
+    if (scope === 'ADMIN_AREA') {
+      countryId = (await this.prisma.administrativeArea.findUnique({
+        where: { id: scopeId }, select: { countryId: true },
+      }))?.countryId ?? null;
+    }
+    if (scope === 'LOCALITY') {
+      countryId = (await this.prisma.locality.findUnique({
+        where: { id: scopeId }, select: { countryId: true },
+      }))?.countryId ?? null;
+    }
+
+    const contribWhere: Prisma.CivicContributionWhereInput =
+      scope === 'COUNTRY' ? { countryId: scopeId }
+        : scope === 'ADMIN_AREA' ? { adminAreaId: scopeId }
+        : { localityId: scopeId };
+
+    const [champions, milestones, byStatus, last30d] = await Promise.all([
+      this.champions.board(scope, scopeId).catch(() => null),
+      this.prisma.communityMilestone.findMany({
+        where: countryId
+          ? { OR: [{ scope: 'GLOBAL' }, { scope: 'COUNTRY', countryId }] }
+          : { scope: 'GLOBAL' },
+        orderBy: [{ achievedAt: 'desc' }, { threshold: 'asc' }],
+        take: 12,
+      }),
+      this.prisma.civicContribution.groupBy({
+        by: ['status'], where: contribWhere, _count: { _all: true },
+      }),
+      this.prisma.civicContribution.count({
+        where: {
+          ...contribWhere, status: 'EVALUATED', awardedPoints: { gt: 0 },
+          createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) },
+        },
+      }),
+    ]);
+
+    // Board preview — top 5 of the monthly OVERALL board; private/absent
+    // surfaces degrade to null rather than failing the whole summary.
+    const board = await this.leaderboards.board({
+      category: 'OVERALL', period: 'MONTHLY', scope, scopeId, page: 1, pageSize: 5,
+    }).catch(() => null);
+
+    return {
+      scope, scopeId, countryId,
+      champions,
+      topContributors: board?.entries ?? null,
+      snapshotAt: board?.snapshotAt ?? null,
+      milestones: milestones.map((m) => ({
+        key: m.key, name: m.name, scope: m.scope,
+        threshold: m.threshold, progress: m.progress, achievedAt: m.achievedAt,
+      })),
+      contributionSummary: {
+        byStatus: byStatus.map((r) => ({ status: r.status, count: r._count._all })),
+        qualifyingLast30d: last30d,
+      },
+    };
+  }
+
+  /**
    * Civic rank distribution — aggregate counts only. Names, accents and
    * descriptions come from the catalogue; no individual rows are exposed.
    */

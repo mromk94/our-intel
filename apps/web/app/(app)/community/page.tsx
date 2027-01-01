@@ -50,6 +50,22 @@ interface Jurisdiction {
   petitions: Petition[]; announcements: Notice[];
 }
 
+interface CommunityStanding {
+  champions: {
+    current?: {
+      holder: { handle: string; displayName?: string | null };
+      period: { start: string; end: string }; status: string;
+    } | null;
+    previous?: {
+      holder: { handle: string; displayName?: string | null };
+      period: { start: string; end: string }; status: string;
+    }[];
+  } | null;
+  topContributors?: { rank: number; score: number; identity: { label: string } }[] | null;
+  milestones: { key: string; name: string; threshold: number; progress: number; achievedAt?: string | null }[];
+  contributionSummary: { byStatus: { status: string; count: number }[]; qualifyingLast30d: number };
+}
+
 const fmtD = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 const PHASE: Record<string, string> = {
@@ -67,6 +83,7 @@ const nodeOf = (e: { adminArea: string | null; locality: string | null; country:
 function CommunityInner() {
   const sp = useSearchParams();
   const [data, setData] = useState<Jurisdiction | null>(null);
+  const [standing, setStanding] = useState<CommunityStanding | null>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'empty'>('loading');
 
   const q = new URLSearchParams();
@@ -82,14 +99,28 @@ function CommunityInner() {
       if (r.ok && r.data) { setData(r.data); setState('ok'); return true; }
       return false;
     };
+    const loadStanding = async (query: string) => {
+      const p = new URLSearchParams(query);
+      const s = p.get('localityId') ? 'LOCALITY' : p.get('adminAreaId') ? 'ADMIN_AREA' : 'COUNTRY';
+      const sid = p.get('localityId') ?? p.get('adminAreaId') ?? p.get('countryId');
+      if (!sid) return;
+      const r = await api.get<CommunityStanding>(
+        `/v1/reputation/archive/community?scope=${s}&scopeId=${sid}`,
+      );
+      if (r.ok && r.data) setStanding(r.data);
+    };
     void (async () => {
-      if (qs) { if (await load(qs)) return; }
+      if (qs) {
+        void loadStanding(qs);
+        if (await load(qs)) return;
+      }
       // Fall back to the member's home node.
       if (getToken()) {
         const m = await api.get<{ profile?: { countryId?: string; homeLocalityId?: string } | null }>('/v1/users/me');
         const p = m.data?.profile;
         if (p?.countryId) {
           const query = p.homeLocalityId ? `localityId=${p.homeLocalityId}` : `countryId=${p.countryId}`;
+          void loadStanding(query);
           if (await load(query)) return;
         }
       }
@@ -138,6 +169,68 @@ function CommunityInner() {
               </div>
             ))}
           </section>
+
+          {/* Community standing — the civic recognition record for this node */}
+          {standing ? (
+            <section className="oi-card" style={{ display: 'grid', gap: 10 }}>
+              <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>COMMUNITY STANDING</div>
+              {standing.champions?.current ? (
+                <div>
+                  <span className="oi-badge" style={{ color: 'var(--oi-accent)', borderColor: 'currentColor' }}>
+                    community champion
+                  </span>{' '}
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>
+                    {standing.champions.current.holder.displayName ?? `@${standing.champions.current.holder.handle}`}
+                  </span>
+                  <span className="oi-meta">
+                    {' '}· term {fmtD(standing.champions.current.period.start)} → {fmtD(standing.champions.current.period.end)}
+                  </span>
+                </div>
+              ) : null}
+              {(standing.champions?.previous?.length ?? 0) > 0 ? (
+                <span className="oi-meta">
+                  Previously: {standing.champions!.previous!.slice(0, 3).map((t) =>
+                    t.holder.displayName ?? `@${t.holder.handle}`).join(', ')}
+                </span>
+              ) : null}
+              {(standing.topContributors?.length ?? 0) > 0 ? (
+                <div style={{ display: 'grid', gap: 4 }}>
+                  <span className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>TOP THIS MONTH</span>
+                  {standing.topContributors!.slice(0, 5).map((e) => (
+                    <div key={e.rank} style={{ display: 'flex', gap: 10, fontSize: 13, alignItems: 'baseline' }}>
+                      <span className="oi-meta" style={{ fontFamily: 'monospace', minWidth: 28 }}>#{e.rank}</span>
+                      <span>{e.identity.label}</span>
+                      <span className="oi-meta" style={{ marginLeft: 'auto' }}>{e.score} pts</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
+                <span className="oi-meta">
+                  <strong style={{ color: 'var(--oi-text-primary)' }}>{standing.contributionSummary.qualifyingLast30d}</strong>
+                  {' '}qualifying contributions · 30d
+                </span>
+                {standing.contributionSummary.byStatus.map((s) => (
+                  <span key={s.status} className="oi-meta">
+                    <strong style={{ color: 'var(--oi-text-primary)' }}>{s.count}</strong> {s.status.toLowerCase()}
+                  </span>
+                ))}
+              </div>
+              {standing.milestones.filter((m) => m.achievedAt).length > 0 ? (
+                <div style={{ display: 'grid', gap: 3 }}>
+                  <span className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>MILESTONES REACHED</span>
+                  {standing.milestones.filter((m) => m.achievedAt).map((m) => (
+                    <span key={m.key} className="oi-meta">
+                      ✓ {m.name} — {fmtD(m.achievedAt!)}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <Link href="/archive" className="oi-meta" style={{ color: 'var(--oi-accent)' }}>
+                Open the full civic archive →
+              </Link>
+            </section>
+          ) : null}
 
           {/* Live recall petitions */}
           {data.petitions.length > 0 ? (

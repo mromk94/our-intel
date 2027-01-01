@@ -31,12 +31,12 @@ function makePrisma(over: Record<string, unknown> = {}) {
 const svc = (p: any, deps: Record<string, unknown> = {}) =>
   new ArchiveService(
     p,
-    deps.leaderboards ?? ({ board: jest.fn(async () => ({ entries: [] })) } as never),
-    deps.champions ?? ({ board: jest.fn(async () => []) } as never),
-    deps.campaigns ?? ({ archive: jest.fn(async () => []) } as never),
-    deps.badges ?? ({ holders: jest.fn(async () => ({ holders: [] })) } as never),
-    deps.heritage ?? ({ spotlights: jest.fn(async () => []) } as never),
-    deps.rewards ?? ({
+    (deps.leaderboards ?? { board: jest.fn(async () => ({ entries: [] })) }) as never,
+    (deps.champions ?? { board: jest.fn(async () => []) }) as never,
+    (deps.campaigns ?? { archive: jest.fn(async () => []) }) as never,
+    (deps.badges ?? { holders: jest.fn(async () => ({ holders: [] })) }) as never,
+    (deps.heritage ?? { spotlights: jest.fn(async () => []) }) as never,
+    (deps.rewards ?? {
       listRules: jest.fn(async () => ({
         rules: [{
           eventType: 'REPORT_SUBMITTED', baseReward: 5,
@@ -46,7 +46,7 @@ const svc = (p: any, deps: Record<string, unknown> = {}) =>
         }],
         scopedOverrides: [],
       })),
-    } as never),
+    }) as never,
   );
 
 describe('ArchiveService — jurisdictions', () => {
@@ -99,7 +99,7 @@ describe('ArchiveService — milestones', () => {
     const res = await svc(prisma).milestones();
     expect(res[0].achievedAt).toBe(achieved);
     expect(res[0].progress).toBe(104);
-    expect(res[0].programme.name).toBe('Roots Collection');
+    expect(res[0].programme?.name).toBe('Roots Collection');
   });
 });
 
@@ -123,6 +123,53 @@ describe('ArchiveService — delegation = consistency', () => {
     expect(archive).toHaveBeenCalled();
     await s.badgeHolders('community-champion');
     expect(holders).toHaveBeenCalledWith('community-champion');
+  });
+});
+
+describe('ArchiveService — community (jurisdiction summary)', () => {
+  it('resolves the enclosing country for nested scopes + returns aggregates only', async () => {
+    const board = jest.fn(async () => ({ entries: [{ rank: 1 }], snapshotAt: new Date() }));
+    const prisma = makePrisma({
+      milestones: [{
+        key: 'm', name: 'M', scope: 'COUNTRY', threshold: 10, progress: 12,
+        achievedAt: new Date('2027-01-01'),
+      }],
+    }) as any;
+    prisma.administrativeArea = { findUnique: jest.fn(async () => ({ countryId: 'c-ng' })) };
+    prisma.civicContribution = {
+      groupBy: jest.fn(async () => [{ status: 'EVALUATED', _count: { _all: 9 } }]),
+      count: jest.fn(async () => 4),
+    };
+    const res = await svc(prisma, { leaderboards: { board } })
+      .community('ADMIN_AREA', 'aa-1');
+    expect(res.countryId).toBe('c-ng');
+    // milestones filtered GLOBAL-or-this-country via the resolved id
+    const mWhere = prisma.communityMilestone.findMany.mock.calls[0][0].where as any;
+    expect(mWhere.OR[1]).toEqual({ scope: 'COUNTRY', countryId: 'c-ng' });
+    // contribution summary is pure aggregate — no individual rows exist
+    expect(res.contributionSummary.qualifyingLast30d).toBe(4);
+    expect(res.contributionSummary.byStatus).toEqual([{ status: 'EVALUATED', count: 9 }]);
+    expect(JSON.stringify(res.contributionSummary)).not.toContain('userId');
+    // board delegated with the jurisdiction scope, 5-row preview
+    expect(board).toHaveBeenCalledWith(expect.objectContaining({
+      scope: 'ADMIN_AREA', scopeId: 'aa-1', pageSize: 5,
+    }));
+    expect(res.topContributors).toEqual([{ rank: 1 }]);
+  });
+
+  it('degrades gracefully when boards/champions are private or absent', async () => {
+    const prisma = makePrisma() as any;
+    prisma.country = { findUnique: jest.fn(async () => null) };
+    prisma.civicContribution = {
+      groupBy: jest.fn(async () => []), count: jest.fn(async () => 0),
+    };
+    const res = await svc(prisma, {
+      champions: { board: jest.fn(async () => { throw new Error('private'); }) },
+      leaderboards: { board: jest.fn(async () => { throw new Error('private'); }) },
+    }).community('COUNTRY', 'c-1');
+    expect(res.champions).toBeNull();
+    expect(res.topContributors).toBeNull();
+    expect(res.contributionSummary.byStatus).toEqual([]);
   });
 });
 

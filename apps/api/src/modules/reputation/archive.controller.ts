@@ -50,6 +50,18 @@ export class ArchiveController {
   }
 
   @Public()
+  @Get('community')
+  @ApiOperation({
+    summary:
+      'A jurisdiction\'s community standing — champions, board preview, ' +
+      'milestones + aggregate contribution summary (public-safe counts only)',
+  })
+  community(@Query('scope') scope: LeaderboardScope, @Query('scopeId') scopeId: string) {
+    if (!scope || !scopeId) throw new BadRequestException('scope and scopeId are required');
+    return this.archive.community(scope, scopeId);
+  }
+
+  @Public()
   @Get('ranks')
   @ApiOperation({ summary: 'Civic rank catalogue + aggregate distribution — no individual rows' })
   ranks() {

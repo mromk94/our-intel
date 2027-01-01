@@ -712,6 +712,42 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > distribution bars, seasonal winners, milestone record, heritage
 > spotlights, badge holder drill-down, and the full transparency
 > section — + rail nav entry.
+>
+> **P16 shipped** — platform integration audit + report. The reward
+> engine was already wired at the write paths from P02–P12; this
+> prompt verified the full surface and closed the remaining gaps.
+>
+> **Connected subsystems (verified):**
+> | Surface | Wiring |
+> |---|---|
+> | Report submission | `intel.service` publish → `REPORT_SUBMITTED`, `contrib:` idempotency key = report id |
+> | Validation | `verification.decide` → `REPORT_VALIDATED` (author) + `VALIDATION_CONFIRMED` (verifier, author≠validator guard — spec-pinned) + reciprocal-ring flag |
+> | Corroboration | `verification` (first independent confirm) + `interactions` repost milestone → `REPORT_CORROBORATED`, source-keyed once-only |
+> | Correction | `intel.service` (2 sites) → `CORRECTION_ACCEPTED` |
+> | Rejection | no reward path exists — spec + grep-verified |
+> | Evidence | `evidence.service` → `COMMUNITY_CONTRIBUTION`, row-keyed |
+> | Idempotency | `civic_contributions.idempotencyKey` UNIQUE + P2002 → `{awarded:false}` + `earn:{id}` unique txn key — retries, dup delivery, resubmission, concurrent calls can never double-post |
+> | Profiles | `/users/:handle/civic` + `CivicIdentity` card + hero emblem (P09) |
+> | Community page | **P16: `/reputation/archive/community` — jurisdiction standing** (champions, top-5 board preview, milestones, aggregate contribution summary) on `/community` |
+> | Search/discovery | **P16: people results now carry the public rank emblem** (`rank.{key,name,icon,accent}`) |
+> | Notifications | outbox → relay → user notifications (points, milestones, placements, badges, ranks, distinctions, campaigns, heritage, integrity, appeals) |
+> | Moderation | moderation acts record onto the reputation event ledger; integrity review is the reputation fraud queue — reputation never substitutes for moderation/verification |
+> | Governance | untouched — sheriffs/electoral/diplomatic/commissions use separate models + roles |
+> | Public archive | `/reputation/archive/*` + `/archive` (P15) |
+> | Admin console | `/admin/reputation/*` + `/reputation` (P14) |
+>
+> **Non-goals verified**: no staff-role enum changes, no electoral
+> admin permission changes, no sheriff commission changes, no
+> diplomat privilege changes, no moderation restriction changes;
+> no duplicate reporting/notification/geography systems — writes
+> share `common/ledger`, notifications share `outbox`, geo uses
+> the existing jurisdiction FKs.
+>
+> **Known gaps (honest):** `/champions` page predates the archive
+> endpoints (works, could migrate to `archive/champions`);
+> `REPORT_VALIDATED` requires the verification pipeline — reports
+> validated outside it don't price; locality-scoped boards need
+> enough qualifying volume to compute.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -730,6 +766,7 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **12+** ✅ | Integrity engine: 6 configurable detectors → deduped advisory flags, weighted risk rollup (CLEAR→RESTRICTED) + deferred-award holds with auto-release, human-confirmed violations with compensating reversals + trust/rank recalc, appeal loop restoring via compensating entries, admin review surface + `/integrity` member page. | 02,04 |
 | **13** ✅ | Admin console in `apps/admin`: overview/transactions/audit/analytics/visibility read surface, `leaderboard:periods` config, enforced public-visibility gates, PLATFORM-tier corrections + settings, `/reputation` 13-section console. | 04,12 |
 | **14** ✅ | Public recognition archive: `@Public() /reputation/archive/*` (champions, boards, rank distribution, milestones, seasonal winners, heritage, badge holders, explained), delegation-based consistency, `/archive` page + transparency section. | 05–12 |
+| **15** ✅ | Platform integration: verified all lifecycle write paths + idempotency + non-goals; `archive/community` jurisdiction standing endpoint; `/community` standing section; rank emblem in search people results; integration report. | all |
 | **14+** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
 | **15** | Security audit + production gate + monitoring + deployment doc | all |
 
