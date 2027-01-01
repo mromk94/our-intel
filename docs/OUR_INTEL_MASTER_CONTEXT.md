@@ -1657,3 +1657,41 @@ clear, confident copy — never praise/gamification on sensitive events.
   polished (icon + tonal retry).
 - **Verified** — 170/170 api tests, api+web tsc, flutter analyze clean;
   CDP shots qc5-{profile,clips,around,collections,incidents,help}.png.
+
+## QC round 6 — evidence submission, misclick guards, clips overhaul
+- **Evidence public view** — `IntelEvidence.allowPublicView` (default true)
+  gates visibility: non-author viewers only see `allowPublicView` items in
+  `GET /v1/intel/:id` and `/v1/evidence/reports/:id`; submitters + staff
+  always see their own (`mine` flag + `publicView` in the safe payload —
+  `submitterId` no longer leaks).
+- **Evidence upload** — new `POST /v1/evidence/reports/:id/sign` (any
+  signed-in member, rate-limited, validates mime/bytes via media-policy)
+  issues a presigned PUT + `storageKey`/`publicUrl`; `submit` accepts
+  provenance fields + `allowPublicView`. Web `EvidenceDialog` (file pick,
+  note, "Allow the public to view" consent checkbox, image optimize +
+  sha256) and a mobile `_EvidenceSheet` (file_picker → sign → PUT →
+  submit) both ride it.
+- **Evidence display** — web intel detail renders an `.oi-ev` tile grid
+  (image thumbs, kind icons, Reviewed/Pending + Private chips) with a
+  lightbox `Modal` for playback; mobile renders an "Evidence trail"
+  horizontal rail + fullscreen viewer (image zoom, inline video/audio
+  via video_player).
+- **Misclick guard** — confirm + upvote now arm on first tap (label →
+  "Tap again to …", accent outline) and only commit on a second tap
+  within ~3s. Web intel detail, mobile intel detail, and the mobile
+  clip rail ("Sure?") all share the pattern.
+- **QuickActions fab** hidden on `/clips` (it covered the clip rail).
+- **ClipSlide overhaul (web)** — action rail rebuilt (glass `.clip-act`
+  buttons, count labels, on-states, IFlag → shared `ReportDialog`
+  replaces `window.prompt`), author row with avatar + display name +
+  verified check + `oi-badge` verification pill, title/description, geo
+  + category pills (flag emoji, `--oi-cat-*` color), clock/views/
+  confirmations foot row, **CC captions toggle** (textTracks mode),
+  comments sheet redesigned (avatars, profile links, relTime, styled
+  composer), responsive breakpoints at 640px/900px.
+- **Clips infinite scroll** — web + mobile: cursor pages prefetch near
+  the rail tail; on exhaustion the feed loops seamlessly onto the newest
+  page (last clip → most recent), with an in-flight fetch guard.
+- **Verified** — 170/170 api tests, api+web tsc, flutter analyze clean;
+  live curl e2e (sign → PUT → submit; anonymous sees only public items,
+  owner sees both w/ `publicView:false`); CDP shots qc6-*.png.

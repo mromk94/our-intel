@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../lib/api';
-import { IBookmark, ICheck, IMessages, IPause, IPlay, IShare, IVolume, IVolumeOff, IX } from './icons';
+import { flagEmoji, relTime } from '../lib/intel';
+import { ReportDialog } from './report-dialog';
+import {
+  IBookmark, ICheck, ICheckCircle, IClock, IFlag, IMessages, IPause,
+  IPlay, IShare, ITrends, IVolume, IVolumeOff, IX,
+} from './icons';
 
 export interface StreamInfo {
   url: string;
@@ -31,25 +36,32 @@ export interface Clip {
   _count: { comments: number; confirmations: number };
 }
 
-interface Comment { id: string; body: string; createdAt: string; author?: { handle: string } | null }
+interface Comment {
+  id: string;
+  body: string;
+  createdAt: string;
+  author?: { handle: string; profile?: { displayName: string | null; avatarUrl: string | null } | null } | null;
+}
 
-export const VERIFY_STYLE: Record<string, { label: string; color: string }> = {
-  VERIFIED: { label: 'Verified', color: '#34d399' },
-  CORROBORATED: { label: 'Corroborated', color: '#60a5fa' },
-  UNVERIFIED: { label: 'Unverified', color: '#9ca3af' },
-  DISPUTED: { label: 'Disputed', color: '#fbbf24' },
-  FALSE_OR_RETRACTED: { label: 'False/Retracted', color: '#f87171' },
+const VERIFY_BADGE: Record<string, { label: string; cls: string }> = {
+  VERIFIED: { label: 'Verified', cls: 'oi-badge--verified' },
+  CORROBORATED: { label: 'Corroborated', cls: 'oi-badge--corroborated' },
+  UNVERIFIED: { label: 'Unverified', cls: 'oi-badge--unverified' },
+  DISPUTED: { label: 'Disputed', cls: 'oi-badge--disputed' },
+  FALSE_OR_RETRACTED: { label: 'False/Retracted', cls: 'oi-badge--false' },
 };
 
 export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Clip; active: boolean; autoplay?: boolean; onView: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [ccOn, setCcOn] = useState(true);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<Comment[]>([]);
   const [commentDraft, setCommentDraft] = useState('');
   const [bookmarked, setBookmarked] = useState(false);
   const [shared, setShared] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const viewed = useRef(false);
   const watchStart = useRef(0);
 
@@ -75,6 +87,12 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
       }
     }
   }, [active, autoplay, onView, clip.id]);
+
+  // Caption track follows the CC toggle.
+  useEffect(() => {
+    const track = videoRef.current?.textTracks?.[0];
+    if (track) track.mode = ccOn ? 'showing' : 'hidden';
+  }, [ccOn, clip.id]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -110,14 +128,12 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
     setTimeout(() => setShared(false), 1500);
   };
 
-  const reportContent = async (reason: string) => {
-    await api.post(`/v1/intel/${clip.id}/report`, { reason });
-  };
-
-  const ver = VERIFY_STYLE[clip.verificationStatus] ?? VERIFY_STYLE.UNVERIFIED;
+  const ver = VERIFY_BADGE[clip.verificationStatus] ?? VERIFY_BADGE.UNVERIFIED;
   const rendition = clip.stream?.renditions.length
     ? [...clip.stream.renditions].sort((a, b) => b.height - a.height)[0]
     : null;
+  const authorName = clip.author?.profile?.displayName || clip.author?.handle;
+  const catColor = clip.category ? `var(--oi-cat-${clip.category.key}, var(--oi-cat-general))` : undefined;
 
   return (
     <section className="clip-slide" aria-label={clip.title ?? clip.publicRef}>
@@ -133,7 +149,7 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
           onClick={togglePlay}
         >
           {clip.stream.captions ? (
-            <track kind="captions" src={clip.stream.captions} label="Captions" default />
+            <track kind="captions" src={clip.stream.captions} label="Captions" />
           ) : null}
         </video>
       ) : (
@@ -146,42 +162,74 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
 
       {/* Right action rail */}
       <div className="clip-actions">
-        <button onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>{playing ? <IPause size={18} /> : <IPlay size={18} />}</button>
-        <button onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <IVolumeOff size={18} /> : <IVolume size={18} />}</button>
-        <button onClick={openComments} aria-label="Comments"><IMessages size={16} /> {clip._count.comments}</button>
-        <button onClick={toggleBookmark} aria-label="Bookmark" style={{ opacity: bookmarked ? 1 : 0.65 }}>
-          <IBookmark size={16} style={bookmarked ? { fill: 'currentColor' } : undefined} />
+        <button className="clip-act" onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
+          {playing ? <IPause size={20} /> : <IPlay size={20} />}
         </button>
-        <button onClick={share} aria-label="Share">{shared ? <ICheck size={16} /> : <IShare size={16} />}</button>
+        <button className="clip-act" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute' : 'Mute'} aria-pressed={!muted}>
+          {muted ? <IVolumeOff size={18} /> : <IVolume size={18} />}
+        </button>
+        {clip.stream?.captions ? (
+          <button
+            className={`clip-act${ccOn ? ' clip-act--on' : ''}`}
+            onClick={() => setCcOn((c) => !c)}
+            aria-label={ccOn ? 'Hide captions' : 'Show captions'}
+            aria-pressed={ccOn}
+          >
+            <span className="clip-act__cc">CC</span>
+          </button>
+        ) : null}
+        <button className="clip-act" onClick={openComments} aria-label={`${clip._count.comments} comments`}>
+          <IMessages size={18} />
+          <span className="clip-act__n">{clip._count.comments}</span>
+        </button>
         <button
-          onClick={() => {
-            const choice = window.prompt('Report this video:\n1 = False information\n2 = Harassment\n3 = Violence\n4 = Dangerous content\n5 = Copyright\n6 = Privacy');
-            const map: Record<string, string> = {
-              '1': 'FALSE_INFORMATION', '2': 'HARASSMENT', '3': 'VIOLENCE',
-              '4': 'DANGEROUS_CONTENT', '5': 'COPYRIGHT', '6': 'PRIVACY',
-            };
-            if (choice && map[choice]) void reportContent(map[choice]);
-          }}
-          aria-label="Report"
-        >⚑</button>
+          className={`clip-act${bookmarked ? ' clip-act--on' : ''}`}
+          onClick={toggleBookmark}
+          aria-label={bookmarked ? 'Remove bookmark' : 'Bookmark'}
+          aria-pressed={bookmarked}
+        >
+          <IBookmark size={18} style={bookmarked ? { fill: 'currentColor' } : undefined} />
+        </button>
+        <button className="clip-act" onClick={share} aria-label="Share">
+          {shared ? <ICheck size={18} /> : <IShare size={18} />}
+        </button>
+        <button className="clip-act clip-act--danger" onClick={() => setReportOpen(true)} aria-label="Report this clip">
+          <IFlag size={16} />
+        </button>
       </div>
 
       {/* Bottom metadata */}
       <div className="clip-meta">
         <div className="clip-creator">
           {clip.author ? (
-            <Link href={`/u/${clip.author.handle}`}>@{clip.author.handle}</Link>
+            <Link className="clip-author" href={`/u/${clip.author.handle}`}>
+              <span className="oi-avatar clip-avatar" aria-hidden="true">
+                {clip.author.profile?.avatarUrl
+                  ? <img src={clip.author.profile.avatarUrl} alt="" />
+                  : (authorName ?? 'A')[0]?.toUpperCase()}
+              </span>
+              <span className="clip-author__name">
+                {authorName}
+                {clip.author.profile?.isVerified ? <ICheckCircle size={13} /> : null}
+              </span>
+              <span className="clip-author__handle">@{clip.author.handle}</span>
+            </Link>
           ) : (
             <span className="clip-anon">Anonymous correspondent</span>
           )}
-          <span className="clip-ver" style={{ color: ver.color }}>● {ver.label}</span>
+          <span className={`oi-badge ${ver.cls}`}>{ver.label}</span>
         </div>
+        {clip.title ? <p className="clip-title">{clip.title}</p> : null}
         <p className="clip-desc">{clip.description}</p>
         <div className="clip-tags">
-          {clip.country ? <span>{clip.country.name}</span> : null}
+          {clip.country ? <span>{flagEmoji(clip.country.iso2)} {clip.country.name}</span> : null}
           {clip.locality ? <span>{clip.locality.name}</span> : null}
-          {clip.category ? <span>{clip.category.label}</span> : null}
-          <span>{clip.viewCount} views</span>
+          {clip.category ? <span style={{ color: catColor }}>{clip.category.label}</span> : null}
+        </div>
+        <div className="clip-foot">
+          <span><IClock size={12} /> {clip.publishedAt ? relTime(clip.publishedAt) : 'just now'}</span>
+          <span><ITrends size={12} /> {clip.viewCount.toLocaleString()} views</span>
+          <span><ICheckCircle size={12} /> {clip._count.confirmations} confirmed</span>
         </div>
         {clip.linkedReport ? (
           <Link className="clip-linked" href={`/intel/${clip.linkedReport.publicRef}`}>
@@ -191,17 +239,34 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
         ) : null}
       </div>
 
-      {/* Comments drawer */}
+      {/* Comments sheet */}
       {commentsOpen && (
-        <div className="clip-comments">
+        <div className="clip-comments" role="dialog" aria-label="Comments">
           <header>
-            <strong>Comments</strong>
-            <button onClick={() => setCommentsOpen(false)} aria-label="Close"><IX size={14} /></button>
+            <strong>Comments · {clip._count.comments}</strong>
+            <button onClick={() => setCommentsOpen(false)} aria-label="Close comments"><IX size={14} /></button>
           </header>
           <div className="clip-comments-list">
-            {comments.length === 0 ? <p className="clip-dim">No comments yet.</p> : null}
+            {comments.length === 0 ? <p className="clip-dim">No comments yet — share what you saw.</p> : null}
             {comments.map((c) => (
-              <p key={c.id}><b>@{c.author?.handle ?? 'anon'}</b> {c.body}</p>
+              <div className="clip-c" key={c.id}>
+                <span className="oi-avatar clip-avatar clip-avatar--xs" aria-hidden="true">
+                  {c.author?.profile?.avatarUrl
+                    ? <img src={c.author.profile.avatarUrl} alt="" />
+                    : (c.author?.profile?.displayName ?? c.author?.handle ?? 'A')[0]?.toUpperCase()}
+                </span>
+                <div className="clip-c__body">
+                  <p className="clip-c__head">
+                    {c.author ? (
+                      <Link href={`/u/${c.author.handle}`}>{c.author.profile?.displayName ?? `@${c.author.handle}`}</Link>
+                    ) : (
+                      <span>Anonymous</span>
+                    )}
+                    <time>{relTime(c.createdAt)}</time>
+                  </p>
+                  <p className="clip-c__text">{c.body}</p>
+                </div>
+              </div>
             ))}
           </div>
           <footer>
@@ -211,10 +276,17 @@ export function ClipSlide({ clip, active, autoplay = true, onView }: { clip: Cli
               placeholder="Add a comment…"
               onKeyDown={(e) => { if (e.key === 'Enter') void postComment(); }}
             />
-            <button onClick={() => void postComment()}>Post</button>
+            <button onClick={() => void postComment()} disabled={!commentDraft.trim()}>Post</button>
           </footer>
         </div>
       )}
+
+      <ReportDialog
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        path={`/v1/intel/${clip.id}/report`}
+        subject={clip.title ?? `Clip ${clip.publicRef}`}
+      />
     </section>
   );
 }

@@ -97,6 +97,30 @@ function xhrPut(
   });
 }
 
+/**
+ * Single presigned PUT — used by evidence uploads, which don't need the
+ * report-scoped multipart session machinery.
+ */
+export async function putSignedBlob(
+  url: string,
+  headers: Record<string, string>,
+  body: Blob,
+): Promise<{ ok: boolean }> {
+  try {
+    const res = await fetch(url, { method: 'PUT', headers, body });
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** SHA-256 hex of a blob — provenance/duplicate detection on the server. */
+export async function sha256Hex(body: Blob): Promise<string> {
+  const buf = await body.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 // ── Public entry point ─────────────────────────────────────────────────────
 
 export function uploadMedia(

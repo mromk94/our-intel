@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
 
 import '../app/api.dart';
 import '../app/offline.dart';
@@ -33,11 +36,36 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
   String? _error;
   int? _staleAt;
 
+  /// Misclick guard — confirm and upvote arm on first tap and only commit on
+  /// a deliberate second tap inside a short window; anything else disarms.
+  String? _armed; // 'confirm' | 'upvote'
+  Timer? _armTimer;
+
+  void _armOr(String act, VoidCallback run) {
+    if (_armed == act) {
+      _armTimer?.cancel();
+      setState(() => _armed = null);
+      run();
+      return;
+    }
+    _armTimer?.cancel();
+    setState(() => _armed = act);
+    _armTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _armed = null);
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     UserPrefs.instance.markExplored('verification');
     _load();
+  }
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -280,6 +308,9 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     final author = r['author'] as Map?;
     final counts = r['_count'] as Map? ?? {};
     final media = (r['media'] as List?) ?? [];
+    final evidence = ((r['evidence'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
     final viewer = (r['viewer'] as Map?) ?? {};
     final confirmed = viewer['confirmed'] == true;
 
@@ -365,6 +396,20 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
             else
               Text('🎬 Media attached (${m['kind']})', style: AppTypography.meta),
           ],
+          if (evidence.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s5),
+            Text('Evidence trail', style: AppTypography.titleSection),
+            const SizedBox(height: AppSpacing.s3),
+            SizedBox(
+              height: 110,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: evidence.length,
+                separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.s3),
+                itemBuilder: (_, i) => _EvidenceTile(ev: evidence[i], rel: _rel),
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.s6),
           const OiHint(
             id: 'intel-confirm',
@@ -374,10 +419,19 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: signedIn && !confirmed ? () => _act('confirm') : null,
+                  onPressed: signedIn && !confirmed
+                      ? () => _armOr('confirm', () => _act('confirm'))
+                      : null,
                   icon: Icon(confirmed ? Icons.check_circle : Icons.check_circle_outline, size: 18),
-                  label: Text(confirmed ? 'Confirmed' : 'Confirm what you saw'),
-                  style: ElevatedButton.styleFrom(backgroundColor: confirmed ? scheme.secondary : null),
+                  label: Text(_armed == 'confirm'
+                      ? 'Tap again to confirm'
+                      : confirmed ? 'Confirmed' : 'Confirm what you saw'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: confirmed ? scheme.secondary : null,
+                    side: _armed == 'confirm'
+                        ? BorderSide(color: scheme.primary, width: 2)
+                        : null,
+                  ),
                 ),
               ),
               const SizedBox(width: AppSpacing.s3),
@@ -392,12 +446,15 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
           Row(
             children: [
               TextButton.icon(
-                onPressed: signedIn ? () => _act('react') : null,
+                onPressed: signedIn ? () => _armOr('upvote', () => _act('react')) : null,
                 icon: Icon(
                     (viewer['reactions'] as List? ?? []).contains('UPVOTE')
                         ? Icons.thumb_up : Icons.thumb_up_outlined,
                     size: 16),
-                label: const Text('Upvote'),
+                label: Text(_armed == 'upvote' ? 'Tap again to upvote' : 'Upvote'),
+                style: _armed == 'upvote'
+                    ? TextButton.styleFrom(foregroundColor: scheme.primary)
+                    : null,
               ),
               TextButton.icon(
                 onPressed: signedIn ? () => _act('repost') : null,
@@ -451,30 +508,430 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
   void _showEvidenceSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.s6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Add supporting evidence', style: AppTypography.titleSection),
-              const SizedBox(height: AppSpacing.s4),
-              Text(
-                'Attach a photo, video, or audio that supports this report. '
-                'Your submission becomes part of the evidence trail.',
-                style: AppTypography.bodySmall
-                    .copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: AppSpacing.s5),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.add_a_photo_outlined),
-                label: const Text('Attach media'),
-              ),
-            ],
-          ),
+      isScrollControlled: true,
+      builder: (ctx) => _EvidenceSheet(
+        reportId: widget.intelId,
+        onDone: () {
+          Navigator.of(ctx).pop();
+          _load(); // refresh so the new item lands in the trail
+        },
+      ),
+    );
+  }
+}
+
+String? _evidenceMime(PlatformFile f) {
+  final ext = f.extension?.toLowerCase();
+  const byExt = {
+    'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+    'webp': 'image/webp', 'gif': 'image/gif', 'heic': 'image/heic',
+    'mp4': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm',
+    'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'aac': 'audio/aac',
+    'ogg': 'audio/ogg', 'wav': 'audio/wav',
+  };
+  return byExt[ext];
+}
+
+/// Evidence tile — thumbnail for images, kind icon otherwise; status chip on
+/// top, "private" chip when the uploader kept it out of public view.
+class _EvidenceTile extends StatelessWidget {
+  const _EvidenceTile({required this.ev, required this.rel});
+  final Map<String, dynamic> ev;
+  final String Function(String?) rel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final kind = ev['kind'] as String? ?? 'IMAGE';
+    final url = ev['url'] as String? ?? '';
+    final accepted = ev['status'] == 'ACCEPTED';
+    final private = ev['publicView'] == false;
+
+    final inner = kind == 'IMAGE'
+        ? Image.network(url, fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined))
+        : Center(
+            child: Icon(
+              kind == 'VIDEO' ? Icons.play_circle_outline : Icons.graphic_eq,
+              size: 34, color: scheme.onSurfaceVariant,
+            ),
+          );
+
+    return GestureDetector(
+      onTap: () => _EvidenceViewer.open(context, ev, rel),
+      child: Container(
+        width: 148,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+          border: Border.all(color: scheme.outlineVariant),
         ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            inner,
+            Positioned(
+              top: 6, left: 6,
+              child: _EvChip(
+                icon: accepted ? Icons.verified_outlined : Icons.schedule,
+                label: accepted ? 'Reviewed' : 'Pending',
+                color: accepted ? scheme.primary : null,
+              ),
+            ),
+            if (private)
+              const Positioned(
+                bottom: 6, left: 6,
+                child: _EvChip(icon: Icons.lock_outline, label: 'Private'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EvChip extends StatelessWidget {
+  const _EvChip({required this.icon, required this.label, this.color});
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = color ?? Colors.white;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: .55),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 10, color: fg),
+        const SizedBox(width: 3),
+        Text(label, style: TextStyle(color: fg, fontSize: 9.5, fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+}
+
+/// Full-screen evidence viewer — image zoom, inline video/audio playback.
+class _EvidenceViewer extends StatelessWidget {
+  const _EvidenceViewer({required this.ev, required this.rel});
+  final Map<String, dynamic> ev;
+  final String Function(String?) rel;
+
+  static void open(BuildContext context, Map<String, dynamic> ev, String Function(String?) rel) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: _EvidenceViewer(ev: ev, rel: rel),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = ev['kind'] as String? ?? 'IMAGE';
+    final url = ev['url'] as String? ?? '';
+    final note = ev['note'] as String?;
+    return SafeArea(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: switch (kind) {
+              'IMAGE' => InteractiveViewer(
+                  maxScale: 5,
+                  child: Image.network(url, fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48)),
+                ),
+              'VIDEO' => _EvidencePlayer(url: url),
+              'AUDIO' => _EvidencePlayer(url: url, audioOnly: true),
+              _ => const Icon(Icons.insert_drive_file_outlined, color: Colors.white54, size: 48),
+            },
+          ),
+          Positioned(
+            top: 8, right: 8,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+          Positioned(
+            left: 16, right: 16, bottom: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (note != null && note.isNotEmpty)
+                  Text(note, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                const SizedBox(height: 4),
+                Text(
+                  '${ev['status'] == 'ACCEPTED' ? 'Reviewed by the verification team' : 'Under review'} · ${rel(ev['createdAt'] as String?)}'
+                  '${ev['publicView'] == false ? ' · visible only to you and reviewers' : ''}',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Minimal inline player for evidence video/audio (video_player dep already
+/// powers clips — audio files play through it fine).
+class _EvidencePlayer extends StatefulWidget {
+  const _EvidencePlayer({required this.url, this.audioOnly = false});
+  final String url;
+  final bool audioOnly;
+
+  @override
+  State<_EvidencePlayer> createState() => _EvidencePlayerState();
+}
+
+class _EvidencePlayerState extends State<_EvidencePlayer> {
+  late final VideoPlayerController _c;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _c.initialize().then((_) {
+      if (!mounted) return;
+      setState(() => _ready = true);
+      _c.play();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return const CircularProgressIndicator();
+    }
+    final toggle = IconButton(
+      iconSize: 36,
+      color: Colors.white,
+      icon: Icon(_c.value.isPlaying ? Icons.pause_circle : Icons.play_circle),
+      onPressed: () => setState(() => _c.value.isPlaying ? _c.pause() : _c.play()),
+    );
+    if (widget.audioOnly) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.graphic_eq, color: Colors.white70, size: 56),
+        toggle,
+        SizedBox(
+          width: 280,
+          child: VideoProgressIndicator(_c, allowScrubbing: true),
+        ),
+      ]);
+    }
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      AspectRatio(aspectRatio: _c.value.aspectRatio, child: VideoPlayer(_c)),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        toggle,
+        SizedBox(width: 200, child: VideoProgressIndicator(_c, allowScrubbing: true)),
+      ]),
+    ]);
+  }
+}
+
+/// Evidence submit sheet — pick a file, optional note, public-view consent,
+/// then presigned PUT + submit through the evidence endpoints.
+class _EvidenceSheet extends StatefulWidget {
+  const _EvidenceSheet({required this.reportId, required this.onDone});
+  final String reportId;
+  final VoidCallback onDone;
+
+  @override
+  State<_EvidenceSheet> createState() => _EvidenceSheetState();
+}
+
+class _EvidenceSheetState extends State<_EvidenceSheet> {
+  PlatformFile? _file;
+  final _note = TextEditingController();
+  bool _allowPublic = true;
+  bool _busy = false;
+  String _stage = '';
+  String? _error;
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    final picked = await FilePicker.pickFiles(type: FileType.media, withData: true);
+    if (picked == null || picked.files.isEmpty) return;
+    setState(() {
+      _file = picked.files.first;
+      _error = null;
+    });
+  }
+
+  Future<void> _submit() async {
+    final f = _file;
+    if (f == null || _busy) return;
+    final mime = _evidenceMime(f);
+    if (mime == null || f.bytes == null) {
+      return setState(() => _error = 'Unsupported file type — pick a photo, video or audio file.');
+    }
+    final kind = mime.startsWith('image/')
+        ? 'IMAGE'
+        : mime.startsWith('video/')
+            ? 'VIDEO'
+            : 'AUDIO';
+    setState(() {
+      _busy = true;
+      _error = null;
+      _stage = 'Preparing upload…';
+    });
+
+    final sign = await AuthState.instance.call(
+      'POST', '/v1/evidence/reports/${widget.reportId}/sign',
+      body: {'kind': kind, 'contentType': mime, 'byteSize': f.size},
+    );
+    if (!sign.ok) {
+      return setState(() {
+        _busy = false;
+        _error = sign.error ?? 'Could not prepare the upload';
+      });
+    }
+    setState(() => _stage = 'Uploading…');
+    final put = await http.put(
+      Uri.parse(sign.data?['url'] as String),
+      headers: Map<String, String>.from(sign.data?['headers'] as Map? ?? {}),
+      body: f.bytes,
+    );
+    if (put.statusCode >= 400) {
+      return setState(() {
+        _busy = false;
+        _error = 'Upload failed (${put.statusCode}) — try again';
+      });
+    }
+    setState(() => _stage = 'Filing evidence…');
+    final res = await AuthState.instance.call(
+      'POST', '/v1/evidence/reports/${widget.reportId}',
+      body: {
+        'kind': kind,
+        'url': sign.data?['publicUrl'],
+        'storageKey': sign.data?['storageKey'],
+        'mimeType': mime,
+        'byteSize': f.size,
+        if (_note.text.trim().isNotEmpty) 'note': _note.text.trim(),
+        'allowPublicView': _allowPublic,
+      },
+    );
+    if (!mounted) return;
+    if (!res.ok) {
+      return setState(() {
+        _busy = false;
+        _error = res.error ?? 'Evidence could not be filed';
+      });
+    }
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Evidence filed — it joins the review trail.'),
+      behavior: SnackBarBehavior.floating,
+      duration: Duration(seconds: 2),
+    ));
+    widget.onDone();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: AppSpacing.s6, right: AppSpacing.s6,
+        top: AppSpacing.s6,
+        bottom: AppSpacing.s6 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Add supporting evidence', style: AppTypography.titleSection),
+          const SizedBox(height: AppSpacing.s3),
+          Text(
+            'Attach a photo, video, or audio that supports this report. '
+            'Your submission becomes part of the evidence trail.',
+            style: AppTypography.bodySmall
+                .copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: AppSpacing.s4),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _pick,
+            icon: Icon(_file == null ? Icons.add_photo_alternate_outlined : Icons.check_circle_outline),
+            label: Text(_file == null ? 'Choose media' : _file!.name,
+                overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(height: AppSpacing.s4),
+          TextField(
+            controller: _note,
+            enabled: !_busy,
+            maxLength: 500,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              hintText: 'What does it show? (optional)',
+              counterText: '',
+            ),
+          ),
+          InkWell(
+            onTap: _busy ? null : () => setState(() => _allowPublic = !_allowPublic),
+            borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.s2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Checkbox(
+                    value: _allowPublic,
+                    onChanged: _busy ? null : (v) => setState(() => _allowPublic = v ?? true),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Allow the public to view this evidence',
+                            style: AppTypography.bodySmall.copyWith(fontWeight: FontWeight.w600)),
+                        Text(
+                          'Untick to keep it visible only to you and our reviewers.',
+                          style: AppTypography.meta
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppSpacing.s3),
+            Text(_error!, style: AppTypography.bodySmall.copyWith(color: scheme.error)),
+          ],
+          const SizedBox(height: AppSpacing.s5),
+          ElevatedButton.icon(
+            onPressed: _file != null && !_busy ? _submit : null,
+            icon: _busy
+                ? const SizedBox(
+                    width: 16, height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.upload_outlined, size: 18),
+            label: Text(_busy ? _stage : 'Submit evidence'),
+          ),
+        ],
       ),
     );
   }

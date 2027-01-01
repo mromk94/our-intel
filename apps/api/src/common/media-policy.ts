@@ -22,6 +22,15 @@ const FORBIDDEN_MIME_FRAGMENTS = [
   'application/octet-stream', 'x-dosexec', 'vnd.microsoft.portable-executable',
 ];
 
+/** Canonical extension per accepted upload mime — shared by media + evidence signing. */
+export const MEDIA_EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+  'image/heic': 'heic', 'image/heif': 'heif',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+  'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
+  'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'weba',
+};
+
 export interface UploadPolicyInput {
   kind: MediaKind;
   contentType: string;

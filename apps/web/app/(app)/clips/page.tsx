@@ -22,16 +22,39 @@ export default function ClipsPage() {
     (prefs.feed.autoplay === 'wifi' && !netState.constrained);
   const containerRef = useRef<HTMLDivElement>(null);
   const observer = useRef<IntersectionObserver | null>(null);
+  // Cursor lives in a ref — appended pages must not reset the scroll position.
+  const cursorRef = useRef<string | null>(null);
+  const loadingMore = useRef(false);
+
+  // Paged fetch — when the feed exhausts, the cursor resets and the rail
+  // loops seamlessly back onto the newest clips (last → most recent).
+  const loadMore = useCallback(async () => {
+    if (loadingMore.current) return;
+    loadingMore.current = true;
+    const cur = cursorRef.current;
+    const res = await api.get<{ items: Clip[]; nextCursor: string | null }>(
+      `/v1/clips?limit=10${cur ? `&cursor=${encodeURIComponent(cur)}` : ''}`,
+    );
+    loadingMore.current = false;
+    setLoading(false);
+    if (!res.ok) {
+      if (cur === null) setError(res.error ?? 'Could not load clips');
+      return; // mid-feed failure keeps what already loaded
+    }
+    const items = res.data?.items ?? [];
+    setClips((prev) => (prev.length === 0 ? items : [...prev, ...items]));
+    cursorRef.current = res.data?.nextCursor ?? null;
+  }, []);
 
   useEffect(() => {
     markExplored('clips');
+    void loadMore();
+  }, [loadMore]);
 
-    void api.get<{ items: Clip[] }>('/v1/clips?limit=20').then((res) => {
-      setLoading(false);
-      if (res.ok) setClips(res.data?.items ?? []);
-      else setError(res.error ?? 'Could not load clips');
-    });
-  }, []);
+  // Prefetch as the viewer nears the tail of the loaded rail.
+  useEffect(() => {
+    if (clips.length > 0 && active >= clips.length - 3) void loadMore();
+  }, [active, clips.length, loadMore]);
 
   // Track which slide is ~fully visible → autoplay that one.
   useEffect(() => {
@@ -107,7 +130,7 @@ export default function ClipsPage() {
       {brand}
       <div className="clips-rail" ref={containerRef}>
         {clips.map((s, i) => (
-          <div key={s.id} data-index={i}>
+          <div key={`${s.id}-${i}`} data-index={i}>
             <ClipSlide clip={s} active={i === active} autoplay={autoplay} onView={() => recordView(s.id)} />
           </div>
         ))}

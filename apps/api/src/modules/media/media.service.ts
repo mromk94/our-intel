@@ -8,20 +8,14 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { MediaKind, Prisma, type User } from '@prisma/client';
 import type { Queue } from 'bullmq';
-import { validateUploadRequest } from '../../common/media-policy';
+import { MEDIA_EXT_BY_MIME, validateUploadRequest } from '../../common/media-policy';
 import { idOrPublicRef } from '../../common/identifiers';
 import { StorageService } from '../../common/storage';
 import type { AppConfig } from '../../config/configuration';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MEDIA_QUEUE_TOKEN } from './media.constants';
 
-const EXT_BY_MIME: Record<string, string> = {
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
-  'image/heic': 'heic', 'image/heif': 'heif',
-  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
-  'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
-  'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'weba',
-};
+const EXT_BY_MIME = MEDIA_EXT_BY_MIME;
 
 @Injectable()
 export class MediaService {

@@ -77,6 +77,7 @@ class _ClipsScreenState extends State<ClipsScreen> {
   String? _error;
   int _index = 0;
   bool _muted = false;
+  bool _fetching = false;
 
   /// Controllers keyed by list index; kept one ahead/behind for smooth swipes.
   final Map<int, VideoPlayerController> _controllers = {};
@@ -99,9 +100,12 @@ class _ClipsScreenState extends State<ClipsScreen> {
   }
 
   Future<void> _load({String? cursor}) async {
+    if (_fetching) return;
+    _fetching = true;
     var path = '/v1/clips?limit=10';
     if (cursor != null) path += '&cursor=$cursor';
     final res = await AuthState.instance.call('GET', path);
+    _fetching = false;
     if (!mounted) return;
     if (!res.ok) {
       setState(() {
@@ -170,8 +174,9 @@ class _ClipsScreenState extends State<ClipsScreen> {
       c.play();
       _trackView(i);
     }
-    // Prefetch the next page of results approaching the end.
-    if (i >= _items.length - 3 && _cursor != null) _load(cursor: _cursor);
+    // Prefetch the next page approaching the end — once the feed exhausts,
+    // the cursor is null and the rail loops seamlessly onto the newest clips.
+    if (i >= _items.length - 3) _load(cursor: _cursor);
     // Dispose controllers far behind.
     for (final k in _controllers.keys.toList()) {
       if (k < i - 1) _controllers.remove(k)?.dispose();
@@ -255,6 +260,14 @@ class _ClipSlide extends StatefulWidget {
 
 class _ClipSlideState extends State<_ClipSlide> {
   bool _paused = false;
+  bool _confirmArmed = false;
+  Timer? _armTimer;
+
+  @override
+  void dispose() {
+    _armTimer?.cancel();
+    super.dispose();
+  }
 
   Map<String, dynamic>? get _counts =>
       (widget.clip['_count'] as Map?)?.cast<String, dynamic>();
@@ -283,6 +296,21 @@ class _ClipSlideState extends State<_ClipSlide> {
     final id = widget.clip['id'] as String;
     await AuthState.instance
         .call('POST', '/v1/verification/reports/$id/confirm');
+  }
+
+  /// Misclick guard — first tap arms ("Sure?"), second tap within 3s commits.
+  void _confirmTap() {
+    if (_confirmArmed) {
+      _armTimer?.cancel();
+      setState(() => _confirmArmed = false);
+      unawaited(_confirm());
+      return;
+    }
+    setState(() => _confirmArmed = true);
+    _armTimer?.cancel();
+    _armTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _confirmArmed = false);
+    });
   }
 
   void _openComments() {
@@ -470,9 +498,14 @@ class _ClipSlideState extends State<_ClipSlide> {
             child: Column(
               children: [
                 _RailButton(
-                    icon: Icons.check_circle_outline,
-                    label: _fmtCount(_counts?['confirmations'] as num?),
-                    onTap: _confirm),
+                    icon: _confirmArmed
+                        ? Icons.check_circle
+                        : Icons.check_circle_outline,
+                    label: _confirmArmed
+                        ? 'Sure?'
+                        : _fmtCount(_counts?['confirmations'] as num?),
+                    accent: _confirmArmed,
+                    onTap: _confirmTap),
                 _RailButton(
                     icon: Icons.comment_outlined,
                     label: _fmtCount(_counts?['comments'] as num?),
@@ -548,21 +581,26 @@ class _Tag extends StatelessWidget {
 
 class _RailButton extends StatelessWidget {
   const _RailButton(
-      {required this.icon, required this.label, required this.onTap});
+      {required this.icon,
+      required this.label,
+      required this.onTap,
+      this.accent = false});
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
+    final color = accent ? AppColorsDark.accentPrimary : Colors.white;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: GestureDetector(
         onTap: onTap,
         child: Column(children: [
-          Icon(icon, color: Colors.white, size: 28),
+          Icon(icon, color: color, size: 28),
           const SizedBox(height: 2),
-          Text(label, style: const TextStyle(color: Colors.white, fontSize: 11)),
+          Text(label, style: TextStyle(color: color, fontSize: 11)),
         ]),
       ),
     );

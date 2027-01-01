@@ -1,8 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { EvidenceStatus, MediaKind } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
+import { MEDIA_EXT_BY_MIME, validateUploadRequest } from '../../common/media-policy';
 import { recordReputation } from '../../common/reputation';
 import { RateLimiter } from '../../common/rate-limit';
+import { StorageService } from '../../common/storage';
+import type { AppConfig } from '../../config/configuration';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface SubmitEvidenceInput {
@@ -14,6 +18,8 @@ export interface SubmitEvidenceInput {
   mimeType?: string;
   byteSize?: number;
   sha256?: string;
+  /** Uploader opt-out — false hides the item from public viewers. */
+  allowPublicView?: boolean;
 }
 
 const EVIDENCE_LIMIT_PER_HOUR = 10;
@@ -23,7 +29,39 @@ export class EvidenceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly limiter: RateLimiter,
+    private readonly storage: StorageService,
+    private readonly config: ConfigService<AppConfig, true>,
   ) {}
+
+  /**
+   * Presigned PUT for an evidence file — unlike report media, evidence is
+   * attachable by ANY signed-in member (it's community corroboration), so
+   * signing lives here rather than in media/. The row itself is only
+   * created by submit() once bytes have landed.
+   */
+  async signUpload(
+    submitterId: string,
+    reportIdOrRef: string,
+    dto: { kind: MediaKind; contentType: string; byteSize: number; sha256?: string },
+  ) {
+    await this.limiter.assertWithin(`rl:evidence-sign:${submitterId}`, EVIDENCE_LIMIT_PER_HOUR, 3600);
+    const report = await this.prisma.intelReport.findFirst({
+      where: { ...idOrPublicRef(reportIdOrRef), deletedAt: null },
+      select: { id: true },
+    });
+    if (!report) throw new NotFoundException('Report not found');
+    const verdict = validateUploadRequest(dto, this.config.get('media', { infer: true }).maxBytes);
+    if (!verdict.ok) throw new BadRequestException(verdict.reason);
+
+    const ext = MEDIA_EXT_BY_MIME[dto.contentType.toLowerCase()] ?? 'bin';
+    const key = `evidence/${report.id}/${crypto.randomUUID()}.${ext}`;
+    const signed = await this.storage.signUpload(key, dto.contentType, dto.byteSize);
+    return {
+      ...signed,
+      storageKey: key,
+      publicUrl: this.storage.publicUrl(key),
+    };
+  }
 
   /**
    * Submit evidence — provenance fields ride along. A sha256 matching an
@@ -54,6 +92,7 @@ export class EvidenceService {
           kind: dto.kind, url: dto.url, note: dto.note,
           storageKey: dto.storageKey, mimeType: dto.mimeType,
           byteSize: dto.byteSize, sha256: dto.sha256,
+          allowPublicView: dto.allowPublicView ?? true,
         },
       });
       await recordReputation(tx, {
@@ -72,7 +111,7 @@ export class EvidenceService {
     });
     if (!report) throw new NotFoundException('Report not found');
     return this.prisma.intelEvidence.findMany({
-      where: { reportId: report.id, status: { not: 'REJECTED' } },
+      where: { reportId: report.id, status: { not: 'REJECTED' }, allowPublicView: true },
       orderBy: { createdAt: 'asc' },
       include: {
         submitter: { select: { handle: true } },

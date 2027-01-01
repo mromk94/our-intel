@@ -1134,6 +1134,9 @@ model IntelEvidence {
   /// SHA-256 of the submitted file — enables duplicate/integrity checks.
   sha256      String?        @db.Char(64)
   note        String?
+  /// Uploader opt-out — when false the item is hidden from public
+  /// viewers (submitter + staff always retain access).
+  allowPublicView Boolean      @default(true) @map("allow_public_view")
   status      EvidenceStatus @default(SUBMITTED)
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
 

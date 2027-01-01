@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  IsEnum, IsIn, IsInt, IsOptional, IsString, IsUrl, Length, Matches, MaxLength, Min,
+  IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUrl, Length, Matches, Max, MaxLength, Min,
 } from 'class-validator';
 import { MediaKind, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -20,6 +20,15 @@ class SubmitEvidenceDto {
   @IsOptional() @IsInt() @Min(0) byteSize?: number;
   /** SHA-256 hex of the original file — provenance + duplicate detection. */
   @IsOptional() @Matches(/^[0-9a-f]{64}$/i) @Length(64, 64) sha256?: string;
+  /** Uploader opt-out — false hides the item from public viewers. */
+  @IsOptional() @IsBoolean() allowPublicView?: boolean;
+}
+
+class SignEvidenceDto {
+  @IsEnum(MediaKind) kind!: MediaKind;
+  @IsString() @MaxLength(120) contentType!: string;
+  @IsInt() @Min(1) @Max(200 * 1024 * 1024) byteSize!: number;
+  @IsOptional() @Matches(/^[a-f0-9]{64}$/i) @Length(64, 64) sha256?: string;
 }
 
 class ReviewEvidenceDto {
@@ -31,6 +40,13 @@ class ReviewEvidenceDto {
 @Controller({ path: 'evidence', version: '1' })
 export class EvidenceController {
   constructor(private readonly evidence: EvidenceService) {}
+
+  @Post('reports/:reportId/sign')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Presigned PUT for an evidence upload (any signed-in member)' })
+  sign(@CurrentUser() user: User, @Param('reportId') reportId: string, @Body() dto: SignEvidenceDto) {
+    return this.evidence.signUpload(user.id, reportId, dto);
+  }
 
   @Post('reports/:reportId')
   @ApiBearerAuth()

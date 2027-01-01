@@ -61,6 +61,8 @@ export function QuickActions() {
   const visible = ACTIONS.filter(
     (a) => !hidden.includes(a.key) && !(a.hiddenOn ?? []).some((p) => pathname.startsWith(p)),
   );
+  // Full-bleed surfaces — the fab would sit on top of the clip's own rail.
+  if (pathname.startsWith('/clips')) return null;
   if (visible.length === 0 && !open) return null;
 
   return (

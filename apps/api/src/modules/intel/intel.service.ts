@@ -434,6 +434,17 @@ export class IntelService {
     const out = this.present(report, viewer) as Record<string, unknown>;
     // Incident-room membership (Prompt 16) — chips link into /incidents/:ref.
     out.incidents = (report.incidents ?? []).map((ir) => ir.incident);
+    // Evidence trail — uploader-controlled visibility: allowPublicView=false
+    // hides the item from everyone except the submitter and staff. The raw
+    // relation rows never reach the client (submitterId stays server-side).
+    out.evidence = (report.evidence ?? [])
+      .filter((e) => e.allowPublicView || e.submitterId === viewer?.id || isStaff)
+      .map((e) => ({
+        id: e.id, kind: e.kind, url: e.url, mimeType: e.mimeType,
+        note: e.note, status: e.status, createdAt: e.createdAt,
+        mine: e.submitterId === viewer?.id,
+        publicView: e.allowPublicView,
+      }));
     if (viewer) {
       out.viewer = await this.interactions.viewerState(report.id, viewer);
     }

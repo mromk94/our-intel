@@ -1,14 +1,15 @@
 'use client';
 
-import { use, useCallback, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Button, CommentItem, EmptyState, LocationHeader, StatusIndicator, VerificationBadge } from '@our-intel/ui';
+import { Button, CommentItem, EmptyState, LocationHeader, Modal, StatusIndicator, VerificationBadge } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../../components/screen-stub';
 import { Hint, LoadingNote } from '../../../../components/plain-ux';
 import { ReportDialog } from '../../../../components/report-dialog';
+import { EvidenceDialog } from '../../../../components/evidence-dialog';
 import { api, getToken } from '../../../../lib/api';
 import { nudge, say } from '../../../../lib/delight';
 import { markExplored } from '../../../../lib/learn';
@@ -17,7 +18,8 @@ import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../../../lib/offline
 import { VariantImg, pickVideoSrc } from '../../../../components/media';
 import { useNetwork } from '../../../../lib/net';
 import {
-  IAlert, IBookmark, ICheckCircle, IFlag, IInbox, IPin, IRepost, IShare, IUpvote,
+  IAlert, IBookmark, ICheck, ICheckCircle, ICircleHalf, IClock, IEvidence, IFlag,
+  IInbox, IMic, IPin, IPlay, IRepost, IShare, IUpvote,
 } from '../../../../components/icons';
 
 interface ReportDetail {
@@ -40,6 +42,7 @@ interface ReportDetail {
   landmark?: { id: string; name: string };
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
   media?: { id: string; kind: string; url: string; thumbnailUrl?: string; renditions?: { label: string; url: string; width: number; height: number; format?: string }[] }[];
+  evidence?: { id: string; kind: string; url: string; mimeType?: string | null; note?: string | null; status: string; createdAt: string; mine?: boolean; publicView?: boolean }[];
   _count?: { confirmations: number; comments: number; updates: number };
   incidents?: { publicRef: string; title: string; status: string }[];
   viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean; confirmed: boolean };
@@ -194,6 +197,29 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   }, []);
 
   const viewer = report?.viewer;
+
+  /* Misclick guard — confirm and upvote arm on first tap and only commit
+     on a deliberate second tap inside a short window; anything else
+     disarms. Prevents accidental confirmations from casual taps. */
+  const [armed, setArmed] = useState<'confirm' | 'upvote' | null>(null);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const armOr = useCallback((act: 'confirm' | 'upvote', run: () => void) => {
+    if (armed === act) {
+      setArmed(null);
+      if (armTimer.current) clearTimeout(armTimer.current);
+      run();
+      return;
+    }
+    setArmed(act);
+    if (armTimer.current) clearTimeout(armTimer.current);
+    armTimer.current = setTimeout(() => setArmed(null), 3500);
+  }, [armed]);
+  const armedStyle = (act: 'confirm' | 'upvote') =>
+    armed === act ? { outline: '2px solid var(--oi-accent-primary)', outlineOffset: 1 } : undefined;
+
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [evidenceView, setEvidenceView] = useState<NonNullable<ReportDetail['evidence']>[number] | null>(null);
+
   const doAct = (action: 'react' | 'bookmark' | 'repost' | 'confirm') => {
     if (!report || !signedIn) return;
     const v = viewer ?? { reactions: [], reposted: false, bookmarked: false, confirmed: false };
@@ -455,20 +481,81 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       )}
 
+      {/* ---- evidence trail — uploader-controlled public visibility ---- */}
+      {((report.evidence ?? []).length > 0 || signedIn) && (
+        <section style={{ margin: 'var(--oi-space-4) 0' }}>
+          <div className="oi-row" style={{ justifyContent: 'space-between', marginBottom: 'var(--oi-space-3)' }}>
+            <p className="oi-overline" style={{ margin: 0 }}>
+              Evidence{(report.evidence ?? []).length > 0 ? ` · ${report.evidence!.length}` : ''}
+            </p>
+            {signedIn && (
+              <Button variant="secondary" size="sm" onClick={() => setEvidenceOpen(true)}>
+                Add evidence
+              </Button>
+            )}
+          </div>
+          {(report.evidence ?? []).length > 0 && (
+            <div className="oi-ev">
+              {report.evidence!.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className="oi-ev__tile"
+                  onClick={() => setEvidenceView(e)}
+                  aria-label={`View ${e.kind.toLowerCase()} evidence${e.note ? ` — ${e.note}` : ''}`}
+                >
+                  {e.kind === 'IMAGE' ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={e.url} alt={e.note ?? 'Submitted evidence'} loading="lazy" />
+                  ) : e.kind === 'VIDEO' ? (
+                    <span className="oi-ev__center"><IPlay size={22} /></span>
+                  ) : e.kind === 'AUDIO' ? (
+                    <span className="oi-ev__center"><IMic size={22} /></span>
+                  ) : (
+                    <span className="oi-ev__center"><IEvidence size={22} /></span>
+                  )}
+                  <span className={`oi-ev__status oi-ev__status--${e.status === 'ACCEPTED' ? 'ok' : 'pending'}`}>
+                    {e.status === 'ACCEPTED' ? <><ICheck size={10} /> Reviewed</> : 'Under review'}
+                  </span>
+                  {e.publicView === false && (
+                    <span className="oi-ev__private" title="Visible only to you and reviewers">
+                      <ICircleHalf size={11} /> Private
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {(report.evidence ?? []).length === 0 && (
+            <p className="oi-caption">No evidence filed yet — photo, video or audio submissions corroborate this report.</p>
+          )}
+        </section>
+      )}
+
       <Hint id="intel-confirm">
         Only confirm something you personally observed or can genuinely support — confirmations are not likes.
       </Hint>
       <div className="oi-row" style={{ margin: 'var(--oi-space-5) 0', flexWrap: 'wrap' }}>
         <Button
-          onClick={() => doAct('confirm')}
+          onClick={() => armOr('confirm', () => doAct('confirm'))}
           disabled={!signedIn || viewer?.confirmed}
+          style={armedStyle('confirm')}
           title={signedIn ? 'Confirms carry more weight with evidence — this is not a like' : 'Sign in to confirm'}
         >
-          {viewer?.confirmed ? 'Confirmed' : 'Confirm what you saw'}
+          {armed === 'confirm'
+            ? 'Tap again to confirm'
+            : viewer?.confirmed ? 'Confirmed' : 'Confirm what you saw'}
         </Button>
-        <Button variant="secondary" onClick={() => doAct('react')} disabled={!signedIn}>
+        <Button
+          variant="secondary"
+          onClick={() => armOr('upvote', () => doAct('react'))}
+          disabled={!signedIn}
+          style={armedStyle('upvote')}
+        >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <IUpvote size={14} /> {viewer?.reactions.includes('UPVOTE') ? 'Upvoted' : 'Upvote'}
+            <IUpvote size={14} /> {armed === 'upvote'
+              ? 'Tap again to upvote'
+              : viewer?.reactions.includes('UPVOTE') ? 'Upvoted' : 'Upvote'}
           </span>
         </Button>
         <Button variant="secondary" onClick={() => doAct('repost')} disabled={!signedIn}>
@@ -552,6 +639,55 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
           setTimeout(() => setNotice(null), 3000);
         }}
       />
+
+      {/* Evidence submit dialog */}
+      <EvidenceDialog
+        reportId={id}
+        open={evidenceOpen}
+        onClose={() => setEvidenceOpen(false)}
+        onSubmitted={() => {
+          void api.get<ReportDetail>(`/v1/intel/${id}`).then((r) => {
+            if (r.ok && r.data) setReport(r.data);
+          });
+        }}
+      />
+
+      {/* Evidence lightbox */}
+      <Modal
+        open={evidenceView !== null}
+        onClose={() => setEvidenceView(null)}
+        title={evidenceView?.note ?? 'Evidence'}
+      >
+        {evidenceView && (
+          <div className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
+            {evidenceView.kind === 'IMAGE' ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={evidenceView.url}
+                alt={evidenceView.note ?? 'Submitted evidence'}
+                style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)' }}
+              />
+            ) : evidenceView.kind === 'VIDEO' ? (
+              <video src={evidenceView.url} controls autoPlay style={{ maxWidth: '100%', borderRadius: 'var(--oi-radius-md)' }} />
+            ) : evidenceView.kind === 'AUDIO' ? (
+              <audio src={evidenceView.url} controls autoPlay style={{ width: '100%' }} />
+            ) : (
+              <Button variant="secondary" onClick={() => window.open(evidenceView.url, '_blank')}>
+                Open attachment
+              </Button>
+            )}
+            <p className="oi-caption" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+              {evidenceView.status === 'ACCEPTED' ? (
+                <><ICheckCircle size={12} /> Reviewed by the verification team</>
+              ) : (
+                <><IClock size={12} /> Under review — dispositions land in the evidence trail</>
+              )}
+              {' · '}{relTime(evidenceView.createdAt)}
+              {evidenceView.publicView === false && ' · visible only to you and reviewers'}
+            </p>
+          </div>
+        )}
+      </Modal>
     </ScreenStub>
   );
 }
