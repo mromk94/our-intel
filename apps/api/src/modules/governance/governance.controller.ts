@@ -25,7 +25,7 @@ export class GovernanceController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Caller’s active sheriff commissions (none for ordinary users)' })
   mine(@CurrentUser() user: User) {
-    return this.governance.mine(user.id);
+    return this.governance.mine(user);
   }
 
   @Get('jurisdictions')

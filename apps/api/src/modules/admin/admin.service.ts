@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, type AppealStatus, type PrivilegedResource, type RestrictionKind, type UserRole, type UserStatus, type Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ROLE_RANK } from '../../common/auth/staff-roles';
+import { PLATFORM, ROLE_RANK } from '../../common/auth/staff-roles';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
 
@@ -113,9 +113,15 @@ export class AdminService {
 
   /**
    * Role grant — hierarchical: you can't grant a role at/above your own
-   * rank, and you can't modify someone at/above your rank.
+   * rank, and you can't modify someone at/above your rank. Role assignment
+   * is a PLATFORM-tier permission; service-level guard keeps it that way
+   * even if a route is ever mis-guarded (ELECTORAL_ADMIN can never mint
+   * staff roles).
    */
   async setUserRole(actor: { id: string; role: UserRole }, userId: string, role: UserRole) {
+    if (actor.role !== 'SUPER_ADMIN' && !PLATFORM.includes(actor.role)) {
+      throw new ForbiddenException('Role assignment requires platform administration');
+    }
     const target = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!target) throw new NotFoundException('User not found');
     if (rank(role) >= rank(actor.role) && actor.role !== 'SUPER_ADMIN') {

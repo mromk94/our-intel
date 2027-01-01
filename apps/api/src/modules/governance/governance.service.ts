@@ -1,6 +1,11 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import type { CommissionStatus, JurisdictionLevel, SheriffCommission, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  SHERIFF_REQUIRED_POLICIES,
+  governancePermissionsFor,
+  type GovernancePermission,
+} from './governance.policy';
 
 /**
  * Resolved geographic chain a sheriff action is judged against.
@@ -106,8 +111,27 @@ export class GovernanceService {
     return areas.has(geo.adminAreaId);
   }
 
-  /** Async target guard — nodeCovers containment on top of the invariants. */
-  async assertSheriffTargetDeep(commission: SheriffCommission, target: SheriffTarget): Promise<void> {
+  /**
+   * The complete sheriff-authority pipeline — every check a sheriff
+   * operation must pass, evaluated server-side at action time:
+   *   1. commission is ACTIVE and inside its term window
+   *   2. the charter policies sheriff authority rests on are ACTIVE
+   *   3. target is not the commissioner (no self-moderation)
+   *   4. target is a plain USER (every staff tier is immune)
+   *   5. target is not an accredited DIPLOMAT
+   *   6. target holds no active commission (sheriffs can't try sheriffs)
+   *   7. target's resolved jurisdiction sits inside the commission node
+   *   8. no conflict of interest (the sheriff didn't file the case)
+   * `ctx.caseId` enables the conflict-of-interest check — pass it for
+   * moderation-case actions.
+   */
+  async assertSheriffTargetable(
+    commission: SheriffCommission,
+    target: SheriffTarget,
+    ctx: { caseId?: string } = {},
+  ): Promise<void> {
+    this.assertCommissionActive(commission);
+    await this.requireActivePolicies([...SHERIFF_REQUIRED_POLICIES]);
     if (target.userId === commission.userId) {
       throw new ForbiddenException('A sheriff cannot act on their own account');
     }
@@ -117,8 +141,57 @@ export class GovernanceService {
     if (target.residencyLevel === 'DIPLOMAT') {
       throw new ForbiddenException('Accredited diplomats are outside sheriff jurisdiction');
     }
+    if ((await this.activeCommissions(target.userId)).length > 0) {
+      throw new ForbiddenException('An active sheriff is outside another sheriff’s jurisdiction');
+    }
     if (!target.jurisdiction || !(await this.nodeCovers(commission, target.jurisdiction))) {
       throw new ForbiddenException('Target is outside this commission’s jurisdiction');
+    }
+    if (ctx.caseId) await this.assertNoConflict(commission, ctx.caseId);
+  }
+
+  /**
+   * Commission liveness — a row must be ACTIVE *and* inside its window at
+   * call time. Callers normally arrive here via activeCommissions(); this
+   * re-verifies so a stale/passed-in row can never confer authority.
+   */
+  assertCommissionActive(commission: Pick<SheriffCommission, 'status' | 'termStartAt' | 'termEndsAt'>): void {
+    const now = new Date();
+    if (commission.status !== ACTIVE) {
+      throw new ForbiddenException(`Commission is ${commission.status.toLowerCase()} — no authority`);
+    }
+    if (commission.termStartAt > now || commission.termEndsAt <= now) {
+      throw new ForbiddenException('Commission is outside its term window — no authority');
+    }
+  }
+
+  /**
+   * Charter-policy gate — each required provision must exist in the
+   * registry and be ACTIVE. Governance authority fails closed when the
+   * constitution doesn't back it.
+   */
+  async requireActivePolicies(keys: string[]): Promise<void> {
+    if (!keys.length) return;
+    const rows = await this.prisma.governancePolicy.findMany({ where: { key: { in: keys } } });
+    const active = new Set(rows.filter((p) => p.status === 'ACTIVE').map((p) => p.key));
+    const missing = keys.filter((k) => !active.has(k));
+    if (missing.length) {
+      throw new ForbiddenException(`Charter provisions not in force: ${missing.join(', ')}`);
+    }
+  }
+
+  /**
+   * Conflict of interest — the sheriff may not sit on a case they filed.
+   * moderation_cases.reporterId is the filer; if it's the commissioner the
+   * case goes to a different authority.
+   */
+  async assertNoConflict(commission: Pick<SheriffCommission, 'userId'>, caseId: string): Promise<void> {
+    const kase = await this.prisma.moderationCase.findUnique({
+      where: { id: caseId },
+      select: { reporterId: true },
+    });
+    if (kase?.reporterId && kase.reporterId === commission.userId) {
+      throw new ForbiddenException('Conflict of interest — the sheriff filed this case');
     }
   }
 
@@ -186,11 +259,17 @@ export class GovernanceService {
     return null;
   }
 
-  /** Caller's own commission status — the only read this foundation exposes. */
-  async mine(userId: string) {
-    const commissions = await this.activeCommissions(userId);
+  /** Caller's resolved governance permissions — the catalog in `governance.policy`. */
+  permissionsFor(role: UserRole, activeCommissionCount = 0): Set<GovernancePermission> {
+    return governancePermissionsFor(role, activeCommissionCount);
+  }
+
+  /** Caller's own commission status + governance permission resolution. */
+  async mine(user: { id: string; role: UserRole }) {
+    const commissions = await this.activeCommissions(user.id);
     return {
       isSheriff: commissions.length > 0,
+      permissions: [...this.permissionsFor(user.role, commissions.length)],
       commissions: commissions.map((c) => ({
         id: c.id,
         level: c.level,

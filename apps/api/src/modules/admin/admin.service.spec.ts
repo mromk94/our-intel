@@ -66,8 +66,22 @@ describe('AdminService.setUserRole — hierarchy', () => {
     const { prisma } = makePrisma();
     prisma.user.findUnique.mockResolvedValue({ id: 'u2', role: 'TRUST_SAFETY_LEAD' });
     await expect(
-      svc(prisma).setUserRole({ id: 'a1', role: 'MODERATOR' }, 'u2', 'USER'),
+      svc(prisma).setUserRole({ id: 'a1', role: 'PLATFORM_ADMIN' }, 'u2', 'SUPER_ADMIN'),
     ).rejects.toThrow('at or above your own rank');
+  });
+
+  it('ELECTORAL_ADMIN cannot mint staff roles — refused at service level', async () => {
+    const { prisma } = makePrisma();
+    prisma.user.findUnique.mockResolvedValue({ id: 'u2', role: 'USER' });
+    // rank(ELECTORAL_ADMIN) > rank(MODERATOR): the rank check alone would
+    // allow this. The PLATFORM-tier service guard is what stops it.
+    await expect(
+      svc(prisma).setUserRole({ id: 'a1', role: 'ELECTORAL_ADMIN' }, 'u2', 'MODERATOR'),
+    ).rejects.toThrow('platform administration');
+    // And it certainly can't grant its own tier to others.
+    await expect(
+      svc(prisma).setUserRole({ id: 'a1', role: 'ELECTORAL_ADMIN' }, 'u2', 'ELECTORAL_ADMIN'),
+    ).rejects.toThrow('platform administration');
   });
 
   it('SUPER_ADMIN bypasses the hierarchy', async () => {

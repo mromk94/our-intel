@@ -30,6 +30,11 @@ describe('GovernanceService — sheriff foundation', () => {
     moderationCase: { findUnique: jest.fn().mockResolvedValue(null) },
     intelReport: { findUnique: jest.fn().mockResolvedValue(null) },
     administrativeArea: { findMany: jest.fn().mockResolvedValue([]) },
+    governancePolicy: {
+      findMany: jest.fn().mockImplementation((args: { where: { key: { in: string[] } } }) =>
+        Promise.resolve(args.where.key.in.map((key) => ({ key, status: 'ACTIVE' }))),
+      ),
+    },
   });
   const svc = (prisma: unknown) => new GovernanceService(prisma as never);
 
@@ -135,6 +140,77 @@ describe('GovernanceService — sheriff foundation', () => {
       const s = svc(prisma);
       const c = commission({ level: 'ADMIN_AREA', adminAreaId: 'lagos-state' });
       expect(await s.nodeCovers(c, { countryId: 'ng', adminAreaId: null, localityId: null })).toBe(false);
+    });
+  });
+
+  describe('assertSheriffTargetable — the full authority pipeline', () => {
+    it('passes a plain in-jurisdiction user with policies in force', async () => {
+      await expect(svc(makePrisma()).assertSheriffTargetable(commission(), target())).resolves.toBeUndefined();
+    });
+
+    it.each(['SUSPENDED', 'REVOKED', 'EXPIRED', 'RESIGNED'] as const)(
+      'rejects a %s commission — status beats the term window',
+      async (status) => {
+        await expect(
+          svc(makePrisma()).assertSheriffTargetable(commission({ status }), target()),
+        ).rejects.toThrow(ForbiddenException);
+      },
+    );
+
+    it('rejects an ACTIVE commission outside its term window', async () => {
+      await expect(
+        svc(makePrisma()).assertSheriffTargetable(
+          commission({ termEndsAt: new Date(NOW - 1) }), target(),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        svc(makePrisma()).assertSheriffTargetable(
+          commission({ termStartAt: new Date(NOW + DAY) }), target(),
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('fails closed when a required charter policy is missing or retired', async () => {
+      const prisma = makePrisma();
+      prisma.governancePolicy.findMany.mockResolvedValue([
+        { key: 'sheriff.active_commission_only', status: 'ACTIVE' },
+        { key: 'sheriff.jurisdiction_bound', status: 'RETIRED' },
+      ]);
+      await expect(
+        svc(prisma).assertSheriffTargetable(commission(), target()),
+      ).rejects.toThrow(/provisions not in force/);
+    });
+
+    it('rejects a target holding an active commission — sheriffs can’t try sheriffs', async () => {
+      const prisma = makePrisma();
+      prisma.sheriffCommission.findMany.mockResolvedValue([{ id: 'c-target' }]);
+      await expect(
+        svc(prisma).assertSheriffTargetable(commission(), target()),
+      ).rejects.toThrow(/active sheriff/);
+    });
+
+    it('rejects a case the sheriff filed — conflict of interest', async () => {
+      const prisma = makePrisma();
+      prisma.moderationCase.findUnique.mockResolvedValue({ reporterId: 'sheriff-1' });
+      await expect(
+        svc(prisma).assertSheriffTargetable(commission(), target(), { caseId: 'case-1' }),
+      ).rejects.toThrow(/[Cc]onflict of interest/);
+    });
+
+    it('allows a case filed by someone else', async () => {
+      const prisma = makePrisma();
+      prisma.moderationCase.findUnique.mockResolvedValue({ reporterId: 'u9' });
+      await expect(
+        svc(prisma).assertSheriffTargetable(commission(), target(), { caseId: 'case-1' }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('permissionsFor — catalog resolution', () => {
+    it('a commissioned USER gains sheriff.moderate; without one they don’t', () => {
+      const s = svc(makePrisma());
+      expect(s.permissionsFor('USER', 0).has('sheriff.moderate')).toBe(false);
+      expect(s.permissionsFor('USER', 1).has('sheriff.moderate')).toBe(true);
     });
   });
 

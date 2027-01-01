@@ -605,6 +605,22 @@ active commission (read-only). Mobile follows.
     (article TOC, version history, member amendment proposals) + admin
     `/charter` (versions, amendment queue, policy registry).
 
+**Phase 1c — centralized governance RBAC (PROMPT 03)** ✅ landed
+6c. `governance.policy.ts` — the permission catalog
+    (`governance.read`, `election.participate`, `election.manage`,
+    `commission.manage`, `sheriff.moderate`, `oversight.view`,
+    `appeal.review`, `admin.override`). `sheriff.moderate` is
+    commission-derived only — never role-derived. `GovernanceService`
+    gained `permissionsFor` (surfaced via `sheriff/mine`),
+    `assertCommissionActive`, `requireActivePolicies` (charter registry
+    gate — authority fails closed when provisions aren't ACTIVE),
+    `assertNoConflict` (case filer ≠ commissioner), and the canonical
+    `assertSheriffTargetable` pipeline: liveness → policy gate → self →
+    staff → diplomat → active-sheriff target → jurisdiction → COI.
+    `AdminService.setUserRole` now carries a service-level PLATFORM guard —
+    ELECTORAL_ADMIN can never mint staff roles even if a route were
+    mis-guarded (rank check alone would have allowed MODERATOR grants).
+
 **Phase 2 — sheriff operations**
 7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
    `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`

@@ -1,0 +1,107 @@
+import type { UserRole } from '@prisma/client';
+import { ELECTORAL, MODERATION } from '../../common/auth/staff-roles';
+
+/**
+ * The governance permission catalog — the single source of truth for what
+ * each authority tier may do inside the governance module. Deliberately
+ * fine-grained: holding a governance-adjacent role never implies the whole
+ * catalog. @Roles(...) guards cover the endpoint tier; this catalog is the
+ * service-level tier consulted when composing checks (mine(), future
+ * sheriff routes, admin panels).
+ *
+ *   governance.read      — inspect elections/commissions/charter state
+ *   election.participate — nominate, vote, challenge (eligibility separate)
+ *   election.manage      — schedule, cancel, certify, decide challenges
+ *   commission.manage    — appoint, suspend, revoke sheriff commissions
+ *   sheriff.moderate     — exercise a commission on a moderation case
+ *   oversight.view       — commissions, challenges, sheriff-action audits
+ *   appeal.review        — review appeals, including sheriff-action appeals
+ *   admin.override       — reverse governance decisions (sheriff actions)
+ */
+export type GovernancePermission =
+  | 'governance.read'
+  | 'election.participate'
+  | 'election.manage'
+  | 'commission.manage'
+  | 'sheriff.moderate'
+  | 'oversight.view'
+  | 'appeal.review'
+  | 'admin.override';
+
+/** Every role may read governance state and participate in elections. */
+const EVERYONE: GovernancePermission[] = ['governance.read', 'election.participate'];
+
+/** Role → role-derived permissions. SUPER_ADMIN is resolved separately. */
+const ROLE_PERMISSIONS: Record<UserRole, GovernancePermission[]> = {
+  USER: [...EVERYONE],
+  ANALYST: [...EVERYONE],
+  SUPPORT_AGENT: [...EVERYONE],
+  VERIFICATION_REVIEWER: [...EVERYONE],
+  GEO_ADMIN: [...EVERYONE],
+  MODERATOR: [...EVERYONE, 'appeal.review', 'admin.override'],
+  TRUST_SAFETY_LEAD: [...EVERYONE, 'appeal.review', 'admin.override'],
+  ELECTORAL_ADMIN: [
+    ...EVERYONE,
+    'election.manage',
+    'commission.manage',
+    'oversight.view',
+    'appeal.review',
+    'admin.override',
+  ],
+  PLATFORM_ADMIN: [
+    ...EVERYONE,
+    'election.manage',
+    'commission.manage',
+    'oversight.view',
+    'appeal.review',
+    'admin.override',
+  ],
+  SUPER_ADMIN: [
+    ...EVERYONE,
+    'election.manage',
+    'commission.manage',
+    'oversight.view',
+    'appeal.review',
+    'admin.override',
+  ],
+};
+
+/**
+ * Resolve the caller's governance permissions. `sheriff.moderate` is never
+ * role-derived — it exists only while an ACTIVE commission exists.
+ * `override`/`appeal.review` for sheriff-track decisions additionally
+ * require the ELECTORAL/MODERATION sets (see sheriffAction reversal).
+ */
+export function governancePermissionsFor(
+  role: UserRole,
+  activeCommissionCount = 0,
+): Set<GovernancePermission> {
+  const perms = new Set(ROLE_PERMISSIONS[role] ?? EVERYONE);
+  if (activeCommissionCount > 0) perms.add('sheriff.moderate');
+  return perms;
+}
+
+export function hasGovernancePermission(
+  role: UserRole,
+  activeCommissionCount: number,
+  permission: GovernancePermission,
+): boolean {
+  return governancePermissionsFor(role, activeCommissionCount).has(permission);
+}
+
+/**
+ * Charter policies a sheriff action must satisfy — the registry makes the
+ * constitution executable. If any of these keys is missing or not ACTIVE
+ * (charter retired/superseded without re-registration), sheriff authority
+ * fails closed.
+ */
+export const SHERIFF_REQUIRED_POLICIES = [
+  'sheriff.active_commission_only',
+  'sheriff.jurisdiction_bound',
+  'sheriff.no_staff_targets',
+  'sheriff.no_diplomat_targets',
+  'sheriff.no_self_actions',
+] as const;
+
+/** Sheriff-action reversal / oversight — ELECTORAL ∪ MODERATION. */
+export const SHERIFF_OVERSIGHT: UserRole[] = [...new Set([...ELECTORAL, ...MODERATION])];

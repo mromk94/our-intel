@@ -1783,3 +1783,29 @@ clear, confident copy — never praise/gamification on sensitive events.
 - **Verified live** — v1 PUBLISHED via API (16 articles); propose→WITHDRAWN,
   propose→REJECTED (double-decide → 409); PATCH published → 409;
   electoral → 403 on charter admin. 246/246 tests; api/web/admin tsc clean.
+
+## Governance — PROMPT 03: centralized RBAC + authority boundaries
+- **`governance.policy.ts`** — the permission catalog (single source):
+  `governance.read`/`election.participate` (everyone), `election.manage` +
+  `commission.manage` + `oversight.view` + `appeal.review` +
+  `admin.override` (ELECTORAL ∪ PLATFORM; MODERATION holds only
+  appeal.review + admin.override), `sheriff.moderate` — commission-derived
+  ONLY, no role grants it. `SHERIFF_REQUIRED_POLICIES` names the 5 charter
+  provisions sheriff authority rests on.
+- **`GovernanceService`** — `assertSheriffTargetable` = the action-time
+  pipeline: commission liveness → charter-policy gate (missing/inactive
+  provisions fail closed) → no-self → USER-only → no diplomats → target
+  holds no active commission (sheriffs can't try sheriffs) → nodeCovers
+  jurisdiction → conflict-of-interest (sheriff didn't file the case).
+  Helpers: `assertCommissionActive`, `requireActivePolicies`,
+  `assertNoConflict`, `permissionsFor`. `sheriff/mine` now returns the
+  caller's resolved permission set.
+- **`AdminService.setUserRole`** — added service-level PLATFORM guard:
+  ELECTORAL_ADMIN (or any non-PLATFORM) can never assign roles, closing
+  the rank-check gap that would've let electoral mint MODERATOR-tier.
+- **Tests** — 297/297: policy matrix per role combo, RolesGuard endpoint
+  matrix (USER→staff surfaces, ELECTORAL→all non-ELECTORAL sets, SUPER
+  bypass), setUserRole escalation, full sheriff pipeline (status beats
+  window, policy gate, active-sheriff target, COI).
+- **Live verified** — sheriff resolves [read, participate,
+  sheriff.moderate]; electoral resolves the full manage/oversight set.
