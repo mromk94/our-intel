@@ -22,6 +22,33 @@ class ScheduleElectionDto {
   @IsDateString() nominationsCloseAt!: string;
   @IsDateString() votingOpenAt!: string;
   @IsDateString() votingCloseAt!: string;
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  @IsOptional() @IsString() @MaxLength(4000) description?: string;
+  @IsOptional() @IsIn(['PLURALITY', 'APPROVAL']) votingMethod?: 'PLURALITY' | 'APPROVAL';
+  @IsOptional() @IsInt() @Min(0) @Max(100000) minParticipation?: number;
+  @IsOptional() @IsIn(['EARLIEST_CANDIDACY', 'OLDEST_ACCOUNT']) tieBreak?: 'EARLIEST_CANDIDACY' | 'OLDEST_ACCOUNT';
+  @IsOptional() @IsInt() @Min(7) @Max(730) termDays?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
+  @IsOptional() voterRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
+  @IsOptional() candidateRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
+}
+
+/** Material amendment — SCHEDULED drafts only; every change is audited. */
+class AmendElectionDto {
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  @IsOptional() @IsString() @MaxLength(4000) description?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(10) seats?: number;
+  @IsOptional() @IsIn(['PLURALITY', 'APPROVAL']) votingMethod?: 'PLURALITY' | 'APPROVAL';
+  @IsOptional() @IsInt() @Min(0) @Max(100000) minParticipation?: number;
+  @IsOptional() @IsIn(['EARLIEST_CANDIDACY', 'OLDEST_ACCOUNT']) tieBreak?: 'EARLIEST_CANDIDACY' | 'OLDEST_ACCOUNT';
+  @IsOptional() @IsInt() @Min(7) @Max(730) termDays?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
+  @IsOptional() voterRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
+  @IsOptional() candidateRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
+  @IsOptional() @IsDateString() nominationsOpenAt?: string;
+  @IsOptional() @IsDateString() nominationsCloseAt?: string;
+  @IsOptional() @IsDateString() votingOpenAt?: string;
+  @IsOptional() @IsDateString() votingCloseAt?: string;
 }
 
 class ReasonDto {
@@ -126,7 +153,7 @@ export class GovernanceAdminController {
 
   @Post('elections')
   @Roles(...ELECTORAL)
-  @ApiOperation({ summary: 'Schedule a community election' })
+  @ApiOperation({ summary: 'Schedule a community election — created as an unpublished draft' })
   schedule(@CurrentUser() user: User, @Body() dto: ScheduleElectionDto) {
     return this.elections.schedule({ id: user.id, role: user.role }, {
       level: dto.level, countryId: dto.countryId,
@@ -136,6 +163,31 @@ export class GovernanceAdminController {
       nominationsCloseAt: new Date(dto.nominationsCloseAt),
       votingOpenAt: new Date(dto.votingOpenAt),
       votingCloseAt: new Date(dto.votingCloseAt),
+      name: dto.name, description: dto.description,
+      votingMethod: dto.votingMethod, minParticipation: dto.minParticipation,
+      tieBreak: dto.tieBreak, termDays: dto.termDays,
+      challengeWindowHours: dto.challengeWindowHours,
+      voterRules: dto.voterRules, candidateRules: dto.candidateRules,
+    });
+  }
+
+  @Post('elections/:id/publish')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Publish a scheduled draft — the public announcement; sweep advances published only' })
+  publishElection(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.elections.publish({ id: user.id, role: user.role }, id);
+  }
+
+  @Patch('elections/:id')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Amend election design while SCHEDULED — audited; published changes notify followers' })
+  amend(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: AmendElectionDto) {
+    return this.elections.amend({ id: user.id, role: user.role }, id, {
+      ...dto,
+      nominationsOpenAt: dto.nominationsOpenAt ? new Date(dto.nominationsOpenAt) : undefined,
+      nominationsCloseAt: dto.nominationsCloseAt ? new Date(dto.nominationsCloseAt) : undefined,
+      votingOpenAt: dto.votingOpenAt ? new Date(dto.votingOpenAt) : undefined,
+      votingCloseAt: dto.votingCloseAt ? new Date(dto.votingCloseAt) : undefined,
     });
   }
 

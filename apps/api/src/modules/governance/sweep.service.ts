@@ -50,8 +50,11 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async advanceElections(now: Date) {
-    // SCHEDULED → NOMINATIONS at nominationsOpenAt.
-    const toOpen = await this.dueElections('SCHEDULED', { nominationsOpenAt: { lte: now } });
+    // SCHEDULED → NOMINATIONS at nominationsOpenAt — published drafts only;
+    // unpublished elections sit in draft until electoral announces them.
+    const toOpen = await this.dueElections('SCHEDULED', {
+      nominationsOpenAt: { lte: now }, publishedAt: { not: null },
+    });
     for (const e of toOpen) {
       await this.transition(e, 'SCHEDULED', 'NOMINATIONS', 'governance.nominations_opened',
         'Nominations open', 'Nominations are open for your community\'s sheriff election.');

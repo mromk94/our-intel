@@ -13,6 +13,10 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   votingOpenAt: new Date(NOW - 3600_000), votingCloseAt: new Date(NOW - 60_000),
   createdById: 'admin-1', tallySnapshot: null,
   certifiedById: null, certifiedAt: null, cancelledReason: null,
+  name: null, description: null, votingMethod: 'PLURALITY' as const, minParticipation: 0,
+  tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
+  challengesCloseAt: null, voterRules: null, candidateRules: null,
+  publishedAt: null, publishedById: null,
   createdAt: new Date(NOW - 30 * DAY),
   ...over,
 });

@@ -25,13 +25,35 @@ export interface GeoNode {
   localityId?: string | null;
 }
 
+/** Per-election eligibility overrides — never looser than the global floor. */
+export interface EligibilityRules {
+  minAccountAgeDays?: number;
+  requireVerifiedResidency?: boolean;
+}
+
 export interface ScheduleInput extends GeoNode {
   seats?: number;
   nominationsOpenAt: Date;
   nominationsCloseAt: Date;
   votingOpenAt: Date;
   votingCloseAt: Date;
+  name?: string;
+  description?: string;
+  votingMethod?: 'PLURALITY' | 'APPROVAL';
+  minParticipation?: number;
+  tieBreak?: 'EARLIEST_CANDIDACY' | 'OLDEST_ACCOUNT';
+  termDays?: number;
+  challengeWindowHours?: number;
+  voterRules?: EligibilityRules;
+  candidateRules?: EligibilityRules;
 }
+
+/** Config an electoral admin may amend while the election is still SCHEDULED. */
+const AMENDABLE_KEYS = [
+  'name', 'description', 'seats', 'votingMethod', 'minParticipation', 'tieBreak',
+  'termDays', 'challengeWindowHours', 'voterRules', 'candidateRules',
+  'nominationsOpenAt', 'nominationsCloseAt', 'votingOpenAt', 'votingCloseAt',
+] as const;
 
 const DEFAULT_MIN_ACCOUNT_AGE_DAYS = 30;
 const DEFAULT_SHERIFF_TERM_DAYS = 90;
@@ -289,6 +311,9 @@ export class ElectionsService {
     if (election.status !== 'TALLYING') {
       throw new ConflictException('Challenges are only open during tallying');
     }
+    if (election.challengesCloseAt && election.challengesCloseAt <= new Date()) {
+      throw new ConflictException('The challenge window for this election has closed');
+    }
     const ballot = await this.prisma.electionBallot.findFirst({
       where: { electionId, voterId: userId }, select: { id: true },
     });
@@ -322,6 +347,19 @@ export class ElectionsService {
     const adminId = actor.id;
     const node = await this.validateNode(input);
     this.validateWindows(input);
+    this.validateConfig(input);
+    // One office, one live election — a concurrent non-terminal election
+    // on the same node is a conflicting design and refused.
+    const conflict = await this.prisma.communityElection.findFirst({
+      where: {
+        ...node,
+        status: { in: ['SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED'] },
+      },
+      select: { id: true, status: true },
+    });
+    if (conflict) {
+      throw new ConflictException(`A ${conflict.status.toLowerCase()} election already covers this office and jurisdiction`);
+    }
     const election = await this.prisma.communityElection.create({
       data: {
         ...node,
@@ -330,6 +368,16 @@ export class ElectionsService {
         nominationsCloseAt: input.nominationsCloseAt,
         votingOpenAt: input.votingOpenAt,
         votingCloseAt: input.votingCloseAt,
+        name: input.name ?? null,
+        description: input.description ?? null,
+        votingMethod: input.votingMethod ?? 'PLURALITY',
+        minParticipation: input.minParticipation ?? 0,
+        tieBreak: input.tieBreak ?? 'EARLIEST_CANDIDACY',
+        termDays: input.termDays ?? null,
+        challengeWindowHours: input.challengeWindowHours ?? 48,
+        challengesCloseAt: this.challengeDeadline(input),
+        voterRules: input.voterRules ? (input.voterRules as Prisma.InputJsonValue) : Prisma.JsonNull,
+        candidateRules: input.candidateRules ? (input.candidateRules as Prisma.InputJsonValue) : Prisma.JsonNull,
         createdById: adminId,
       },
     });
@@ -345,8 +393,86 @@ export class ElectionsService {
     });
     await this.audit(adminId, 'governance.election_scheduled', election.id, {
       level: election.level, seats: election.seats,
+      votingMethod: election.votingMethod, minParticipation: election.minParticipation,
     });
-    return { election: this.publicElection(election) };
+    return { election: this.publicElection(election), published: false };
+  }
+
+  /**
+   * Draft → published — the public announcement. The sweep only advances
+   * published elections, so publication is the point of no quiet return:
+   * from here every material change goes through amend() with audit+notice.
+   */
+  async publish(actor: ElectoralActor, electionId: string) {
+    this.requirePerm(actor, 'election.create');
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'SCHEDULED') {
+      throw new ConflictException('Only a scheduled draft can be published');
+    }
+    if (election.publishedAt) throw new ConflictException('Election is already published');
+    const updated = await this.prisma.communityElection.update({
+      where: { id: electionId },
+      data: { publishedAt: new Date(), publishedById: actor.id },
+    });
+    await this.audit(actor.id, 'governance.election_published', electionId, {});
+    await this.notifyFollowers(election, 'Sheriff election announced',
+      `A sheriff election was announced for ${await this.nodeLabel(election)} — nominations open ${election.nominationsOpenAt.toDateString()}.`,
+      `gov:published:${electionId}`);
+    return { election: this.publicElection(updated), published: true };
+  }
+
+  /**
+   * Material amendment — permitted while SCHEDULED only. Every change is
+   * audited and, once published, communicated to followers: the charter
+   * forbids silent rule changes.
+   */
+  async amend(actor: ElectoralActor, electionId: string, patch: Partial<ScheduleInput>) {
+    this.requirePerm(actor, 'election.create');
+    const election = await this.mustElection(electionId);
+    if (election.status !== 'SCHEDULED') {
+      throw new ConflictException('Election rules are frozen once nominations open');
+    }
+    const data: Prisma.CommunityElectionUpdateInput = {};
+    const changed: string[] = [];
+    for (const key of AMENDABLE_KEYS) {
+      if (patch[key] === undefined) continue;
+      changed.push(key);
+    }
+    if (!changed.length) throw new BadRequestException('Nothing to amend');
+    const merged: Record<string, unknown> = { ...election };
+    for (const key of AMENDABLE_KEYS) {
+      if (patch[key] !== undefined) merged[key] = patch[key];
+    }
+    const mergedInput = merged as unknown as ScheduleInput;
+    if (changed.some((k) => k.endsWith('At'))) this.validateWindows(mergedInput);
+    this.validateConfig(mergedInput);
+
+    if (patch.name !== undefined) data.name = patch.name ?? null;
+    if (patch.description !== undefined) data.description = patch.description ?? null;
+    if (patch.seats !== undefined) data.seats = Math.max(1, patch.seats ?? 1);
+    if (patch.votingMethod !== undefined) data.votingMethod = patch.votingMethod;
+    if (patch.minParticipation !== undefined) data.minParticipation = patch.minParticipation;
+    if (patch.tieBreak !== undefined) data.tieBreak = patch.tieBreak;
+    if (patch.termDays !== undefined) data.termDays = patch.termDays ?? null;
+    if (patch.challengeWindowHours !== undefined) data.challengeWindowHours = patch.challengeWindowHours;
+    if (patch.voterRules !== undefined) data.voterRules = patch.voterRules ? (patch.voterRules as Prisma.InputJsonValue) : Prisma.JsonNull;
+    if (patch.candidateRules !== undefined) data.candidateRules = patch.candidateRules ? (patch.candidateRules as Prisma.InputJsonValue) : Prisma.JsonNull;
+    if (patch.nominationsOpenAt !== undefined) data.nominationsOpenAt = patch.nominationsOpenAt;
+    if (patch.nominationsCloseAt !== undefined) data.nominationsCloseAt = patch.nominationsCloseAt;
+    if (patch.votingOpenAt !== undefined) data.votingOpenAt = patch.votingOpenAt;
+    if (patch.votingCloseAt !== undefined) data.votingCloseAt = patch.votingCloseAt;
+    if (patch.challengeWindowHours !== undefined || patch.votingCloseAt !== undefined) {
+      data.challengesCloseAt = this.challengeDeadline(mergedInput);
+    }
+
+    const updated = await this.prisma.communityElection.update({ where: { id: electionId }, data });
+    await this.audit(actor.id, 'governance.election_amended', electionId, { changed });
+    if (election.publishedAt) {
+      await this.notifyFollowers(election, 'Election rules amended',
+        `The announced sheriff election for ${await this.nodeLabel(election)} was amended (${changed.join(', ')}).`,
+        `gov:amended:${electionId}:${updated.publishedAt?.getTime() ?? ''}:${changed.join(',')}`);
+    }
+    return { election: this.publicElection(updated), changed };
   }
 
   async cancel(actor: ElectoralActor, electionId: string, reason: string, reviewerId?: string) {
@@ -437,16 +563,39 @@ export class ElectionsService {
       throw new ConflictException('Tally snapshot does not match the live recount — investigate before certifying');
     }
 
-    // Winners: top `seats` ACCEPTED candidacies — votes desc, earliest
-    // candidacy first as the deterministic tie-break.
+    // Participation quorum — a certified mandate requires the configured
+    // minimum turnout; failing it is a public result, not a quiet pass.
+    const turnout = grouped.reduce((sum, g) => sum + g._count._all, 0);
+    if (turnout < election.minParticipation) {
+      await this.audit(adminId, 'governance.certify_blocked', electionId, {
+        reason: 'quorum', turnout, minParticipation: election.minParticipation,
+      });
+      throw new ConflictException(
+        `Participation quorum not met — ${turnout}/${election.minParticipation} ballots`,
+      );
+    }
+
+    // Winners: top `seats` ACCEPTED candidacies — votes desc, then the
+    // election's configured deterministic tie-break.
     const candidacies = await this.prisma.electionCandidacy.findMany({
       where: { electionId, status: 'ACCEPTED' },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, createdAt: true },
     });
+    const accountAge = new Map<string, number>();
+    if (election.tieBreak === 'OLDEST_ACCOUNT') {
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: candidacies.map((c) => c.userId) } },
+        select: { id: true, createdAt: true },
+      });
+      users.forEach((u) => accountAge.set(u.id, u.createdAt.getTime()));
+    }
     const winners = candidacies
       .map((c) => ({ ...c, votes: snapshot[c.id] ?? 0 }))
-      .sort((a, b) => b.votes - a.votes)
+      .sort((a, b) => b.votes - a.votes ||
+        (election.tieBreak === 'OLDEST_ACCOUNT'
+          ? (accountAge.get(a.userId) ?? Infinity) - (accountAge.get(b.userId) ?? Infinity)
+          : a.createdAt.getTime() - b.createdAt.getTime()))
       .slice(0, election.seats);
     if (!winners.length) throw new ConflictException('No eligible candidacies to certify');
 
@@ -454,7 +603,8 @@ export class ElectionsService {
     // its reviewer when second-review is configured.
     await this.assertSecondReviewer(actor, reviewerId, [election.createdById]);
 
-    const termDays = await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
+    const termDays = election.termDays
+      ?? await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
     const now = new Date();
     const termEnds = new Date(now.getTime() + termDays * DAY_MS);
 
@@ -682,12 +832,19 @@ export class ElectionsService {
   }) {
     return {
       id: e.id, level: e.level, status: e.status, seats: e.seats,
+      name: e.name, description: e.description,
       countryId: e.countryId, adminAreaId: e.adminAreaId, localityId: e.localityId,
       country: e.country?.name ?? null, countryIso: e.country?.iso2 ?? null,
       adminArea: e.adminArea?.name ?? null, locality: e.locality?.name ?? null,
       nominationsOpenAt: e.nominationsOpenAt, nominationsCloseAt: e.nominationsCloseAt,
       votingOpenAt: e.votingOpenAt, votingCloseAt: e.votingCloseAt,
       certifiedAt: e.certifiedAt, cancelledReason: e.cancelledReason,
+      // The published rulebook — public by charter (transparency).
+      votingMethod: e.votingMethod, minParticipation: e.minParticipation,
+      tieBreak: e.tieBreak, termDays: e.termDays,
+      challengeWindowHours: e.challengeWindowHours, challengesCloseAt: e.challengesCloseAt,
+      voterRules: e.voterRules, candidateRules: e.candidateRules,
+      publishedAt: e.publishedAt,
       createdAt: e.createdAt,
     };
   }
@@ -748,20 +905,59 @@ export class ElectionsService {
     if (vc <= new Date()) throw new BadRequestException('Voting close must be in the future');
   }
 
+  /** Election-design validation — the configured rules must be internally sane. */
+  private validateConfig(input: ScheduleInput) {
+    if (input.minParticipation !== undefined && (input.minParticipation < 0 || !Number.isInteger(input.minParticipation))) {
+      throw new BadRequestException('minParticipation must be a non-negative integer');
+    }
+    if (input.termDays !== undefined && input.termDays !== null &&
+        (!Number.isInteger(input.termDays) || input.termDays < 7 || input.termDays > 730)) {
+      throw new BadRequestException('termDays must be between 7 and 730');
+    }
+    if (input.challengeWindowHours !== undefined &&
+        (!Number.isInteger(input.challengeWindowHours) || input.challengeWindowHours < 1 || input.challengeWindowHours > 24 * 30)) {
+      throw new BadRequestException('challengeWindowHours must be between 1 and 720');
+    }
+    for (const rules of [input.voterRules, input.candidateRules]) {
+      if (rules?.minAccountAgeDays !== undefined &&
+          (!Number.isInteger(rules.minAccountAgeDays) || rules.minAccountAgeDays < 0)) {
+        throw new BadRequestException('Eligibility minAccountAgeDays must be a non-negative integer');
+      }
+    }
+  }
+
+  /** Challenges stay open for `challengeWindowHours` after the tally freeze. */
+  private challengeDeadline(input: Pick<ScheduleInput, 'votingCloseAt' | 'challengeWindowHours'>): Date {
+    return new Date(input.votingCloseAt.getTime() + (input.challengeWindowHours ?? 48) * 3600e3);
+  }
+
   /**
    * Franchise: ACTIVE account, minimum age, no ALL_WRITE restriction, and
    * residency inside the election's jurisdiction. Staff may vote; they
-   * may not run (assertCandidateEligible).
+   * may not run (assertCandidateEligible). Per-election voterRules can
+   * tighten (never loosen) the global floor.
    */
-  private async assertVoterEligible(userId: string, node: GeoNode): Promise<Jurisdiction> {
+  private async assertVoterEligible(userId: string, node: GeoNode & { voterRules?: unknown }): Promise<Jurisdiction> {
+    const rules = (node.voterRules ?? {}) as EligibilityRules;
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { status: true, createdAt: true },
     });
     if (!user || user.status !== 'ACTIVE') throw new ForbiddenException('Account is not eligible to vote');
-    const minAgeDays = await this.configInt('governance.minAccountAgeDays', DEFAULT_MIN_ACCOUNT_AGE_DAYS);
+    const minAgeDays = Math.max(
+      await this.configInt('governance.minAccountAgeDays', DEFAULT_MIN_ACCOUNT_AGE_DAYS),
+      rules.minAccountAgeDays ?? 0,
+    );
     if (Date.now() - user.createdAt.getTime() < minAgeDays * DAY_MS) {
       throw new ForbiddenException(`Accounts must be at least ${minAgeDays} days old to vote`);
+    }
+    if (rules.requireVerifiedResidency) {
+      const profile = await this.prisma.userProfile.findUnique({
+        where: { userId }, select: { residencyVerified: true },
+      });
+      if (!profile?.residencyVerified) {
+        throw new ForbiddenException('This election requires verified residency');
+      }
     }
     const restriction = await this.prisma.userRestriction.findFirst({
       where: {
@@ -778,14 +974,19 @@ export class ElectionsService {
     return jurisdiction;
   }
 
-  /** Candidates: voters + plain USER role + no live commission. */
-  private async assertCandidateEligible(userId: string, node: GeoNode) {
+  /** Candidates: voters + plain USER role + no live commission + candidateRules. */
+  private async assertCandidateEligible(userId: string, node: GeoNode & { voterRules?: unknown; candidateRules?: unknown }) {
+    const rules = (node.candidateRules ?? {}) as EligibilityRules;
     const user = await this.prisma.user.findUnique({
-      where: { id: userId }, select: { role: true },
+      where: { id: userId }, select: { role: true, createdAt: true },
     });
     if (!user) throw new ForbiddenException('Account not found');
     if (user.role !== 'USER') {
       throw new ForbiddenException('Staff accounts cannot stand for sheriff elections');
+    }
+    if (rules.minAccountAgeDays !== undefined &&
+        Date.now() - user.createdAt.getTime() < rules.minAccountAgeDays * DAY_MS) {
+      throw new ForbiddenException(`Candidates must hold accounts at least ${rules.minAccountAgeDays} days old`);
     }
     const active = await this.governance.activeCommissions(userId);
     if (active.length) {

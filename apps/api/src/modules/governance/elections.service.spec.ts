@@ -15,6 +15,10 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   votingOpenAt: new Date(NOW - 5 * DAY), votingCloseAt: new Date(NOW + 5 * DAY),
   createdById: 'admin-1', tallySnapshot: null,
   certifiedById: null, certifiedAt: null, cancelledReason: null,
+  name: null, description: null, votingMethod: 'PLURALITY' as const, minParticipation: 0,
+  tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
+  challengesCloseAt: null, voterRules: null, candidateRules: null,
+  publishedAt: null, publishedById: null,
   createdAt: new Date(NOW - 20 * DAY),
   ...over,
 });
@@ -22,6 +26,7 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
 const makePrisma = () => ({
   communityElection: {
     findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn().mockResolvedValue(null),
     create: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
   electionCandidacy: {
@@ -493,6 +498,134 @@ describe('ElectionsService — lifecycle', () => {
       const out = await s.get('e1');
       expect(out.candidacies[0].ballots).toBe(7);
       expect(out.totalBallots).toBe(7);
+    });
+  });
+
+  describe('election design (PROMPT 07)', () => {
+    const input = () => ({
+      level: 'ADMIN_AREA' as const, countryId: 'ng', adminAreaId: 'lagos-state',
+      nominationsOpenAt: new Date(NOW + DAY), nominationsCloseAt: new Date(NOW + 5 * DAY),
+      votingOpenAt: new Date(NOW + 5 * DAY), votingCloseAt: new Date(NOW + 10 * DAY),
+    });
+
+    it('refuses a concurrent non-terminal election on the same node', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findFirst.mockResolvedValue({ id: 'e9', status: 'VOTING' });
+      await expect(s.schedule(admin, input())).rejects.toThrow(/already covers this office/);
+    });
+
+    it('creates an unpublished draft + derives the challenge deadline', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.create.mockResolvedValue(election({ status: 'SCHEDULED' }));
+      await s.schedule(admin, { ...input(), name: 'Lagos State Sheriff', minParticipation: 5 });
+      const data = prisma.communityElection.create.mock.calls[0][0].data;
+      expect(data.name).toBe('Lagos State Sheriff');
+      expect(data.minParticipation).toBe(5);
+      expect(data.challengesCloseAt.getTime()).toBe(input().votingCloseAt.getTime() + 48 * 3600e3);
+      expect(data.publishedAt).toBeUndefined(); // draft until published
+    });
+
+    it('rejects invalid design values', async () => {
+      const { s } = svc();
+      await expect(s.schedule(admin, { ...input(), termDays: 3 })).rejects.toThrow(BadRequestException);
+      await expect(s.schedule(admin, { ...input(), challengeWindowHours: 0 })).rejects.toThrow(BadRequestException);
+      await expect(s.schedule(admin, { ...input(), voterRules: { minAccountAgeDays: -1 } })).rejects.toThrow(BadRequestException);
+    });
+
+    it('publish stamps the draft + announces; double-publish 409s', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'SCHEDULED' }));
+      prisma.communityElection.update.mockResolvedValue(election({ status: 'SCHEDULED', publishedAt: new Date() }));
+      const out = await s.publish(admin, 'e1');
+      expect(out.published).toBe(true);
+      expect(prisma.communityElection.update.mock.calls[0][0].data.publishedById).toBe('admin-1');
+
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'SCHEDULED', publishedAt: new Date() }));
+      await expect(s.publish(admin, 'e1')).rejects.toThrow(ConflictException);
+    });
+
+    it('amend works while SCHEDULED, audits the changed keys, freezes after', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'SCHEDULED', publishedAt: new Date() }));
+      prisma.communityElection.update.mockResolvedValue(election({ status: 'SCHEDULED' }));
+      const out = await s.amend(admin, 'e1', { minParticipation: 10, termDays: 60 });
+      expect(out.changed).toEqual(expect.arrayContaining(['minParticipation', 'termDays']));
+      const data = prisma.communityElection.update.mock.calls[0][0].data;
+      expect(data.minParticipation).toBe(10);
+      expect(data.termDays).toBe(60);
+      expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.election_amended');
+
+      // Published → followers notified (amendments are communicated)
+      // frozen once nominations open:
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'NOMINATIONS' }));
+      await expect(s.amend(admin, 'e1', { seats: 2 })).rejects.toThrow(ConflictException);
+    });
+
+    it('certify refuses below the participation quorum', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', tallySnapshot: { c1: 2 }, minParticipation: 5 }));
+      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+      prisma.electionBallot.groupBy.mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 2 } }]);
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(/quorum not met/i);
+    });
+
+    it('OLDEST_ACCOUNT tie-break prefers the older account', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', tallySnapshot: { c1: 3, c2: 3 }, tieBreak: 'OLDEST_ACCOUNT' }));
+      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+      prisma.electionBallot.groupBy.mockResolvedValue([
+        { candidacyId: 'c1', _count: { _all: 3 } }, { candidacyId: 'c2', _count: { _all: 3 } },
+      ]);
+      prisma.electionCandidacy.findMany.mockResolvedValue([
+        { id: 'c1', userId: 'u-young', createdAt: new Date(NOW - DAY) },
+        { id: 'c2', userId: 'u-old', createdAt: new Date(NOW) },
+      ]);
+      prisma.user.findMany.mockResolvedValue([
+        { id: 'u-young', createdAt: new Date(NOW - 10 * DAY) },
+        { id: 'u-old', createdAt: new Date(NOW - 400 * DAY) },
+      ]);
+      prismaTx = {
+        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
+        communityElection: { update: jest.fn() },
+      };
+      await s.certify(admin, 'e1');
+      const mint = (prismaTx.sheriffCommission as { create: jest.Mock }).create.mock.calls[0][0].data;
+      expect(mint.userId).toBe('u-old');
+    });
+
+    it('per-election termDays overrides the global term', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', tallySnapshot: { c1: 3 }, termDays: 45 }));
+      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+      prisma.electionBallot.groupBy.mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 3 } }]);
+      prisma.electionCandidacy.findMany.mockResolvedValue([{ id: 'c1', userId: 'u1', createdAt: new Date() }]);
+      prismaTx = {
+        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
+        communityElection: { update: jest.fn() },
+      };
+      await s.certify(admin, 'e1');
+      const mint = (prismaTx.sheriffCommission as { create: jest.Mock }).create.mock.calls[0][0].data;
+      const span = mint.termEndsAt.getTime() - mint.termStartAt.getTime();
+      expect(span).toBe(45 * DAY);
+    });
+
+    it('challenge window closes at challengesCloseAt', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', challengesCloseAt: new Date(NOW - 1000) }));
+      await expect(s.challenge('u1', 'e1', 'fraud')).rejects.toThrow(/window.*closed/i);
+    });
+
+    it('voterRules tighten (never loosen) the account-age floor', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'VOTING', voterRules: { minAccountAgeDays: 365 } }));
+      prisma.electionCandidacy.findFirst.mockResolvedValue({ id: 'c1' });
+      prisma.user.findUnique.mockResolvedValue({ status: 'ACTIVE', createdAt: new Date(NOW - 100 * DAY) });
+      await expect(s.vote('u1', 'e1', 'c1')).rejects.toThrow(/at least 365 days/);
     });
   });
 });

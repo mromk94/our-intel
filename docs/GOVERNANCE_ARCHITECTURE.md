@@ -696,6 +696,31 @@ active commission (read-only). Mobile follows.
    Live-verified: electoral→403 on caretaker route, thin justification
    →400, 90d ask→30d cap, resign→instant authority loss.
 
+**Phase 2c — election management engine (PROMPT 07)** ✅ landed
+8b. `CommunityElection` gained the full design surface: name,
+   description, votingMethod (PLURALITY default), minParticipation
+   quorum, tieBreak (EARLIEST_CANDIDACY/OLDEST_ACCOUNT),
+   per-election termDays + challengeWindowHours, voterRules /
+   candidateRules JSON eligibility overrides (tighten-only vs global
+   floors), publishedAt/publishedById, challengesCloseAt (derived
+   votingClose + window). `schedule` creates an UNPUBLISHED draft —
+   the sweep only advances published elections (draft gating at the
+   phase-transition query) — and refuses a conflicting non-terminal
+   election on the same office+node (findFirst over ACTIVE-covering
+   statuses). `publish` stamps publishedAt/publishedById, audits,
+   announces to followers (OutboxEvent fan-out via
+   NotificationDispatchService, idempotent event keys); double-publish
+   409s. `amend` is permitted while SCHEDULED only, validates the
+   merged config, audits `governance.election_amended` with the exact
+   changed keys, and notifies followers once published — the charter
+   forbids silent rule changes. `challenge` enforces the per-election
+   window; `certify` honors quorum (minParticipation), per-election
+   termDays, and deterministic tie-breaks. Note: DTO patches are read
+   via `!== undefined` (class instances define every declared field —
+   `in` is unreliable). Live-verified: draft→conflict 409→publish→
+   amend (audited keys)→double-publish 409→cancel; audit trail
+   scheduled→published→amended→cancelled.
+
 **Phase 3 — surfaces**
 9. Admin app Governance panel (elections, commissions, oversight,
    challenges) + electoral admin login scope.

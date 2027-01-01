@@ -430,6 +430,7 @@ model User {
   ballotsCast            ElectionBallot[]    @relation("ballot_voter")
   challengesFiled        ElectionChallenge[] @relation("challenge_challenger")
   challengesDecided      ElectionChallenge[] @relation("challenge_decider")
+  electionsPublished     CommunityElection[] @relation("election_publisher")
   commissions            SheriffCommission[] @relation("commission_holder")
   commissionsAppointed   SheriffCommission[] @relation("commission_appointer")
   commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
@@ -2032,6 +2033,19 @@ enum ElectionStatus {
   CANCELLED
 }
 
+/// Voting method — ballots are single-choice rows today; APPROVAL is a
+/// declared design slot for a future multi-choice ballot type.
+enum ElectionVotingMethod {
+  PLURALITY
+  APPROVAL
+}
+
+/// Deterministic tie resolution between equal-vote candidacies.
+enum ElectionTieBreak {
+  EARLIEST_CANDIDACY
+  OLDEST_ACCOUNT
+}
+
 enum CandidacyStatus {
   NOMINATED
   ACCEPTED
@@ -2091,6 +2105,24 @@ model CommunityElection {
   certifiedById      String?           @map("certified_by_id") @db.Uuid
   certifiedAt        DateTime?         @map("certified_at") @db.Timestamptz
   cancelledReason    String?           @map("cancelled_reason")
+  /// Election design (PROMPT 07) — configured at schedule, amendable with
+  /// audit+notice until nominations open, frozen thereafter.
+  name               String?
+  description        String?
+  votingMethod       ElectionVotingMethod @default(PLURALITY) @map("voting_method")
+  minParticipation   Int                  @default(0) @map("min_participation")
+  tieBreak           ElectionTieBreak     @default(EARLIEST_CANDIDACY) @map("tie_break")
+  /// Per-election sheriff term override; null → governance.sheriffTermDays.
+  termDays           Int?                 @map("term_days")
+  /// Challenge acceptance window after the tally freeze.
+  challengeWindowHours Int                @default(48) @map("challenge_window_hours")
+  challengesCloseAt  DateTime?            @map("challenges_close_at") @db.Timestamptz
+  /// Per-election eligibility overrides — never looser than the global floor.
+  voterRules         Json?                @map("voter_rules") @db.JsonB
+  candidateRules     Json?                @map("candidate_rules") @db.JsonB
+  /// Draft → published: the sweep only advances published elections.
+  publishedAt        DateTime?            @map("published_at") @db.Timestamptz
+  publishedById      String?              @map("published_by_id") @db.Uuid
   createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz
 
   country     Country             @relation(fields: [countryId], references: [id])
@@ -2098,6 +2130,7 @@ model CommunityElection {
   locality    Locality?           @relation(fields: [localityId], references: [id], onDelete: SetNull)
   createdBy   User                @relation("election_creator", fields: [createdById], references: [id])
   certifiedBy User?               @relation("election_certifier", fields: [certifiedById], references: [id], onDelete: SetNull)
+  publishedBy User?               @relation("election_publisher", fields: [publishedById], references: [id], onDelete: SetNull)
   candidacies ElectionCandidacy[]
   ballots     ElectionBallot[]
   challenges  ElectionChallenge[]
