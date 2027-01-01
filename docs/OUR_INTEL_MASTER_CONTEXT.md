@@ -1497,3 +1497,46 @@ clear, confident copy — never praise/gamification on sensitive events.
   is saved. We'll send it when you're back online."; publish nudge.
 - **Verified** — web+ui tsc, flutter analyze clean; screenshots
   p19-pins.png (nested pin), p19-around.png (?mode= deep-link).
+
+## QC round — hydration, pin dropdown v2, report/flag UI, profile upgrade, click smoothness
+
+- **Hydration fix** — `getToken()` evaluated during render diverged SSR/client
+  (the reported crash on `/u/larryt`). Six sites converted to post-mount
+  `useState` + `useEffect`: u/[handle], intel/[id], around, preferences,
+  incidents/[id], ai. Feed/map were already effect-scoped.
+- **`components/menu.tsx`** — shared anchored dropdown (label/hint/icon/danger
+  items, Esc + backdrop close, `aria-haspopup="menu"`). The "Around You" pin is
+  now a single pill that reveals a menu on click (Around You + My area →
+  `/around?mode=NEIGHBOURHOOD`) — no always-visible nested sub-link. Caret
+  rotates via `.oi-menu--open .oi-menu__caret`.
+- **`components/report-dialog.tsx`** — shared flag dialog (Modal + reason
+  Select + optional detail). Reasons constrained to the real
+  `ContentReportReason` enum (6 values). Posts to `/v1/intel/:id/report` or
+  `/v1/comments/:id/report` — real endpoints, no fake success.
+- **Flag UI wiring** — feed card `…` → menu (Open report / Report this
+  report); intel detail Report button + every CommentItem's flag action
+  (new `onReport` prop, `--flag` action variant, threaded to replies);
+  incidents room comments. Mobile: `showReportSheet` in
+  design_system/components.dart (reason radios + detail) — intel report flag,
+  `_CommentTile` flag chip (threaded to replies), incidents discussion rows.
+- **Menu clipping fix** — `.oi-card` overflow:hidden and `.oi-feed-slot`
+  content-visibility paint containment clipped open dropdowns. `:has()`
+  rules unclip + raise the slot's stacking only while a menu is open.
+- **Profile `/u/[handle]`** — rebuilt: hero card (avatar, verified name,
+  handle, LocationPill, residency chip, member-since, follow + overflow
+  block menu), stat strip, About card (location/residency/status rows),
+  and a real Reports list with verification badge + source links +
+  cursor Load more. Skeleton loading state.
+- **API** — `byHandle` now falls back to a UUID lookup (fixes notification
+  `/u/:id` links that 404'd). New `GET /v1/users/:handle/reports` —
+  cursor-paginated published+public+non-anonymous reports with the same
+  visibility/block guards as the profile. Refactored into
+  `resolvePublicUser` + `assertViewable`.
+- **Click smoothness** — raw `<a href>` internal anchors → next/link
+  (SPA nav + auto prefetch): intel author link, room chips, sign-in,
+  feed map link, pro report refs. Feed cards `router.prefetch` on hover.
+  Hydration fix also removes the "first click eaten" symptom.
+- **Verified** — api+web+ui tsc, flutter analyze, 170/170 api tests, live
+  curl of both endpoints, screenshots qc-{profile,feed,pin-menu,card-menu,
+  report-dialog}.png. Note: `profile.reportCount` denorm counter reads 0
+  while the reports list is populated — stale seed data, not a UI bug.

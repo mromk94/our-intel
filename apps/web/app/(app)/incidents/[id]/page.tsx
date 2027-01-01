@@ -9,6 +9,8 @@ import type { CommentData } from '@our-intel/ui';
 import type { VerificationStatus } from '@our-intel/shared-types';
 import { api, getToken } from '../../../../lib/api';
 import { friendlyError } from '../../../../lib/plain';
+import { say } from '../../../../lib/delight';
+import { ReportDialog } from '../../../../components/report-dialog';
 import {
   IAlert, IBolt, ICheck, ICheckCircle, IClock, IEvidence, IFlag, IMessages, IPin, IShare,
 } from '../../../../components/icons';
@@ -120,7 +122,11 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [section, setSection] = useState('timeline');
-  const signedIn = typeof window !== 'undefined' && !!getToken();
+  const [flagId, setFlagId] = useState<string | null>(null);
+  const [flagNote, setFlagNote] = useState(false);
+  // Post-mount gate — reading getToken() during render diverges SSR/client.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!getToken()), []);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
@@ -534,14 +540,29 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
               onReact={signedIn ? reactComment : undefined}
               onLoadReplies={loadReplies}
               isReplyLoading={(cid) => loadingReplies.has(cid)}
+              onReport={signedIn ? (cid) => setFlagId(cid) : undefined}
             />
           ))}
           {comments.length === 0 && <p className="oi-caption">No discussion yet.</p>}
           {commentCursor && (
             <Button variant="ghost" onClick={() => void loadMoreComments()}>Load more</Button>
           )}
+          {flagNote && (
+            <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)', textAlign: 'center' }}>{say.flagged}</p>
+          )}
         </div>
       </section>
+      <ReportDialog
+        open={flagId !== null}
+        path={flagId ? `/v1/comments/${flagId}/report` : ''}
+        subject="Report this comment — moderators will review it."
+        onClose={() => setFlagId(null)}
+        onDone={(ok) => {
+          if (!ok) return;
+          setFlagNote(true);
+          setTimeout(() => setFlagNote(false), 3000);
+        }}
+      />
     </main>
   );
 }

@@ -230,13 +230,20 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     }
   }
 
-  Future<void> _reportContent() async {
-    final r = await AuthState.instance
-        .call('POST', '/v1/intel/${widget.intelId}/report', body: {'reason': 'OTHER'});
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(r.ok ? 'Reported to moderators' : (r.error ?? 'Failed'))));
-    }
+  Future<void> _reportContent() {
+    return showReportSheet(
+      context,
+      path: '/v1/intel/${widget.intelId}/report',
+      subject: "Report this report — tell moderators what's wrong.",
+    );
+  }
+
+  Future<void> _reportComment(String commentId) {
+    return showReportSheet(
+      context,
+      path: '/v1/comments/$commentId/report',
+      subject: 'Report this comment — moderators will review it.',
+    );
   }
 
   String _rel(String? iso) {
@@ -410,6 +417,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
               signedIn: signedIn,
               onPostReply: (parentId, body) => _postReply(parentId, body),
               onReact: _reactComment,
+              onReport: signedIn ? _reportComment : null,
             ),
           if (_comments.isEmpty)
             Text('No comments yet — share what you saw or know.', style: AppTypography.meta),
@@ -581,6 +589,7 @@ class _CommentTile extends StatefulWidget {
     required this.signedIn,
     this.onPostReply,
     this.onReact,
+    this.onReport,
     this.depth = 0,
   });
 
@@ -589,6 +598,7 @@ class _CommentTile extends StatefulWidget {
   final bool signedIn;
   final Future<bool> Function(String parentId, String body)? onPostReply;
   final Future<void> Function(String commentId, String kind)? onReact;
+  final void Function(String commentId)? onReport;
   final int depth;
 
   @override
@@ -677,6 +687,15 @@ class _CommentTileState extends State<_CommentTile> {
                   enabled: true,
                   onTap: () => setState(() => _replyOpen = !_replyOpen),
                 ),
+              if (widget.onReport != null)
+                _ReactionChip(
+                  icon: Icons.flag_outlined,
+                  label: 'Report',
+                  count: 0,
+                  active: false,
+                  enabled: widget.signedIn,
+                  onTap: () => widget.onReport!(c['id'] as String),
+                ),
             ],
           ),
           if (_replyOpen)
@@ -718,6 +737,7 @@ class _CommentTileState extends State<_CommentTile> {
               signedIn: widget.signedIn,
               onPostReply: widget.onPostReply,
               onReact: widget.onReact,
+              onReport: widget.onReport,
               depth: widget.depth + 1,
             ),
         ],

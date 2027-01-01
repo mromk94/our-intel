@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app/api.dart';
 import '../app/prefs.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -629,6 +630,130 @@ class _OiHintState extends State<OiHint> {
                 padding: const EdgeInsets.all(2),
                 child: Icon(Icons.close, size: 14, color: scheme.onSurfaceVariant),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared "report this content" sheet — one moderation flow for reports and
+/// comments. Posts a real flag to `path`; only confirms on a real 2xx.
+Future<void> showReportSheet(
+  BuildContext context, {
+  required String path,
+  String? subject,
+}) {
+  return showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => _ReportSheet(path: path, subject: subject),
+  );
+}
+
+class _ReportSheet extends StatefulWidget {
+  const _ReportSheet({required this.path, this.subject});
+
+  final String path;
+  final String? subject;
+
+  @override
+  State<_ReportSheet> createState() => _ReportSheetState();
+}
+
+class _ReportSheetState extends State<_ReportSheet> {
+  static const _reasons = [
+    ('FALSE_INFORMATION', 'False or misleading information'),
+    ('SPAM', 'Spam or advertising'),
+    ('HARASSMENT', 'Harassment or hate'),
+    ('VIOLENCE', 'Threats or violence'),
+    ('PRIVACY', "Exposes someone's private information"),
+    ('OTHER', 'Something else'),
+  ];
+
+  String _reason = 'OTHER';
+  bool _busy = false;
+  final _detail = TextEditingController();
+
+  @override
+  void dispose() {
+    _detail.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    setState(() => _busy = true);
+    final r = await AuthState.instance.call('POST', widget.path, body: {
+      'reason': _reason,
+      if (_detail.text.trim().isNotEmpty) 'detail': _detail.text.trim(),
+    });
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(r.ok
+          ? 'Flagged — moderators will take a look.'
+          : (r.error ?? "Couldn't send the report — try again.")),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: AppSpacing.s6,
+          right: AppSpacing.s6,
+          top: AppSpacing.s6,
+          bottom: AppSpacing.s6 + MediaQuery.of(context).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Report this content', style: AppTypography.titleSection),
+            const SizedBox(height: AppSpacing.s2),
+            Text(
+              widget.subject ??
+                  "Tell moderators what's wrong. Flags are reviewed — reporting doesn't remove content instantly.",
+              style: AppTypography.bodySmall.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: AppSpacing.s3),
+            for (final (value, label) in _reasons)
+              RadioListTile<String>(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(label, style: AppTypography.bodySmall),
+                value: value,
+                groupValue: _reason,
+                onChanged: _busy ? null : (v) => setState(() => _reason = v ?? 'OTHER'),
+              ),
+            TextField(
+              controller: _detail,
+              maxLength: 500,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                hintText: 'Anything else we should know? (optional)',
+                isDense: true,
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.s3),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.s2),
+                FilledButton(
+                  onPressed: _busy ? null : _send,
+                  child: Text(_busy ? 'Sending…' : 'Send report'),
+                ),
+              ],
             ),
           ],
         ),

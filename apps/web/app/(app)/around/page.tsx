@@ -154,7 +154,9 @@ export default function AroundPage() {
   const [locating, setLocating] = useState(false);
   const [followed, setFollowed] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
-  const signedIn = !!getToken();
+  // Post-mount gate — getToken() during render diverges SSR/client.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!getToken()), []);
 
   const mapEl = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);

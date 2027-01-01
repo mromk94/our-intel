@@ -688,6 +688,17 @@ class _IncidentRoomScreenState extends State<IncidentRoomScreen> {
                 ],
               ),
             ),
+            if (AuthState.instance.signedIn)
+              IconButton(
+                icon: const Icon(Icons.flag_outlined, size: 16),
+                tooltip: 'Report comment',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => showReportSheet(
+                  context,
+                  path: '/v1/comments/${c['id']}/report',
+                  subject: 'Report this comment — moderators will review it.',
+                ),
+              ),
           ]),
         ),
       if (_comments.isEmpty)

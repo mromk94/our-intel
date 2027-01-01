@@ -1,12 +1,14 @@
 'use client';
 
 import { use, useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button, CommentItem, EmptyState, LocationHeader, StatusIndicator, VerificationBadge } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../../components/screen-stub';
 import { Hint, LoadingNote } from '../../../../components/plain-ux';
+import { ReportDialog } from '../../../../components/report-dialog';
 import { api, getToken } from '../../../../lib/api';
 import { nudge, say } from '../../../../lib/delight';
 import { markExplored } from '../../../../lib/learn';
@@ -154,7 +156,9 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [followedArea, setFollowedArea] = useState(false);
   const [staleAt, setStaleAt] = useState<number | null>(null);
   const netState = useNetwork();
-  const signedIn = typeof window !== 'undefined' && !!getToken();
+  // Post-mount gate — reading getToken() during render diverges SSR/client.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!getToken()), []);
 
   useEffect(() => {
     markExplored('verification');
@@ -240,13 +244,18 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
     } catch { /* clipboard unavailable */ }
   };
 
-  const reportContent = async () => {
-    const reason = window.prompt('Report reason (SPAM, MISINFORMATION, HARASSMENT, ILLEGAL, GRAPHIC, OTHER):', 'OTHER');
-    if (!reason) return;
-    const r = await api.post(`/v1/intel/${id}/report`, { reason: reason.toUpperCase() });
-    setNotice(r.ok ? say.flagged : (r.error ?? 'Report failed'));
-    setTimeout(() => setNotice(null), 3000);
-  };
+  /* Flag/report flow — shared dialog for the report itself and comments. */
+  const [reportTarget, setReportTarget] = useState<{ path: string; subject?: string } | null>(null);
+  const reportContent = () =>
+    setReportTarget({
+      path: `/v1/intel/${id}/report`,
+      subject: 'Report this report — tell moderators what\'s wrong. Flags are reviewed.',
+    });
+  const reportComment = (cid: string) =>
+    setReportTarget({
+      path: `/v1/comments/${cid}/report`,
+      subject: 'Report this comment — moderators will review it.',
+    });
 
   const postComment = async () => {
     const body = draft.trim();
@@ -400,7 +409,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       )}
       <p className="oi-meta">
         {report.author
-          ? <a href={`/u/${report.author.handle}`}>{report.author.profile?.displayName ?? `@${report.author.handle}`}</a>
+          ? <Link href={`/u/${report.author.handle}`}>{report.author.profile?.displayName ?? `@${report.author.handle}`}</Link>
           : 'Anonymous report'}
         {' · '}{relTime(report.publishedAt)}{' · '}{report.publicRef}
       </p>
@@ -413,10 +422,10 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       {(report.incidents ?? []).length > 0 && (
         <div className="oi-row" style={{ margin: '0 0 var(--oi-space-4)', flexWrap: 'wrap' }}>
           {(report.incidents ?? []).map((i) => (
-            <a key={i.publicRef} href={`/incidents/${i.publicRef}`} className="oi-room-chip">
+            <Link key={i.publicRef} href={`/incidents/${i.publicRef}`} className="oi-room-chip">
               <IAlert size={12} /> Incident room: {i.title}
               <span className="oi-room-chip__status">{i.status.toLowerCase()}</span>
-            </a>
+            </Link>
           ))}
         </div>
       )}
@@ -486,7 +495,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         )}
       </div>
       {notice && <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)' }}>{notice}</p>}
-      {!signedIn && <p className="oi-caption"><a href="/login">Sign in</a> to confirm, react, save or discuss.</p>}
+      {!signedIn && <p className="oi-caption"><Link href="/login">Sign in</Link> to confirm, react, save or discuss.</p>}
 
       <p className="oi-meta">
         {counts.confirmations} confirmations · {counts.comments} comments · {counts.updates} updates
@@ -522,6 +531,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
             onReact={signedIn ? reactComment : undefined}
             onLoadReplies={loadReplies}
             isReplyLoading={(cid) => loadingReplies.has(cid)}
+            onReport={signedIn ? reportComment : undefined}
           />
         ))}
         {comments.length === 0 && <p className="oi-caption">No comments yet — share what you saw or know.</p>}
@@ -531,6 +541,17 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
           </div>
         )}
       </div>
+      <ReportDialog
+        open={reportTarget !== null}
+        path={reportTarget?.path ?? ''}
+        subject={reportTarget?.subject}
+        onClose={() => setReportTarget(null)}
+        onDone={(ok) => {
+          if (!ok) return;
+          setNotice(say.flagged);
+          setTimeout(() => setNotice(null), 3000);
+        }}
+      />
     </ScreenStub>
   );
 }

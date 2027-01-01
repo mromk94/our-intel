@@ -41,17 +41,44 @@ export class UsersService {
     return typeof v === 'string' ? v : 'public';
   }
 
-  /**
-   * Public profile — honors profileVisibility ('public' | 'members' |
-   * 'private') and blocks (a blocker/blocked pair never sees each other).
-   */
-  async byHandle(handle: string, viewer?: { id: string } | null) {
-    const user = await this.prisma.user.findFirst({
-      where: { handle: handle.replace(/^@/, ''), status: 'ACTIVE', deletedAt: null },
-      select: { ...PUBLIC_PROFILE_SELECT, preferences: { select: { privacy: true } } },
-    });
-    if (!user) throw new NotFoundException(`User '${handle}' not found`);
+  /** Card-level fields for a user's public reports on their profile. */
+  private static readonly PUBLIC_REPORT_SELECT = {
+    id: true, publicRef: true, reportType: true, title: true, description: true,
+    verificationStatus: true, incidentStatus: true, lifecycle: true,
+    eventAt: true, publishedAt: true, createdAt: true, anonymousDisplay: true,
+    category: { select: { key: true, label: true } },
+    country: { select: { iso2: true, name: true } },
+    adminArea: { select: { name: true } },
+    locality: { select: { name: true } },
+    _count: { select: { confirmations: true, comments: true, updates: true } },
+  } satisfies Prisma.IntelReportSelect;
 
+  /**
+   * Resolve a public-profile user by handle, falling back to a UUID when the
+   * param looks like one — notification targets link `/u/:id`.
+   */
+  private async resolvePublicUser(handle: string) {
+    const clean = handle.replace(/^@/, '');
+    const select = { ...PUBLIC_PROFILE_SELECT, preferences: { select: { privacy: true } } } as const;
+    let user = await this.prisma.user.findFirst({
+      where: { handle: clean, status: 'ACTIVE', deletedAt: null },
+      select,
+    });
+    if (!user && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)) {
+      user = await this.prisma.user.findFirst({
+        where: { id: clean, status: 'ACTIVE', deletedAt: null },
+        select,
+      });
+    }
+    return user;
+  }
+
+  /** Enforce profileVisibility + blocks for any public surface on a user. */
+  private async assertViewable(
+    user: { id: string; preferences: { privacy: unknown } | null },
+    viewer: { id: string } | null | undefined,
+    handle: string,
+  ) {
     const visibility = this.visibilityOf(user.preferences?.privacy);
     if (visibility === 'private') {
       throw new ForbiddenException('This profile is private');
@@ -72,10 +99,40 @@ export class UsersService {
       });
       if (edge) throw new NotFoundException(`User '${handle}' not found`);
     }
+  }
+
+  /**
+   * Public profile — honors profileVisibility ('public' | 'members' |
+   * 'private') and blocks (a blocker/blocked pair never sees each other).
+   */
+  async byHandle(handle: string, viewer?: { id: string } | null) {
+    const user = await this.resolvePublicUser(handle);
+    if (!user) throw new NotFoundException(`User '${handle}' not found`);
+    await this.assertViewable(user, viewer, handle);
 
     const publicUser = { ...user } as Record<string, unknown>;
     delete publicUser.preferences;
     return publicUser;
+  }
+
+  /** A user's published public reports — the "posts" list on their profile. */
+  async reportsByHandle(handle: string, q: CursorQueryDto, viewer?: { id: string } | null) {
+    const user = await this.resolvePublicUser(handle);
+    if (!user) throw new NotFoundException(`User '${handle}' not found`);
+    await this.assertViewable(user, viewer, handle);
+
+    const page = await paginateById(this.prisma.intelReport, q, {
+      where: {
+        authorId: user.id,
+        // Anonymous reports must never be publicly attributed to their author.
+        anonymousDisplay: false,
+        lifecycle: { in: ['PUBLISHED', 'UPDATED', 'CORRECTED'] },
+        visibility: 'PUBLIC',
+        deletedAt: null,
+      },
+      select: UsersService.PUBLIC_REPORT_SELECT,
+    });
+    return { items: page.items, nextCursor: page.nextCursor };
   }
 
   /**

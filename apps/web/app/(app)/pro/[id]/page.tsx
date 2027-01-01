@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { api } from '../../../../lib/api';
 
@@ -220,7 +221,7 @@ export default function OrgDashboardPage() {
             return (
               <div key={rr.ref} className="pro-card" style={{ marginBottom: 10 }}>
                 <div className="pro-card-top">
-                  <a href={`/intel/${rr.ref}`} className="pro-ref"><span className="dot" style={{ background: VERIFY_STYLE[rr.verificationStatus] }} />{rr.ref}</a>
+                  <Link href={`/intel/${rr.ref}`} className="pro-ref"><span className="dot" style={{ background: VERIFY_STYLE[rr.verificationStatus] }} />{rr.ref}</Link>
                   <span className="pro-card-meta">{rr.publishedAt ? new Date(rr.publishedAt).toLocaleString() : ''}</span>
                 </div>
                 <strong>{rr.title ?? '(untitled)'}</strong>

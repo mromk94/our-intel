@@ -10,10 +10,12 @@ import { ScreenStub } from '../../components/screen-stub';
 import { Brand } from '../../components/logo';
 import { VariantImg } from '../../components/media';
 import {
-  IAlert, IArrowUp, IBell, IBookmark, ICheck, ICheckCircle, IGlobe,
+  IAlert, IAround, IArrowUp, IBell, IBookmark, ICheck, ICheckCircle, IChevronRight, IGlobe,
   IInbox, IMessages, IMore, IPeople, IPin, IRefresh, IRepost, ISearch,
   ISort, IUpvote,
 } from '../../components/icons';
+import { Menu } from '../../components/menu';
+import { ReportDialog } from '../../components/report-dialog';
 import Link from 'next/link';
 import { Hint, IllusCards, LoadingNote, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
@@ -132,6 +134,8 @@ export default function HomePage() {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const segRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
+  const [flagId, setFlagId] = useState<string | null>(null);
+  const [flagged, setFlagged] = useState(false);
 
   useEffect(() => {
     markExplored('feed');
@@ -427,10 +431,12 @@ export default function HomePage() {
       {prefs.shortcuts.length > 0 && (
         <nav className="oi-pins" aria-label="Pinned shortcuts">
           {prefs.shortcuts.map((s) => s.href === '/around' ? (
-            <span key={s.label} className="oi-pin-stack">
-              <Link href={s.href}><IPin size={12} /> {s.label}</Link>
-              <Link href="/around?mode=NEIGHBOURHOOD" className="oi-pin-sub">My area</Link>
-            </span>
+            <Menu key={s.label} label={`${s.label} options`}
+              trigger={<><IPin size={12} /> {s.label} <span className="oi-menu__caret"><IChevronRight size={11} /></span></>}
+              items={[
+                { label: 'Around You', hint: 'Explore near any place', icon: <IAround size={14} />, onSelect: () => router.push('/around') },
+                { label: 'My area', hint: 'Your neighbourhood, at a glance', icon: <IPin size={14} />, onSelect: () => router.push('/around?mode=NEIGHBOURHOOD') },
+              ]} />
           ) : (
             <Link key={s.label} href={s.href}><IPin size={12} /> {s.label}</Link>
           ))}
@@ -529,7 +535,7 @@ export default function HomePage() {
           />
           <p className="oi-caption" style={{ textAlign: 'center', marginTop: -8 }}>
             Looking for something nearby?{' '}
-            <a href="/map" style={{ color: 'var(--oi-accent-primary)' }}>Open the map</a>
+            <Link href="/map" style={{ color: 'var(--oi-accent-primary)' }}>Open the map</Link>
           </p>
         </>
       )}
@@ -558,7 +564,8 @@ export default function HomePage() {
           return (
             // content-visibility skips layout+paint for offscreen cards; the
             // intrinsic-size estimate keeps the scrollbar stable.
-            <div key={c.id} className="oi-feed-slot">
+            <div key={c.id} className="oi-feed-slot"
+              onMouseEnter={() => router.prefetch(`/intel/${c.id}`)}>
               <IntelCard
                 variant={cardVariant(c)}
                 intel={{
@@ -592,7 +599,7 @@ export default function HomePage() {
                   },
                   media: gallery,
                 }}
-                onPress={(id) => router.push(`/intel/${id}`)}
+                onPress={(id) => { router.prefetch(`/intel/${id}`); router.push(`/intel/${id}`); }}
                 actions={
                   <>
                     <ActionBtn active={c.viewer?.reactions.includes('UPVOTE')} disabled={!signedIn}
@@ -613,10 +620,20 @@ export default function HomePage() {
                       onClick={(e) => { e.stopPropagation(); void act(c.id, 'bookmark'); }}>
                       <IBookmark size={14} />
                     </ActionBtn>
-                    <ActionBtn aria-label="More actions"
-                      onClick={(e) => { e.stopPropagation(); router.push(`/intel/${c.id}`); }}>
-                      <IMore size={14} />
-                    </ActionBtn>
+                    <Menu
+                      label="More actions"
+                      align="end"
+                      trigger={<IMore size={14} />}
+                      items={[
+                        { label: 'Open report', onSelect: () => router.push(`/intel/${c.id}`) },
+                        ...(signedIn ? [{
+                          label: 'Report this report',
+                          hint: 'Flag wrong or inappropriate content',
+                          danger: true,
+                          onSelect: () => setFlagId(c.id),
+                        }] : []),
+                      ]}
+                    />
                   </>
                 }
               />
@@ -646,6 +663,20 @@ export default function HomePage() {
           </Button>
         </div>
       )}
+      {flagged && (
+        <p className="oi-caption" style={{ color: 'var(--oi-accent-primary)', textAlign: 'center' }}>{say.flagged}</p>
+      )}
+      <ReportDialog
+        open={flagId !== null}
+        path={flagId ? `/v1/intel/${flagId}/report` : ''}
+        subject="Report this report — tell moderators what's wrong. Flags are reviewed."
+        onClose={() => setFlagId(null)}
+        onDone={(ok) => {
+          if (!ok) return;
+          setFlagged(true);
+          setTimeout(() => setFlagged(false), 3000);
+        }}
+      />
 
       <Tour
         id="home"

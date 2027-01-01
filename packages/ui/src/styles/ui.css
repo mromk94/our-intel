@@ -358,6 +358,8 @@
 .oi-comment__action { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .oi-comment__action:hover { color: var(--oi-accent-primary); }
 .oi-comment__action--on { color: var(--oi-accent-primary); font-weight: 600; }
+.oi-comment__action--flag { opacity: 0.55; }
+.oi-comment__action--flag:hover { color: var(--oi-danger); opacity: 1; }
 .oi-comment__replybox {
   margin-top: 8px; display: flex; flex-direction: column; gap: 6px;
   padding: 8px; border-radius: var(--oi-radius-md);

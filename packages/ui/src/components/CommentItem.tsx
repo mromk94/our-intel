@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Avatar } from './ProfileCard';
-import { IBulb, IExclaimCircle, IHeart, IUpvote } from './icons';
+import { IBulb, IExclaimCircle, IFlag, IHeart, IUpvote } from './icons';
 
 export interface CommentData {
   id: string;
@@ -28,6 +28,8 @@ export interface CommentItemProps {
   onLoadReplies?: (id: string) => void;
   /** Per-comment in-flight check for the replies fetch. */
   isReplyLoading?: (id: string) => boolean;
+  /** Report/flag this comment for moderators. */
+  onReport?: (id: string) => void;
 }
 
 const REACTION_META: Record<string, { label: string; icon: (s: number) => ReactNode }> = {
@@ -93,7 +95,7 @@ function InlineReply({
 
 /** Threaded comment row (recursive, one level of visual indent). */
 export function CommentItem({
-  comment, depth = 0, onPostReply, onReact, onLoadReplies, isReplyLoading,
+  comment, depth = 0, onPostReply, onReact, onLoadReplies, isReplyLoading, onReport,
 }: CommentItemProps) {
   const [replyOpen, setReplyOpen] = useState(false);
   const counts = comment.reactionCounts ?? {};
@@ -150,6 +152,17 @@ export function CommentItem({
               Reply
             </button>
           )}
+          {onReport && (
+            <button
+              type="button"
+              className="oi-comment__action oi-comment__action--flag"
+              title="Report this comment"
+              aria-label="Report this comment"
+              onClick={() => onReport(comment.id)}
+            >
+              <IFlag size={13} />
+            </button>
+          )}
           {hiddenReplies > 0 && onLoadReplies && (
             <button
               type="button"
@@ -173,6 +186,7 @@ export function CommentItem({
             onReact={onReact}
             onLoadReplies={onLoadReplies}
             isReplyLoading={isReplyLoading}
+            onReport={onReport}
           />
         ))}
       </div>

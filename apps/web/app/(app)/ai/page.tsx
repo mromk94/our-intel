@@ -51,7 +51,9 @@ export default function AiAssistantPage() {
   const [sending, setSending] = useState(false);
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [provider, setProvider] = useState<string>('');
-  const authed = !!getToken();
+  // Post-mount gate — getToken() during render diverges SSR/client.
+  const [authed, setAuthed] = useState(false);
+  useEffect(() => setAuthed(!!getToken()), []);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

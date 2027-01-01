@@ -54,6 +54,17 @@ export class UsersController {
     return this.users.byHandle(handle, viewer);
   }
 
+  @Get(':handle/reports')
+  @Public()
+  @ApiOperation({ summary: 'A user\u2019s published public reports' })
+  reportsByHandle(
+    @Param('handle') handle: string,
+    @Query() q: CursorQueryDto,
+    @CurrentUser() viewer?: User,
+  ) {
+    return this.users.reportsByHandle(handle, q, viewer);
+  }
+
   @Patch('me')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update own profile' })

@@ -51,7 +51,9 @@ const PRESET_SHORTCUTS: Shortcut[] = [
 /** Personalization — what you follow, how the feed leans, how the app looks. */
 export default function PreferencesPage() {
   const prefs = usePrefs();
-  const signedIn = typeof window !== 'undefined' && !!getToken();
+  // Post-mount gate — reading getToken() during render diverges SSR/client.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!getToken()), []);
   const [notice, setNotice] = useState<string | null>(null);
   const [geoFollows, setGeoFollows] = useState<GeoFollowRow[]>([]);
   const [topicFollows, setTopicFollows] = useState<TopicFollowRow[]>([]);
