@@ -1,0 +1,611 @@
+'use client';
+
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { api } from '../../../lib/api';
+import { ELECTORAL, PLATFORM, useAuth } from '../../../lib/auth';
+import { Badge, Btn, Card, Empty, Input, Modal, Select, Table, Td } from '../../../components/ui';
+
+interface Election {
+  id: string; level: string; status: string; seats: number;
+  name: string | null; description: string | null;
+  country: string | null; countryIso: string | null;
+  adminArea: string | null; locality: string | null;
+  nominationsOpenAt: string; nominationsCloseAt: string;
+  votingOpenAt: string; votingCloseAt: string;
+  certifiedAt: string | null; cancelledReason: string | null;
+  votingMethod: string; minParticipation: number; tieBreak: string;
+  termDays: number | null; challengeWindowHours: number;
+  publishedAt: string | null; createdAt: string;
+}
+
+interface Candidacy {
+  id: string; status: string; statement: string | null;
+  ballots: number | null;
+  user: { handle: string; profile: { displayName: string | null } | null };
+}
+
+interface Challenge {
+  id: string; status: string; body: string; createdAt: string;
+  challenger?: { handle: string } | null;
+  election?: { id: string; level: string; status: string } | null;
+}
+
+interface Commission {
+  id: string; level: string; status: string; isCaretaker: boolean;
+  termStartAt: string; termEndsAt: string; createdAt: string;
+  countryId: string; adminAreaId: string | null; localityId: string | null;
+  user?: { handle: string; profile: { displayName: string | null } | null };
+  election?: { id: string; certifiedAt: string | null } | null;
+}
+
+interface SheriffAction {
+  id: string; caseId: string; commissionId: string;
+  createdAt: string; reversedAt: string | null;
+  action?: { kind: string; reason: string | null; createdAt: string } | null;
+  commission?: { id: string; level: string; user?: { handle: string } | null } | null;
+}
+
+const TONE: Record<string, 'ok' | 'warn' | 'danger' | 'info'> = {
+  SCHEDULED: 'info', NOMINATIONS: 'warn', VOTING: 'warn', TALLYING: 'warn',
+  CHALLENGED: 'danger', CERTIFIED: 'ok', CANCELLED: 'danger',
+  OPEN: 'warn', UPHELD: 'danger', REJECTED: 'ok',
+  ACTIVE: 'ok', SUSPENDED: 'warn', REVOKED: 'danger', EXPIRED: 'info', RESIGNED: 'info',
+  ACCEPTED: 'ok', NOMINATED: 'info', WITHDRAWN: 'warn', DISQUALIFIED: 'danger',
+};
+
+const E_STATUS = ['', 'SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED', 'CERTIFIED', 'CANCELLED'];
+const C_STATUS = ['', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'RESIGNED'];
+
+const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
+const fmtD = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString() : '—');
+const node = (e: { country: string | null; adminArea: string | null; locality: string | null }) =>
+  e.locality ?? e.adminArea ?? e.country ?? '—';
+const toIso = (local: string) => (local ? new Date(local).toISOString() : undefined);
+
+const textarea: React.CSSProperties = {
+  width: '100%', minHeight: 90, fontFamily: 'inherit', fontSize: 13,
+  padding: '8px 10px', borderRadius: 'var(--oi-radius-md)',
+  border: '1px solid var(--oi-border-default)', background: 'var(--oi-bg-input)', color: 'inherit',
+};
+const grid2: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 };
+
+/**
+ * Electoral administration — the ELECTORAL-tier surface. Elections (design,
+ * publish, amend, certify, cancel), candidacy decisions, challenge queue,
+ * commission registry (appoint / suspend / revoke / caretaker), and the
+ * sheriff oversight ledger. The API enforces per-operation permissions and
+ * the second-reviewer rule — this panel only exposes them.
+ */
+export default function GovernancePage() {
+  const { can } = useAuth();
+  const allowed = can(ELECTORAL);
+  const platform = can(PLATFORM);
+
+  const [elections, setElections] = useState<Election[] | null>(null);
+  const [eStatus, setEStatus] = useState('');
+  const [challenges, setChallenges] = useState<Challenge[] | null>(null);
+  const [chStatus, setChStatus] = useState('OPEN');
+  const [commissions, setCommissions] = useState<Commission[] | null>(null);
+  const [cStatus, setCStatus] = useState('ACTIVE');
+  const [ledger, setLedger] = useState<SheriffAction[] | null>(null);
+  const [cands, setCands] = useState<Record<string, Candidacy[]>>({});
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const fail = (e?: string) => setErr(e ?? 'Request failed');
+
+  // ---- modals ----
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [sched, setSched] = useState({
+    name: '', description: '', level: 'COUNTRY', countryId: '', adminAreaId: '', localityId: '',
+    seats: '1', nominationsOpenAt: '', nominationsCloseAt: '', votingOpenAt: '', votingCloseAt: '',
+    votingMethod: 'PLURALITY', minParticipation: '0', tieBreak: 'EARLIEST_CANDIDACY',
+    termDays: '', challengeWindowHours: '48', voterMinAge: '', candidateMinAge: '',
+  });
+  const [amend, setAmend] = useState<Election | null>(null);
+  const [amendForm, setAmendForm] = useState({ name: '', description: '', minParticipation: '', termDays: '', challengeWindowHours: '', tieBreak: '' });
+  const [certify, setCertify] = useState<Election | null>(null);
+  const [reviewer, setReviewer] = useState('');
+  const [cancelT, setCancelT] = useState<Election | null>(null);
+  const [reason, setReason] = useState('');
+  const [dq, setDq] = useState<Candidacy | null>(null);
+  const [decide, setDecide] = useState<Challenge | null>(null);
+  const [decideForm, setDecideForm] = useState({ upheld: false, note: '', reviewerId: '' });
+  const [statusT, setStatusT] = useState<{ c: Commission; to: 'SUSPENDED' | 'REVOKED' } | null>(null);
+  const [appointOpen, setAppointOpen] = useState(false);
+  const [appoint, setAppoint] = useState({ userId: '', level: 'COUNTRY', countryId: '', adminAreaId: '', localityId: '', termDays: '' });
+  const [caretakerOpen, setCaretakerOpen] = useState(false);
+  const [caretaker, setCaretaker] = useState({ userId: '', level: 'COUNTRY', countryId: '', adminAreaId: '', localityId: '', justification: '', termDays: '' });
+  const [reverseT, setReverseT] = useState<SheriffAction | null>(null);
+
+  const loadElections = useCallback(() => {
+    api.get<{ items: Election[] }>(`/v1/governance/elections${eStatus ? `?status=${eStatus}` : ''}`).then((r) => {
+      if (r.ok && r.data) setElections(r.data.items); else fail(r.error);
+    });
+  }, [eStatus]);
+  const loadChallenges = useCallback(() => {
+    api.get<Challenge[]>(`/v1/governance/admin/challenges${chStatus ? `?status=${chStatus}` : ''}`).then((r) => {
+      if (r.ok && Array.isArray(r.data)) setChallenges(r.data); else setChallenges([]);
+    });
+  }, [chStatus]);
+  const loadCommissions = useCallback(() => {
+    api.get<{ items: Commission[] }>(`/v1/governance/admin/commissions${cStatus ? `?status=${cStatus}` : ''}`).then((r) => {
+      if (r.ok && r.data) setCommissions(r.data.items); else setCommissions([]);
+    });
+  }, [cStatus]);
+  const loadLedger = useCallback(() => {
+    api.get<SheriffAction[]>('/v1/governance/sheriff/actions?take=50').then((r) => {
+      if (r.ok && Array.isArray(r.data)) setLedger(r.data); else setLedger([]);
+    });
+  }, []);
+
+  useEffect(loadElections, [loadElections]);
+  useEffect(loadChallenges, [loadChallenges]);
+  useEffect(loadCommissions, [loadCommissions]);
+  useEffect(loadLedger, [loadLedger]);
+
+  const loadCands = async (e: Election) => {
+    if (expanded === e.id) { setExpanded(null); return; }
+    setExpanded(e.id);
+    if (cands[e.id]) return;
+    const r = await api.get<{ candidacies: Candidacy[] }>(`/v1/governance/elections/${e.id}`);
+    if (r.ok && r.data) setCands((p) => ({ ...p, [e.id]: r.data!.candidacies }));
+  };
+
+  // ---- mutations ----
+  const schedule = async () => {
+    setErr(null);
+    const r = await api.post('/v1/governance/admin/elections', {
+      name: sched.name || undefined, description: sched.description || undefined,
+      level: sched.level, countryId: sched.countryId,
+      adminAreaId: sched.adminAreaId || undefined, localityId: sched.localityId || undefined,
+      seats: Number(sched.seats) || 1,
+      nominationsOpenAt: toIso(sched.nominationsOpenAt), nominationsCloseAt: toIso(sched.nominationsCloseAt),
+      votingOpenAt: toIso(sched.votingOpenAt), votingCloseAt: toIso(sched.votingCloseAt),
+      votingMethod: sched.votingMethod, tieBreak: sched.tieBreak,
+      minParticipation: Number(sched.minParticipation) || 0,
+      termDays: sched.termDays ? Number(sched.termDays) : undefined,
+      challengeWindowHours: Number(sched.challengeWindowHours) || 48,
+      voterRules: sched.voterMinAge ? { minAccountAgeDays: Number(sched.voterMinAge) } : undefined,
+      candidateRules: sched.candidateMinAge ? { minAccountAgeDays: Number(sched.candidateMinAge) } : undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    setSchedOpen(false); setMsg('Election draft created — publish it to open the phase sweep'); loadElections();
+  };
+
+  const publishElection = async (e: Election) => {
+    const r = await api.post(`/v1/governance/admin/elections/${e.id}/publish`, {});
+    if (!r.ok) return fail(r.error);
+    setMsg(`Published ${e.name ?? 'election'}`); loadElections();
+  };
+
+  const saveAmend = async () => {
+    if (!amend) return;
+    const r = await api.patch(`/v1/governance/admin/elections/${amend.id}`, {
+      name: amendForm.name || undefined, description: amendForm.description || undefined,
+      minParticipation: amendForm.minParticipation ? Number(amendForm.minParticipation) : undefined,
+      termDays: amendForm.termDays ? Number(amendForm.termDays) : undefined,
+      challengeWindowHours: amendForm.challengeWindowHours ? Number(amendForm.challengeWindowHours) : undefined,
+      tieBreak: amendForm.tieBreak || undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    setAmend(null); setMsg('Election amended — changes are audited and announced'); loadElections();
+  };
+
+  const doCertify = async () => {
+    if (!certify) return;
+    const r = await api.post(`/v1/governance/admin/elections/${certify.id}/certify`, { reviewerId: reviewer || undefined });
+    if (!r.ok) return fail(r.error);
+    setCertify(null); setReviewer(''); setMsg('Certified — commissions minted'); loadElections(); loadCommissions();
+  };
+
+  const doCancel = async () => {
+    if (!cancelT) return;
+    const r = await api.post(`/v1/governance/admin/elections/${cancelT.id}/cancel`, { reason, reviewerId: reviewer || undefined });
+    if (!r.ok) return fail(r.error);
+    setCancelT(null); setReason(''); setReviewer(''); setMsg('Election cancelled'); loadElections();
+  };
+
+  const doDisqualify = async () => {
+    if (!dq || !expanded) return;
+    const r = await api.post(`/v1/governance/admin/candidacies/${dq.id}/disqualify`, { reason });
+    if (!r.ok) return fail(r.error);
+    setDq(null); setReason(''); setMsg('Candidacy disqualified');
+    const r2 = await api.get<{ candidacies: Candidacy[] }>(`/v1/governance/elections/${expanded}`);
+    if (r2.ok && r2.data) setCands((p) => ({ ...p, [expanded]: r2.data!.candidacies }));
+  };
+
+  const doDecide = async () => {
+    if (!decide) return;
+    const r = await api.post(`/v1/governance/admin/challenges/${decide.id}/decide`, {
+      upheld: decideForm.upheld, note: decideForm.note || undefined, reviewerId: decideForm.reviewerId || undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    setDecide(null); setMsg(`Challenge ${decideForm.upheld ? 'upheld — election cancelled' : 'rejected'}`);
+    loadChallenges(); loadElections();
+  };
+
+  const doSetStatus = async () => {
+    if (!statusT) return;
+    const path = statusT.to === 'SUSPENDED' ? 'suspend' : 'revoke';
+    const r = await api.post(`/v1/governance/admin/commissions/${statusT.c.id}/${path}`, { reason, reviewerId: reviewer || undefined });
+    if (!r.ok) return fail(r.error);
+    setStatusT(null); setReason(''); setReviewer(''); setMsg(`Commission ${statusT.to.toLowerCase()}`); loadCommissions();
+  };
+
+  const doAppoint = async (ct: boolean) => {
+    const body = ct ? caretaker : appoint;
+    const r = await api.post(`/v1/governance/admin/commissions${ct ? '/caretaker' : ''}`, {
+      userId: body.userId, level: body.level, countryId: body.countryId,
+      adminAreaId: body.adminAreaId || undefined, localityId: body.localityId || undefined,
+      termDays: body.termDays ? Number(body.termDays) : undefined,
+      ...(ct ? { justification: caretaker.justification } : {}),
+    });
+    if (!r.ok) return fail(r.error);
+    setAppointOpen(false); setCaretakerOpen(false);
+    setMsg(ct ? 'Caretaker appointed — publicly flagged, capped term' : 'Commission appointed');
+    loadCommissions();
+  };
+
+  const doReverse = async () => {
+    if (!reverseT) return;
+    const r = await api.post(`/v1/governance/sheriff/actions/${reverseT.id}/reverse`, { reason });
+    if (!r.ok) return fail(r.error);
+    setReverseT(null); setReason(''); setMsg('Action reversed — case reopened, holder notified'); loadLedger();
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <h1 style={{ fontSize: 20, margin: 0 }}>Community Governance</h1>
+      {!allowed ? <p className="oi-caption oi-text-tertiary">Read-only — electoral administration requires the ELECTORAL role set.</p> : null}
+      {err ? <p style={{ color: 'var(--oi-danger)', fontSize: 13 }}>{err}</p> : null}
+      {msg ? <p style={{ color: 'var(--oi-success)', fontSize: 13 }}>{msg}</p> : null}
+
+      {/* ============================== elections ============================== */}
+      <Card
+        title="Elections"
+        right={allowed ? <Btn sm kind="primary" onClick={() => setSchedOpen(true)}>New election</Btn> : undefined}
+      >
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+          {E_STATUS.map((s) => (
+            <Btn key={s || 'all'} sm kind={eStatus === s ? 'primary' : 'ghost'} onClick={() => setEStatus(s)}>{s || 'All'}</Btn>
+          ))}
+        </div>
+        {!elections ? <span className="oi-spin" /> : elections.length === 0 ? <Empty>No elections in this state.</Empty> : (
+          <Table head={['Name', 'Level', 'Jurisdiction', 'Status', 'Seats', 'Published', 'Voting closes', 'Actions']}>
+            {elections.map((e) => (
+              <Fragment key={e.id}>
+                <tr>
+                  <Td>{e.name ?? <span className="oi-text-tertiary">untitled</span>}</Td>
+                  <Td><Badge tone="info">{e.level}</Badge></Td>
+                  <Td>{node(e)}</Td>
+                  <Td><Badge tone={TONE[e.status]}>{e.status}</Badge></Td>
+                  <Td mono>{e.seats}</Td>
+                  <Td mono>{e.publishedAt ? fmtD(e.publishedAt) : 'draft'}</Td>
+                  <Td mono>{fmtD(e.votingCloseAt)}</Td>
+                  <Td>
+                    {allowed ? (
+                      <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <Btn sm kind="ghost" onClick={() => void loadCands(e)}>{expanded === e.id ? 'Hide' : 'Cands'}</Btn>
+                        {e.status === 'SCHEDULED' && !e.publishedAt ? <Btn sm kind="primary" onClick={() => void publishElection(e)}>Publish</Btn> : null}
+                        {e.status === 'SCHEDULED' ? <Btn sm onClick={() => {
+                          setAmend(e);
+                          setAmendForm({
+                            name: e.name ?? '', description: e.description ?? '',
+                            minParticipation: String(e.minParticipation), termDays: e.termDays ? String(e.termDays) : '',
+                            challengeWindowHours: String(e.challengeWindowHours), tieBreak: e.tieBreak,
+                          });
+                        }}>Amend</Btn> : null}
+                        {e.status === 'TALLYING' ? <Btn sm kind="primary" onClick={() => { setCertify(e); setReviewer(''); }}>Certify</Btn> : null}
+                        {!['CERTIFIED', 'CANCELLED'].includes(e.status) ? (
+                          <Btn sm kind="ghost" onClick={() => { setCancelT(e); setReason(''); setReviewer(''); }}>Cancel</Btn>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </Td>
+                </tr>
+                {expanded === e.id ? (
+                  <tr>
+                    <td colSpan={8} style={{ padding: '8px 12px', background: 'var(--oi-bg-secondary)' }}>
+                      {(cands[e.id] ?? []).length === 0 ? <Empty>No candidacies.</Empty> : (
+                        <Table head={['Candidate', 'Status', 'Ballots', 'Statement', 'Actions']}>
+                          {(cands[e.id] ?? []).map((c) => (
+                            <tr key={c.id}>
+                              <Td>@{c.user.handle}</Td>
+                              <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
+                              <Td mono>{c.ballots ?? '—'}</Td>
+                              <Td style={{ maxWidth: 260 }}>{c.statement ?? '—'}</Td>
+                              <Td>{allowed && ['NOMINATED', 'ACCEPTED'].includes(c.status) ? (
+                                <Btn sm kind="ghost" onClick={() => { setDq(c); setReason(''); }}>Disqualify</Btn>
+                              ) : null}</Td>
+                            </tr>
+                          ))}
+                        </Table>
+                      )}
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {/* ============================== challenges ============================== */}
+      <Card title="Election challenges">
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+          {['OPEN', 'UPHELD', 'REJECTED', ''].map((s) => (
+            <Btn key={s || 'all'} sm kind={chStatus === s ? 'primary' : 'ghost'} onClick={() => setChStatus(s)}>{s || 'All'}</Btn>
+          ))}
+        </div>
+        {!challenges ? <span className="oi-spin" /> : challenges.length === 0 ? <Empty>No challenges in this state.</Empty> : (
+          <Table head={['Election', 'Level', 'Challenger', 'Filed', 'Status', 'Actions']}>
+            {challenges.map((c) => (
+              <tr key={c.id}>
+                <Td mono>{c.election?.id?.slice(0, 8) ?? '—'}</Td>
+                <Td>{c.election?.level ?? '—'}</Td>
+                <Td>@{c.challenger?.handle ?? '—'}</Td>
+                <Td mono>{fmt(c.createdAt)}</Td>
+                <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
+                <Td>{allowed && c.status === 'OPEN' ? (
+                  <Btn sm onClick={() => { setDecide(c); setDecideForm({ upheld: false, note: '', reviewerId: '' }); }}>Decide</Btn>
+                ) : null}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {/* ============================== commissions ============================== */}
+      <Card
+        title="Commission registry"
+        right={allowed ? (
+          <span style={{ display: 'flex', gap: 6 }}>
+            <Btn sm onClick={() => setAppointOpen(true)}>Appoint</Btn>
+            {platform ? <Btn sm kind="ghost" onClick={() => setCaretakerOpen(true)}>Caretaker</Btn> : null}
+          </span>
+        ) : undefined}
+      >
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+          {C_STATUS.map((s) => (
+            <Btn key={s || 'all'} sm kind={cStatus === s ? 'primary' : 'ghost'} onClick={() => setCStatus(s)}>{s || 'All'}</Btn>
+          ))}
+        </div>
+        {!commissions ? <span className="oi-spin" /> : commissions.length === 0 ? <Empty>No commissions in this state.</Empty> : (
+          <Table head={['Holder', 'Level', 'Node', 'Status', 'Term ends', 'Source', 'Actions']}>
+            {commissions.map((c) => (
+              <tr key={c.id}>
+                <Td>
+                  @{c.user?.handle ?? '—'}
+                  {c.isCaretaker ? <Badge tone="warn">caretaker</Badge> : null}
+                </Td>
+                <Td><Badge tone="info">{c.level}</Badge></Td>
+                <Td mono style={{ fontSize: 11 }}>{c.localityId ?? c.adminAreaId ?? c.countryId.slice(0, 8)}</Td>
+                <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
+                <Td mono>{fmtD(c.termEndsAt)}</Td>
+                <Td mono>{c.election ? `election ${c.election.id.slice(0, 8)}` : 'direct'}</Td>
+                <Td>{allowed && c.status === 'ACTIVE' ? (
+                  <span style={{ display: 'flex', gap: 6 }}>
+                    <Btn sm onClick={() => { setStatusT({ c, to: 'SUSPENDED' }); setReason(''); setReviewer(''); }}>Suspend</Btn>
+                    <Btn sm kind="ghost" onClick={() => { setStatusT({ c, to: 'REVOKED' }); setReason(''); setReviewer(''); }}>Revoke</Btn>
+                  </span>
+                ) : c.status === 'SUSPENDED' && allowed ? (
+                  <Btn sm kind="ghost" onClick={() => { setStatusT({ c, to: 'REVOKED' }); setReason(''); setReviewer(''); }}>Revoke</Btn>
+                ) : null}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {/* ============================== sheriff oversight ============================== */}
+      <Card title="Sheriff action ledger — oversight">
+        {!ledger ? <span className="oi-spin" /> : ledger.length === 0 ? <Empty>No sheriff actions yet.</Empty> : (
+          <Table head={['When', 'Sheriff', 'Commission', 'Kind', 'Case', 'Reversed', 'Actions']}>
+            {ledger.map((a) => (
+              <tr key={a.id}>
+                <Td mono>{fmt(a.createdAt)}</Td>
+                <Td>@{a.commission?.user?.handle ?? '—'}</Td>
+                <Td><Badge tone="info">{a.commission?.level ?? '—'}</Badge></Td>
+                <Td>{a.action?.kind ?? '—'}</Td>
+                <Td mono>{a.caseId.slice(0, 8)}</Td>
+                <Td>{a.reversedAt ? <Badge tone="warn">reversed</Badge> : '—'}</Td>
+                <Td>{allowed && !a.reversedAt ? (
+                  <Btn sm kind="ghost" onClick={() => { setReverseT(a); setReason(''); }}>Reverse</Btn>
+                ) : null}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {/* ============================== modals ============================== */}
+      <Modal open={schedOpen} onClose={() => setSchedOpen(false)} title="Schedule election — created as an unpublished draft">
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input placeholder="Election name" value={sched.name} onChange={(e) => setSched({ ...sched, name: e.target.value })} />
+          <textarea placeholder="Description" style={textarea} value={sched.description} onChange={(e) => setSched({ ...sched, description: e.target.value })} />
+          <div style={grid2}>
+            <Select value={sched.level} onChange={(e) => setSched({ ...sched, level: e.target.value })}>
+              <option value="COUNTRY">COUNTRY</option>
+              <option value="ADMIN_AREA">ADMIN_AREA</option>
+              <option value="LOCALITY">LOCALITY</option>
+            </Select>
+            <Input placeholder="seats" type="number" value={sched.seats} onChange={(e) => setSched({ ...sched, seats: e.target.value })} />
+          </div>
+          <div style={grid2}>
+            <Input placeholder="countryId *" required value={sched.countryId} onChange={(e) => setSched({ ...sched, countryId: e.target.value })} />
+            {sched.level !== 'COUNTRY' ? <Input placeholder="adminAreaId *" value={sched.adminAreaId} onChange={(e) => setSched({ ...sched, adminAreaId: e.target.value })} /> : <span />}
+            {sched.level === 'LOCALITY' ? <Input placeholder="localityId *" value={sched.localityId} onChange={(e) => setSched({ ...sched, localityId: e.target.value })} /> : null}
+          </div>
+          <div style={grid2}>
+            <label className="oi-caption oi-text-tertiary">Nominations open<Input type="datetime-local" value={sched.nominationsOpenAt} onChange={(e) => setSched({ ...sched, nominationsOpenAt: e.target.value })} /></label>
+            <label className="oi-caption oi-text-tertiary">Nominations close<Input type="datetime-local" value={sched.nominationsCloseAt} onChange={(e) => setSched({ ...sched, nominationsCloseAt: e.target.value })} /></label>
+            <label className="oi-caption oi-text-tertiary">Voting opens<Input type="datetime-local" value={sched.votingOpenAt} onChange={(e) => setSched({ ...sched, votingOpenAt: e.target.value })} /></label>
+            <label className="oi-caption oi-text-tertiary">Voting closes<Input type="datetime-local" value={sched.votingCloseAt} onChange={(e) => setSched({ ...sched, votingCloseAt: e.target.value })} /></label>
+          </div>
+          <div style={grid2}>
+            <Select value={sched.votingMethod} onChange={(e) => setSched({ ...sched, votingMethod: e.target.value })}>
+              <option value="PLURALITY">Plurality</option>
+              <option value="APPROVAL">Approval</option>
+            </Select>
+            <Select value={sched.tieBreak} onChange={(e) => setSched({ ...sched, tieBreak: e.target.value })}>
+              <option value="EARLIEST_CANDIDACY">Tie → earliest candidacy</option>
+              <option value="OLDEST_ACCOUNT">Tie → oldest account</option>
+            </Select>
+            <Input placeholder="min participation (quorum)" type="number" value={sched.minParticipation} onChange={(e) => setSched({ ...sched, minParticipation: e.target.value })} />
+            <Input placeholder="challenge window (hours)" type="number" value={sched.challengeWindowHours} onChange={(e) => setSched({ ...sched, challengeWindowHours: e.target.value })} />
+            <Input placeholder="term days (blank = global)" type="number" value={sched.termDays} onChange={(e) => setSched({ ...sched, termDays: e.target.value })} />
+            <span />
+            <Input placeholder="voter min account age (days)" type="number" value={sched.voterMinAge} onChange={(e) => setSched({ ...sched, voterMinAge: e.target.value })} />
+            <Input placeholder="candidate min account age (days)" type="number" value={sched.candidateMinAge} onChange={(e) => setSched({ ...sched, candidateMinAge: e.target.value })} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setSchedOpen(false)}>Cancel</Btn>
+            <Btn kind="primary" onClick={() => void schedule()}>Create draft</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!amend} onClose={() => setAmend(null)} title={`Amend — ${amend?.name ?? 'election'}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Permitted while SCHEDULED. Every change is audited; published elections notify followers.
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input placeholder="Name" value={amendForm.name} onChange={(e) => setAmendForm({ ...amendForm, name: e.target.value })} />
+          <textarea placeholder="Description" style={textarea} value={amendForm.description} onChange={(e) => setAmendForm({ ...amendForm, description: e.target.value })} />
+          <div style={grid2}>
+            <Input placeholder="min participation" type="number" value={amendForm.minParticipation} onChange={(e) => setAmendForm({ ...amendForm, minParticipation: e.target.value })} />
+            <Input placeholder="term days" type="number" value={amendForm.termDays} onChange={(e) => setAmendForm({ ...amendForm, termDays: e.target.value })} />
+            <Input placeholder="challenge window (hours)" type="number" value={amendForm.challengeWindowHours} onChange={(e) => setAmendForm({ ...amendForm, challengeWindowHours: e.target.value })} />
+            <Select value={amendForm.tieBreak} onChange={(e) => setAmendForm({ ...amendForm, tieBreak: e.target.value })}>
+              <option value="EARLIEST_CANDIDACY">Tie → earliest candidacy</option>
+              <option value="OLDEST_ACCOUNT">Tie → oldest account</option>
+            </Select>
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setAmend(null)}>Cancel</Btn>
+            <Btn kind="primary" onClick={() => void saveAmend()}>Save amendment</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!certify} onClose={() => setCertify(null)} title={`Certify — ${certify?.name ?? 'election'}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Certifies the frozen tally and mints the winners' commissions. If second-review is
+          configured, an independent electoral reviewer's user id is required.
+        </p>
+        <Input placeholder="reviewerId (when second-review is on)" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={() => setCertify(null)}>Cancel</Btn>
+          <Btn kind="primary" onClick={() => void doCertify()}>Certify</Btn>
+        </div>
+      </Modal>
+
+      <Modal open={!!cancelT} onClose={() => setCancelT(null)} title={`Cancel — ${cancelT?.name ?? 'election'}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Cancelling a frozen tally (TALLYING / CHALLENGED) requires platform-tier authority.
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input placeholder="Reason (required)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+          <Input placeholder="reviewerId (when second-review is on)" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setCancelT(null)}>Back</Btn>
+            <Btn kind="primary" onClick={() => void doCancel()}>Cancel election</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!dq} onClose={() => setDq(null)} title={`Disqualify @${dq?.user.handle}`}>
+        <Input placeholder="Reason (required, audited)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={() => setDq(null)}>Back</Btn>
+          <Btn kind="primary" onClick={() => void doDisqualify()}>Disqualify</Btn>
+        </div>
+      </Modal>
+
+      <Modal open={!!decide} onClose={() => setDecide(null)} title="Decide challenge">
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>{decide?.body}</p>
+        <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+          <Select value={String(decideForm.upheld)} onChange={(e) => setDecideForm({ ...decideForm, upheld: e.target.value === 'true' })}>
+            <option value="false">Reject — election returns to TALLYING</option>
+            <option value="true">Uphold — election is cancelled</option>
+          </Select>
+          <Input placeholder="Decision note" value={decideForm.note} onChange={(e) => setDecideForm({ ...decideForm, note: e.target.value })} />
+          <Input placeholder="reviewerId (when second-review is on)" value={decideForm.reviewerId} onChange={(e) => setDecideForm({ ...decideForm, reviewerId: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setDecide(null)}>Back</Btn>
+            <Btn kind="primary" onClick={() => void doDecide()}>Confirm</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!statusT} onClose={() => setStatusT(null)} title={`${statusT?.to === 'SUSPENDED' ? 'Suspend' : 'Revoke'} @${statusT?.c.user?.handle}`}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Input placeholder="Reason (required, audited)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+          <Input placeholder="reviewerId (revocation may require it)" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setStatusT(null)}>Back</Btn>
+            <Btn kind="primary" onClick={() => void doSetStatus()}>Confirm</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={appointOpen} onClose={() => setAppointOpen(false)} title="Direct appointment — audited bootstrap path">
+        <CommissionForm value={appoint} onChange={setAppoint} />
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={() => setAppointOpen(false)}>Cancel</Btn>
+          <Btn kind="primary" onClick={() => void doAppoint(false)}>Appoint</Btn>
+        </div>
+      </Modal>
+
+      <Modal open={caretakerOpen} onClose={() => setCaretakerOpen(false)} title="Caretaker appointment — Global Admin, exceptional">
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Term is hard-capped to the configured caretaker window and publicly flagged. A
+          follow-up election is mandatory — caretakers never silently become permanent.
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <CommissionForm value={caretaker} onChange={setCaretaker} />
+          <textarea placeholder="Justification (required, ≥10 chars, public)" style={textarea} value={caretaker.justification} onChange={(e) => setCaretaker({ ...caretaker, justification: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setCaretakerOpen(false)}>Cancel</Btn>
+            <Btn kind="primary" onClick={() => void doAppoint(true)}>Appoint caretaker</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!reverseT} onClose={() => setReverseT(null)} title="Reverse sheriff action">
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          Reopens the case, issues a compensating action through the moderation pipeline,
+          and notifies the commission holder.
+        </p>
+        <Input placeholder="Reason (required, audited)" required value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <Btn onClick={() => setReverseT(null)}>Back</Btn>
+          <Btn kind="primary" onClick={() => void doReverse()}>Reverse</Btn>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+interface CommissionFields { userId: string; level: string; countryId: string; adminAreaId: string; localityId: string; termDays: string }
+
+function CommissionForm<T extends CommissionFields>({ value, onChange }: { value: T; onChange: (v: T) => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      <Input placeholder="userId *" required value={value.userId} onChange={(e) => onChange({ ...value, userId: e.target.value })} />
+      <div style={grid2}>
+        <Select value={value.level} onChange={(e) => onChange({ ...value, level: e.target.value })}>
+          <option value="COUNTRY">COUNTRY</option>
+          <option value="ADMIN_AREA">ADMIN_AREA</option>
+          <option value="LOCALITY">LOCALITY</option>
+        </Select>
+        <Input placeholder="term days" type="number" value={value.termDays} onChange={(e) => onChange({ ...value, termDays: e.target.value })} />
+        <Input placeholder="countryId *" required value={value.countryId} onChange={(e) => onChange({ ...value, countryId: e.target.value })} />
+        {value.level !== 'COUNTRY' ? <Input placeholder="adminAreaId *" value={value.adminAreaId} onChange={(e) => onChange({ ...value, adminAreaId: e.target.value })} /> : <span />}
+        {value.level === 'LOCALITY' ? <Input placeholder="localityId *" value={value.localityId} onChange={(e) => onChange({ ...value, localityId: e.target.value })} /> : null}
+      </div>
+    </div>
+  );
+}

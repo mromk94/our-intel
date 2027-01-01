@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import {
-  GEOGRAPHY, MODERATION, PLATFORM, STAFF, TRUST_SAFETY, VERIFICATION,
+  ELECTORAL, GEOGRAPHY, MODERATION, PLATFORM, STAFF, TRUST_SAFETY, VERIFICATION,
   useAuth, type StaffRole,
 } from '../lib/auth';
 import { Btn, Input } from './ui';
@@ -30,6 +30,7 @@ const NAV: NavItem[] = [
   { href: '/notifications', label: 'Notifications', roles: STAFF },
   { href: '/security', label: 'Security logs', roles: STAFF },
   { href: '/access', label: 'Privileged access', roles: TRUST_SAFETY },
+  { href: '/governance', label: 'Governance', roles: ELECTORAL },
   { href: '/charter', label: 'Civic Charter', roles: PLATFORM },
   { href: '/config', label: 'Configuration', roles: STAFF },
 ];
@@ -69,7 +70,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
     return <main style={{ padding: 48, textAlign: 'center' }}><span className="oi-spin" /></main>;
   }
   if (!me) return <SignIn />;
-  if (!can(STAFF)) {
+  // ELECTORAL_ADMIN reaches the console for the Governance surface only —
+  // every other nav entry's role set still excludes it.
+  if (!can([...STAFF, 'ELECTORAL_ADMIN'])) {
     return (
       <main style={{ maxWidth: 420, margin: '15vh auto', padding: '0 20px' }}>
         <div className="oi-card" style={{ padding: 24 }}>

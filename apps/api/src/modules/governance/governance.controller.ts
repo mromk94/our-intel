@@ -105,10 +105,17 @@ export class GovernanceController {
   }
 
   @Get('sheriff/commissions/:id/accountability')
-  @ApiBearerAuth()
+  @Public()
   @ApiOperation({ summary: 'Per-commission accountability stats — actions, reversal rate' })
   accountability(@Param('id') id: string) {
     return this.sheriff.accountability(id);
+  }
+
+  @Get('sheriff/users/:userId/record')
+  @Public()
+  @ApiOperation({ summary: 'A member’s public sheriff record — commissions held or held historically' })
+  record(@Param('userId') userId: string) {
+    return this.sheriff.record(userId);
   }
 
   @Get('jurisdictions')

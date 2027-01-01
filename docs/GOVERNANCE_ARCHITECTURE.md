@@ -721,11 +721,26 @@ active commission (read-only). Mobile follows.
    amend (audited keys)→double-publish 409→cancel; audit trail
    scheduled→published→amended→cancelled.
 
-**Phase 3 — surfaces**
-9. Admin app Governance panel (elections, commissions, oversight,
-   challenges) + electoral admin login scope.
-10. Web community pages (election list/detail/vote, jurisdiction
-    commissions, sheriff record on profile); mobile parity.
+**Phase 3 — surfaces** ✅ landed (web + admin)
+9. Admin app `/governance` panel (ELECTORAL): elections table with
+   publish / amend / certify / cancel + per-election candidate
+   disqualify drawer; challenge queue with decide modal; commission
+   registry with appoint / suspend / revoke (+ PLATFORM-only caretaker
+   modal); sheriff oversight ledger with reverse. ELECTORAL_ADMIN is
+   admitted to the console shell but every other nav role set still
+   excludes it — Governance is the only surface it sees.
+10. Web community pages: `/elections` (status filters + the member's
+    own-jurisdiction commissions and open elections via users/me
+    countryId/homeLocalityId), `/elections/[id]` (public rulebook,
+    nominate/withdraw, ballot pick + cast, tally challenge inside the
+    window, certified winners), `/sheriff` console (commission card,
+    scoped queue with conflict-flagged self-filed cases, act modal on
+    the whitelisted kinds, public ledger + reversal rate, resign),
+    profile sheriff record on `/u/[handle]` via the new public
+    `GET governance/sheriff/users/:userId/record` (commissions + geo
+    names) — caretakers flagged publicly. accountability() is now
+    public-read for transparency. Mobile (Flutter) parity remains a
+    follow-up workstream.
 
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,

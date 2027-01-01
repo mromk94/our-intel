@@ -257,3 +257,22 @@ describe('SheriffService — accountability', () => {
     expect(out.byKind.CONTENT_REMOVAL).toBe(2);
   });
 });
+
+describe('SheriffService — record', () => {
+  it('returns the member’s commissions with geo names resolved', async () => {
+    const { s, prisma } = svc();
+    prisma.sheriffCommission.findMany.mockResolvedValue([
+      {
+        id: 'comm-1', level: 'LOCALITY', status: 'ACTIVE', isCaretaker: false,
+        termStartAt: new Date(), termEndsAt: new Date(),
+        country: { name: 'Nigeria', iso2: 'NG' },
+        adminArea: { name: 'Lagos State' }, locality: { name: 'Lagos' },
+        election: { id: 'e1', name: 'Lagos Sheriff 2027' },
+      },
+    ]);
+    const out = await s.record('u1');
+    expect(out.commissions[0].locality).toBe('Lagos');
+    expect(out.commissions[0].electionName).toBe('Lagos Sheriff 2027');
+    expect(prisma.sheriffCommission.findMany.mock.calls[0][0].where.userId).toBe('u1');
+  });
+});

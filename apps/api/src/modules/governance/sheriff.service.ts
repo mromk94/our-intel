@@ -284,6 +284,35 @@ export class SheriffService {
   }
 
   /**
+   * A user's public sheriff record — every commission they hold or held,
+   * with the geo names resolved for display. Public read (transparency):
+   * a member's claim to office is inspectable from their profile.
+   */
+  async record(userId: string) {
+    const commissions = await this.prisma.sheriffCommission.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      include: {
+        country: { select: { name: true, iso2: true } },
+        adminArea: { select: { name: true } },
+        locality: { select: { name: true } },
+        election: { select: { id: true, name: true } },
+      },
+    });
+    return {
+      commissions: commissions.map((c) => ({
+        id: c.id, level: c.level, status: c.status,
+        isCaretaker: c.isCaretaker,
+        termStartAt: c.termStartAt, termEndsAt: c.termEndsAt,
+        country: c.country?.name ?? null, countryIso: c.country?.iso2 ?? null,
+        adminArea: c.adminArea?.name ?? null, locality: c.locality?.name ?? null,
+        electionId: c.election?.id ?? null, electionName: c.election?.name ?? null,
+      })),
+    };
+  }
+
+  /**
    * Accountability stats — actions by kind, reversal rate, per-commission.
    * Public read (transparency): sheriffs' exercise of power is inspectable.
    */

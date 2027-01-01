@@ -11,7 +11,7 @@ import { intelVariant, toCardData, type IntelLike } from '../../../../lib/intel'
 import { Menu } from '../../../../components/menu';
 import { say } from '../../../../lib/delight';
 import {
-  ICheck, IClock, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
+  ICheck, IClock, IFlag, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
 } from '../../../../components/icons';
 
 interface PublicUser {
@@ -40,6 +40,13 @@ interface Rel {
   muted: boolean;
 }
 
+interface SheriffComm {
+  id: string; level: string; status: string; isCaretaker: boolean;
+  termStartAt: string; termEndsAt: string;
+  country: string | null; adminArea: string | null; locality: string | null;
+  electionName: string | null;
+}
+
 type ProfileReport = IntelLike & {
   publicRef: string;
   reportType?: string;
@@ -62,6 +69,7 @@ export default function PublicProfilePage() {
   const [reportsCursor, setReportsCursor] = useState<string | null>(null);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [state, setState] = useState<'loading' | 'ok' | 'notfound'>('loading');
+  const [sheriffRec, setSheriffRec] = useState<SheriffComm[]>([]);
   // Post-mount gate — reading getToken() during render diverges SSR/client.
   const [signedIn, setSignedIn] = useState(false);
   useEffect(() => setSignedIn(!!getToken()), []);
@@ -88,6 +96,9 @@ export default function PublicProfilePage() {
       setUser(res.data);
       setState('ok');
       void loadReports();
+      void api.get<{ commissions: SheriffComm[] }>(`/v1/governance/sheriff/users/${res.data.id}/record`).then((sr) => {
+        if (sr.ok && sr.data) setSheriffRec(sr.data.commissions);
+      });
       if (getToken()) {
         const r = await api.get<Rel>(`/v1/social/relationship/${res.data.id}`);
         if (r.ok && r.data) setRel(r.data);
@@ -169,6 +180,11 @@ export default function PublicProfilePage() {
               ) : (
                 residency && <span className="oi-chip">{residency}</span>
               )}
+              {sheriffRec.filter((c) => c.status === 'ACTIVE').map((c) => (
+                <span key={c.id} className="oi-chip" title={`Community sheriff — ${c.level.toLowerCase()} jurisdiction`}>
+                  <IFlag size={12} style={inlineIcon} /> {c.isCaretaker ? 'Caretaker sheriff' : 'Sheriff'} · {c.locality ?? c.adminArea ?? c.country ?? ''}
+                </span>
+              ))}
             </span>
           </div>
           {signedIn && (
@@ -224,6 +240,24 @@ export default function PublicProfilePage() {
           <span className="oi-meta" style={{ minWidth: 90 }}>Status</span>
           <span className="oi-body-sm">{p?.isVerified ? 'Verified member' : 'Community member'}</span>
         </div>
+        {sheriffRec.length > 0 && (
+          <div className="oi-about-row">
+            <IFlag size={14} aria-hidden="true" />
+            <span className="oi-meta" style={{ minWidth: 90 }}>Office</span>
+            <span className="oi-body-sm">
+              {sheriffRec.slice(0, 3).map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 ? ' · ' : ''}
+                  {c.isCaretaker ? 'Caretaker sheriff' : 'Sheriff'} of{' '}
+                  {c.locality ?? c.adminArea ?? c.country ?? 'jurisdiction'}
+                  {c.status === 'ACTIVE'
+                    ? ` (term to ${new Date(c.termEndsAt).toLocaleDateString()})`
+                    : ` (${c.status.toLowerCase()})`}
+                </span>
+              ))}
+            </span>
+          </div>
+        )}
       </section>
 
       {/* Reports */}
