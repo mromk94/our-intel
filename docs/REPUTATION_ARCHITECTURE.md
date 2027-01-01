@@ -748,6 +748,61 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `REPORT_VALIDATED` requires the verification pipeline — reports
 > validated outside it don't price; locality-scoped boards need
 > enough qualifying volume to compute.
+>
+> **P17 shipped** — security/fairness/performance audit. Report:
+>
+> **Security findings** — all protected paths verified; two defects
+> found and fixed: (a) `recordContribution` accepted a forged
+> `contributionType` and crashed on `rule.requiredQuality` (raw
+> TypeError) — now rejects cleanly with 400 before rule resolution,
+> nothing written (spec-pinned); (b) `reconcile(repair)` wrote +
+> bumped `version` on every clean account — now writes only on real
+> drift. Verified by existing + new specs: no client-writable amount
+> field exists on any public surface (award values come only from
+> resolved rules, never request bodies); duplicate-key races collapse
+> to one row + one award (P2002); correction inputs validated
+> (non-zero integer, mandatory reason, real user, PLATFORM tier,
+> actor-stamped audit); badge self-award impossible (grant + engine
+> paths); historical awards/terms/campaign closures immutable
+> (append-only + once-only); scoped boards resolve geography from
+> contribution rows, not client input; role boundaries enforced
+> server-side (MODERATION reads / TRUST_SAFETY config / PLATFORM
+> corrections+settings — sheriffs and champions gain nothing).
+>
+> **Fairness findings** — all verified by spec: new-user progression
+> (onboarding spec), volume≠rank (boards score qualifying points),
+> low-quality earns zero (REJECTED/QUALIFIED gates), historical
+> achievement retention (HISTORICAL holdings/terms visible),
+> privacy respected (opt-out + HANDLE/ALIAS/ANONYMOUS masking on
+> every public surface incl. archive), appeals restore via
+> compensating entries (violation → OVERTURNED → ADJUSTMENT, all
+> rows preserved).
+>
+> **Performance findings** (dev DB, `scripts/reputation-perf-audit.mjs`):
+> balance query p50 3.8ms, ledger page 3.6ms, leaderboard snapshot
+> read 3.1ms, badge collection 3.0ms, campaign aggregation 2.9ms,
+> rank inputs 3.2ms, flag scan 2.3ms; 100 sequential ledger inserts
+> p50 3.1ms; 40 concurrent inserts 101ms; 30 concurrent scope reads
+> 23ms. All paged paths hit their indexes (EXPLAIN-verified);
+> boards serve snapshots (no per-read aggregation); sweeps/computes
+> are async-by-design (outbox). **Gap fixed**: window+status
+> aggregation (campaign scoring, board windows, milestone sweeps)
+> seq-scanned — added `@@index([status, createdAt])` (migration 53).
+>
+> **Data integrity** — ledger is authoritative (account balances are
+> projections rebuildable via `reconcile`, spec-pinned); originals
+> preserved (reversals are compensating entries, `reversalOfId`
+> links the chain); award periods immutable (COMPLETED/CANCELLED
+> refuse transitions; closed windows snapshot-served); rule changes
+> never rewrite history (ruleVersion stamped per row, effectivity
+> windows only select rules for new rows).
+>
+> **Regression** — 691/691 tests (50 suites) green; no existing
+> functionality altered (all changes additive + the two defect fixes).
+>
+> **Remaining blockers** — none. Residual watch items: locality-scoped
+> boards need qualifying volume; dev-scale perf numbers (larger
+> datasets would benefit from periodic re-measurement).
 
 | Prompt | Scope | Depends |
 |---|---|---|

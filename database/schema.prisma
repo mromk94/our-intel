@@ -1957,6 +1957,7 @@ model CivicContribution {
   @@index([sourceType, sourceId])
   @@index([countryId, createdAt])
   @@index([contributionType, status])
+  @@index([status, createdAt])
   @@map("civic_contributions")
 }
 

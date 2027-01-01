@@ -22,6 +22,7 @@
  *  - Reputation confers NO authority — this module never touches roles,
  *    commissions, or moderation permissions.
  */
+import { BadRequestException } from '@nestjs/common';
 import {
   Prisma,
   type ContributionQuality,
@@ -267,6 +268,9 @@ export async function recordContribution(
   tx: Tx,
   input: RecordContributionInput,
 ): Promise<{ contribution: CivicContribution; awarded: boolean }> {
+  if (!DEFAULT_REWARD_RULES[input.contributionType]) {
+    throw new BadRequestException(`Unknown contribution type: ${input.contributionType}`);
+  }
   const quality = input.quality ?? 'QUALIFIED';
   const rule = await resolveRewardRule(tx, input.contributionType, input.countryId);
   let awardedPoints = 0;

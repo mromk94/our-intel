@@ -149,7 +149,7 @@ export class ReputationService {
         _sum: { amount: true },
       });
       const a = await tx.reputationAccount.findUnique({ where: { userId } });
-      if (repair && a) {
+      if (repair && a && a.availablePoints !== (s._sum.amount ?? 0)) {
         await tx.reputationAccount.updateMany({
           where: { userId, version: a.version },
           data: {
