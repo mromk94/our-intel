@@ -24,6 +24,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/trends', label: 'Trends', icon: '📈' },
     { href: '/live', label: 'Intel Live', icon: '📡' },
     { href: '/ai', label: 'Intel AI', icon: '✦' },
+    { href: '/pro', label: 'Intel Pro', icon: '◆' },
     { href: '/notifications', label: 'Notifications', icon: '🔔' },
     { href: '/messages', label: 'Messages', icon: '✉' },
     { href: '/collections', label: 'Collections', icon: '🗂' },

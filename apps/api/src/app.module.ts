@@ -24,6 +24,7 @@ import { IncidentsModule } from './modules/incidents/incidents.module';
 import { PulseModule } from './modules/pulse/pulse.module';
 import { LiveModule } from './modules/live/live.module';
 import { ClipsModule } from './modules/clips/clips.module';
+import { ProModule } from './modules/pro/pro.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { SearchModule } from './modules/search/search.module';
 import { MapModule } from './modules/map/map.module';
@@ -98,6 +99,7 @@ import { InteractionsModule } from './modules/interactions/interactions.module';
     PulseModule,
     ClipsModule,
     LiveModule,
+    ProModule,
     FeedModule,
     SearchModule,
     MapModule,

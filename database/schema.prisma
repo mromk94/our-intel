@@ -371,6 +371,13 @@ model User {
   liveMessagesHidden LiveMessage[]  @relation("live_msg_hider")
   aiConversations    AiConversation[]
   aiTriageRequests   AiTriageResult[] @relation("triage_requester")
+  orgsCreated         Organization[]   @relation("org_creator")
+  orgsVerified        Organization[]   @relation("org_verifier")
+  orgMemberships      OrgMember[]      @relation("org_member_user")
+  orgInvites          OrgMember[]      @relation("org_member_inviter")
+  orgApiKeysCreated   OrgApiKey[]      @relation("key_creator")
+  orgApiKeysRevoked   OrgApiKey[]      @relation("key_revoker")
+  orgMonitorsCreated  OrgMonitor[]     @relation("monitor_creator")
   evidence       IntelEvidence[]
   updates        IntelUpdate[]
   confirmations  IntelConfirmation[]
@@ -626,6 +633,7 @@ model Country {
   localities    Locality[]
   reports       IntelReport[]
   incidents     Incident[]
+  organizations Organization[]
   geoAliases    GeographicAlias[] @relation("country")
   liveBroadcasts LiveBroadcast[]
   geoBoundaries GeographicBoundary[] @relation("country")
@@ -1717,4 +1725,174 @@ model AiTriageResult {
 
   @@index([reportId, createdAt])
   @@map("ai_triage_results")
+}
+
+// ---------------------------------------------------------------------------
+// Our Intel Pro (PROMPT 19) — institutional accounts, API keys, usage,
+// monitors and commercial configuration. Built on top of the public intel
+// network; never duplicates it.
+// ---------------------------------------------------------------------------
+
+enum OrgKind {
+  NEWSROOM
+  NGO
+  RESEARCH
+  BUSINESS
+  LOGISTICS
+  HUMANITARIAN
+  PUBLIC_INTEREST
+}
+
+enum OrgVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  ANALYST
+  VIEWER
+}
+
+enum OrgPlan {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+model Organization {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  /// ORG-YYYY-NNNN
+  publicRef          String                 @unique @map("public_ref")
+  slug               String                 @unique
+  name               String
+  kind               OrgKind
+  description        String?
+  website            String?
+  verificationStatus OrgVerificationStatus  @default(PENDING) @map("verification_status")
+  verifiedAt         DateTime?              @map("verified_at") @db.Timestamptz
+  verifiedById       String?                @map("verified_by_id") @db.Uuid
+  verificationNote   String?                @map("verification_note")
+  countryId          String?                @map("country_id") @db.Uuid
+  createdById        String                 @map("created_by_id") @db.Uuid
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+
+  country      Country?         @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  createdBy    User             @relation("org_creator", fields: [createdById], references: [id])
+  verifiedBy   User?            @relation("org_verifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  members      OrgMember[]
+  apiKeys      OrgApiKey[]
+  monitors     OrgMonitor[]
+  subscription OrgSubscription?
+  usageLogs    ApiUsageLog[]
+
+  @@map("organizations")
+}
+
+model OrgMember {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  role       OrgRole  @default(VIEWER)
+  invitedById String? @map("invited_by_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user      User         @relation("org_member_user", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy User?        @relation("org_member_inviter", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([orgId, userId])
+  @@index([userId])
+  @@map("org_members")
+}
+
+/// Hashed API credentials for the Intelligence API. The plaintext key is
+/// shown exactly once at creation; only sha256(key) is stored.
+model OrgApiKey {
+  id         String    @id @default(uuid()) @db.Uuid
+  orgId      String    @map("org_id") @db.Uuid
+  name       String
+  /// oi_live_/oi_test_ + 8-char prefix — lookup index, never the secret.
+  prefix     String    @unique
+  keyHash    String    @map("key_hash") @db.Char(64)
+  /// Allowed endpoint scopes, e.g. ["intel:read","geo:read","stats:read"].
+  scopes     String[]
+  ratePerMin Int       @default(60) @map("rate_per_min")
+  dailyQuota Int       @default(10000) @map("daily_quota")
+  expiresAt  DateTime? @map("expires_at") @db.Timestamptz
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz
+  revokedById String?  @map("revoked_by_id") @db.Uuid
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy User         @relation("key_creator", fields: [createdById], references: [id])
+  revokedBy User?        @relation("key_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  usageLogs ApiUsageLog[]
+
+  @@index([orgId])
+  @@map("org_api_keys")
+}
+
+/// Per-request commercial-API access log — billing + audit basis. Kept
+/// lean (no bodies); daily counters live in Redis for quota checks.
+model ApiUsageLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  keyId      String   @map("key_id") @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  endpoint   String
+  statusCode Int      @map("status_code")
+  ms         Int      @default(0)
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  key OrgApiKey    @relation(fields: [keyId], references: [id], onDelete: Cascade)
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, createdAt])
+  @@index([keyId, createdAt])
+  @@map("api_usage_logs")
+}
+
+/// A saved intelligence view — saved location, category monitor or fully
+/// custom filter; the dashboard's persistent lenses.
+model OrgMonitor {
+  id         String   @id @default(uuid()) @db.Uuid
+  orgId      String   @map("org_id") @db.Uuid
+  name       String
+  /// {countryId?, adminAreaId?, localityId?, categoryKey?, verification?[], keywords?}
+  filter     Json     @db.JsonB
+  createdById String  @map("created_by_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  createdBy User         @relation("monitor_creator", fields: [createdById], references: [id])
+
+  @@index([orgId])
+  @@map("org_monitors")
+}
+
+/// Commercial plan + billing seam. `billingExternalId` is where a payment
+/// provider customer/subscription id is linked; the platform stores no
+/// card data. Quotas gate the Intelligence API.
+model OrgSubscription {
+  id                 String    @id @default(uuid()) @db.Uuid
+  orgId              String    @unique @map("org_id") @db.Uuid
+  plan               OrgPlan   @default(FREE)
+  status             String    @default("ACTIVE")
+  /// External billing ref (e.g. Stripe sub id) — the integration seam.
+  billingExternalId  String?   @map("billing_external_id")
+  monthlyQuota       Int       @default(1000) @map("monthly_quota")
+  periodStart        DateTime  @default(now()) @map("period_start") @db.Timestamptz
+  periodEnd          DateTime? @map("period_end") @db.Timestamptz
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("org_subscriptions")
 }

@@ -751,3 +751,49 @@ civilian (not military-surveillance aesthetic).
 - Tests 155/155, API tsc+eslint, web next build (/ai 2.17 kB), flutter
   analyze all clean. ffmpeg still compiling; LiveKit media path still
   needs a real deployment — both unchanged from P16/P17.
+
+## PROMPT 19 — Our Intel Pro + Intelligence API (commit pending)
+
+Commercial layer on top of the public network — institutional accounts,
+professional dashboard, permissioned data API. Separate commercial product,
+same anonymized retrieval core (`pro/data.service.ts`).
+
+- **Schema**: `Organization` (publicRef ORG-YYYY-NNNN, slug, kind
+  NEWSROOM/NGO/RESEARCH/BUSINESS/LOGISTICS/HUMANITARIAN/PUBLIC_INTEREST,
+  verificationStatus, country FK), `OrgMember` (OWNER/ADMIN/ANALYST/VIEWER),
+  `OrgMonitor` (saved named filters), `OrgSubscription` (OrgPlan FREE/PRO/
+  ENTERPRISE, monthlyQuota, billingExternalId), `OrgApiKey` (sha256 hash,
+  prefix, scopes text[], ratePerMin, dailyQuota, expiresAt/revokedAt),
+  `ApiUsageLog` (endpoint, statusCode, ms per key). Migration
+  `20260101060000_intel_pro_p19`.
+- **Orgs**: POST/GET /v1/pro/orgs; create → tx(org + FREE sub) then OWNER
+  membership; member gate on every org route; role ranks (VIEWER<ANALYST<
+  ADMIN<OWNER) for member mgmt + key ops; staff verify via
+  POST /orgs/:id/verify {approve} → verificationStatus + audit.
+- **Dashboard** (/v1/pro/orgs/:id/*): overview (totals, verification +
+  category + area breakdowns), incidents, stats, history, reports feed,
+  monitors CRUD, export (?format=json|csv — anonymized columns only),
+  members, api-keys, usage (recent calls w/ status+latency, by-endpoint
+  counts).
+- **Intelligence API** (/v1/data/*): X-Api-Key → sha256 lookup → scope
+  check → Redis per-min + daily quota → api_usage_logs row (even on
+  deny/throttle). Endpoints: intel (cursor feed), geo/summary, incidents,
+  categories/stats, history — all through the anonymized projection:
+  no author identity, no coordinates, PUBLIC+published only, media as
+  counts.
+- **Web** /pro (org list + create modal) + /pro/[id] dashboard
+  (overview cards, monitors, members, keys mint-once display, usage
+  table, export via fetch+blob). "Pro" in shell nav.
+- **Live E2E**: org→VERIFIED; key minted (oi_live_ prefix, secret once);
+  intel feed anonymized; geo/summary→403 without geo:read; stats+history
+  OK; bad/absent key→401; 60/min cap→429s; usage rows logged w/ status;
+  ANALYST mint→403; outsider org detail→403; revoke→subsequent call
+  FORBIDDEN; CSV export no author columns.
+- **Bugs found live**: MonitorDto.filter undecorated → whitelist-stripped
+  (added @IsObject); createOrg response showed _count.members=0 (re-select
+  after tx).
+- Docs: docs/INTELLIGENCE-API.md (scopes, endpoints, privacy contract,
+  quotas, billing seam).
+- Tests 170/170 (15 pro specs). API tsc+eslint, web next build (/pro
+  routes), flutter analyze clean. Deferred: plan-level quota enforcement,
+  Stripe wiring, mobile Pro screens.
