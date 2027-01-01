@@ -49,6 +49,23 @@ npm run dev:web               # Web on http://localhost:3000
 npm run dev:admin             # Admin on http://localhost:3100
 ```
 
+### One-command local dev (`dev.sh`)
+
+```bash
+./dev.sh start     # infra + API + web + admin + workers (idempotent)
+./dev.sh status    # what's running + URLs
+./dev.sh logs api  # tail a service log (.dev-run/logs/)
+./dev.sh restart   # graceful stop + start
+./dev.sh stop      # stop app services, docker stays up
+./dev.sh stop --all  # also stop docker infra
+
+./dev.sh open      # open web + admin + mailpit in the browser
+./dev.sh ios       # boot iPhone sim + flutter run (API via localhost)
+./dev.sh android   # boot Android emulator + flutter run (API via 10.0.2.2)
+./dev.sh apk       # build apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+./dev.sh apk --release
+```
+
 Full instructions: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 Architecture: [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md).
 Living project memory: [`docs/OUR_INTEL_MASTER_CONTEXT.md`](docs/OUR_INTEL_MASTER_CONTEXT.md).
