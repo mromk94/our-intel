@@ -37,7 +37,8 @@ const makePrisma = () => ({
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
   },
   sheriffCommission: {
-    findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(),
+    findMany: jest.fn().mockResolvedValue([]),
     create: jest.fn(), update: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
   user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },

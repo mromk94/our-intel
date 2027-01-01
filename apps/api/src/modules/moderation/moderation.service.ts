@@ -73,6 +73,8 @@ export class ModerationService {
   async takeAction(moderatorId: string, caseId: string, dto: {
     kind: ModerationActionKind; reason?: string; priority?: number;
     restrictionKind?: RestrictionKind; expiresAt?: string;
+    /** Machine-enforceable charter provisions the action asserts (e.g. sheriff powers). */
+    policyKeys?: string[];
   }) {
     const modCase = await this.prisma.moderationCase.findUnique({ where: { id: caseId } });
     if (!modCase) throw new NotFoundException('Case not found');
@@ -80,10 +82,17 @@ export class ModerationService {
       throw new BadRequestException('restrictionKind is required for ACCOUNT_RESTRICTION');
     }
     return this.prisma.$transaction(async (tx) => {
+      // Record the charter in force at decision time — governance decisions
+      // always cite the constitutional version they were taken under.
+      const charter = await tx.charterVersion.findFirst({
+        where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' }, select: { id: true },
+      });
       const action = await tx.moderationAction.create({
         data: {
           caseId, moderatorId, kind: dto.kind, reason: dto.reason,
           expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+          charterVersionId: charter?.id ?? null,
+          policyKeys: dto.policyKeys ?? [],
         },
       });
       const status: ModerationCaseStatus =

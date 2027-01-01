@@ -1,13 +1,14 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString,
+  IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString,
   Max, MaxLength, Min,
 } from 'class-validator';
-import { CommissionStatus, JurisdictionLevel, type User } from '@prisma/client';
+import { AmendmentStatus, CommissionStatus, JurisdictionLevel, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
-import { ELECTORAL } from '../../common/auth/staff-roles';
+import { ELECTORAL, PLATFORM } from '../../common/auth/staff-roles';
+import { CharterService, type CharterArticle } from './charter.service';
 import { ElectionsService } from './elections.service';
 
 class ScheduleElectionDto {
@@ -40,6 +41,43 @@ class AppointDto {
   @IsOptional() @IsInt() @Min(1) @Max(3650) termDays?: number;
 }
 
+class CharterDraftDto {
+  @IsString() @MaxLength(200) title!: string;
+  @IsString() @IsNotEmpty() body!: string;
+  @IsNotEmpty() articles!: CharterArticle[];
+  @IsOptional() @IsDateString() effectiveAt?: string;
+  @IsOptional() @IsString() @MaxLength(500) changeNote?: string;
+}
+
+class CharterUpdateDto {
+  @IsOptional() @IsString() @MaxLength(200) title?: string;
+  @IsOptional() @IsString() body?: string;
+  @IsOptional() articles?: CharterArticle[];
+  @IsOptional() @IsDateString() effectiveAt?: string;
+  @IsOptional() @IsString() @MaxLength(500) changeNote?: string;
+}
+
+class PublishDto {
+  @IsOptional() @IsDateString() effectiveAt?: string;
+}
+
+class DecideAmendmentDto {
+  @IsBoolean() approved!: boolean;
+  @IsOptional() @IsString() @MaxLength(1000) note?: string;
+  @IsOptional() @IsDateString() effectiveAt?: string;
+}
+
+class AmendmentsQuery {
+  @IsOptional() @IsEnum(AmendmentStatus) status?: AmendmentStatus;
+}
+
+class PolicyDto {
+  @IsString() @MaxLength(120) key!: string;
+  @IsString() @MaxLength(20) articleRef!: string;
+  @IsString() @MaxLength(200) title!: string;
+  @IsString() @MaxLength(2000) description!: string;
+}
+
 class ChallengesQuery {
   @IsOptional() @IsIn(['OPEN', 'UPHELD', 'REJECTED'])
   status?: 'OPEN' | 'UPHELD' | 'REJECTED';
@@ -62,7 +100,10 @@ class CommissionsQuery {
 @ApiBearerAuth()
 @Controller({ path: 'governance/admin', version: '1' })
 export class GovernanceAdminController {
-  constructor(private readonly elections: ElectionsService) {}
+  constructor(
+    private readonly elections: ElectionsService,
+    private readonly charter: CharterService,
+  ) {}
 
   @Post('elections')
   @Roles(...ELECTORAL)
@@ -140,5 +181,88 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Revoke a commission — permanent, reason required' })
   revoke(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
     return this.elections.setCommissionStatus(user.id, id, 'REVOKED', dto.reason);
+  }
+
+  // ---- Civic Charter — constitutional tier: PLATFORM-gated, not ELECTORAL.
+
+  @Get('charter/versions')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'All charter versions incl. drafts' })
+  charterVersions() {
+    return this.charter.listVersions();
+  }
+
+  @Get('charter/versions/:id')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Full charter version incl. draft articles' })
+  charterVersion(@Param('id') id: string) {
+    return this.charter.getVersionById(id);
+  }
+
+  @Post('charter/versions')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Draft a new charter version' })
+  createDraft(@CurrentUser() user: User, @Body() dto: CharterDraftDto) {
+    return this.charter.createDraft(user.id, {
+      title: dto.title, body: dto.body, articles: dto.articles,
+      effectiveAt: dto.effectiveAt ? new Date(dto.effectiveAt) : undefined,
+      changeNote: dto.changeNote,
+    });
+  }
+
+  @Patch('charter/versions/:id')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Edit a draft — published versions are immutable' })
+  updateDraft(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: CharterUpdateDto) {
+    return this.charter.updateDraft(user.id, id, {
+      title: dto.title, body: dto.body, articles: dto.articles,
+      effectiveAt: dto.effectiveAt ? new Date(dto.effectiveAt) : undefined,
+      changeNote: dto.changeNote,
+    });
+  }
+
+  @Post('charter/versions/:id/publish')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Publish a draft — supersedes the current charter' })
+  publish(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: PublishDto) {
+    return this.charter.publish(user.id, id, dto.effectiveAt ? new Date(dto.effectiveAt) : undefined);
+  }
+
+  @Get('charter/amendments')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Amendment queue' })
+  amendments(@Query() q: AmendmentsQuery) {
+    return this.charter.listAmendments(q.status);
+  }
+
+  @Post('charter/amendments/:id/decide')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Decide an amendment — approval publishes a new version' })
+  decideAmendment(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: DecideAmendmentDto) {
+    return this.charter.decideAmendment(user.id, id, {
+      approved: dto.approved, note: dto.note,
+      effectiveAt: dto.effectiveAt ? new Date(dto.effectiveAt) : undefined,
+    });
+  }
+
+  @Get('policies')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Full policy registry incl. retired' })
+  policies() {
+    return this.charter.listAllPolicies();
+  }
+
+  @Post('policies')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Register a machine-enforceable provision (key ↔ article link)' })
+  registerPolicy(@CurrentUser() user: User, @Body() dto: PolicyDto) {
+    return this.charter.registerPolicy(user.id, dto);
+  }
+
+  @Post('policies/:id/retire')
+  @Roles(...PLATFORM)
+  @ApiOperation({ summary: 'Retire a policy provision' })
+  retirePolicy(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.charter.retirePolicy(user.id, id);
   }
 }

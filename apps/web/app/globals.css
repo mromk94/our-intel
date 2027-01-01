@@ -2060,3 +2060,8 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
   .oi-profile-hero__main { align-items: flex-start; }
   .oi-profile-hero__name { font-size: 20px; }
 }
+
+/* Civic Charter — article navigation + version history. */
+.oi-charter a, .oi-charter button.oi-charter__link { color: var(--oi-accent-primary); text-decoration: none; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.oi-charter a:hover, .oi-charter button.oi-charter__link:hover { text-decoration: underline; }
+.oi-charter nav ol li a { display: inline-flex; align-items: baseline; }

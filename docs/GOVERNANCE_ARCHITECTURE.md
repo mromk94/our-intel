@@ -587,6 +587,24 @@ active commission (read-only). Mobile follows.
    Commission suspend/revoke, challenge decide, oversight lists — all
    `@Roles(...ELECTORAL)`. `TargetType.ELECTION` added for deep links.
 
+**Phase 1b — Civic Charter (PROMPT 02)** ✅ landed
+6b. `CharterVersion` (immutable once PUBLISHED — `updateDraft` rejects
+    non-DRAFT, `publish` supersedes the prior charter atomically),
+    `CharterAmendment` (member-proposed, PLATFORM-decided; approval mints
+    the next PUBLISHED version linked to the amendment),
+    `GovernancePolicy` registry (dotted machine keys ↔ article refs, kept
+    separate from prose — prose never compiles to permissions).
+    `ModerationAction.charterVersionId` auto-stamps the charter in force
+    at decision time; `policyKeys` records asserted provisions.
+    Constitutional tier is PLATFORM-gated (separation of powers):
+    `governance/admin/charter/*` + `governance/admin/policies` are
+    `@Roles(...PLATFORM)`, NOT ELECTORAL. Public read surface:
+    `GET governance/charter[/versions[/:v]]`, `policies`; member
+    amendments propose/mine/withdraw. Seeded v1.0 — 16 articles + 9
+    machine-enforceable policies (`npm run seed:charter`). Web `/charter`
+    (article TOC, version history, member amendment proposals) + admin
+    `/charter` (versions, amendment queue, policy registry).
+
 **Phase 2 — sheriff operations**
 7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
    `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`

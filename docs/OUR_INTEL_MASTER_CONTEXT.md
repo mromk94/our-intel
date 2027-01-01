@@ -1754,3 +1754,32 @@ clear, confident copy — never praise/gamification on sensitive events.
   electoral routes. Dev: larryt holds the NG commission;
   `governance.minAccountAgeDays` set to 0 for dev.
 - **232/232 tests** (192 + 40 governance specs), api tsc clean.
+
+## Governance — PROMPT 02: Civic Charter (civic_charter)
+- **Schema + migration** `20270104140000_civic_charter`: `CharterVersion`
+  (version, title, body, articles JsonB, effectiveAt/publishedAt,
+  changeNote, authorizedBy; status DRAFT/PUBLISHED/SUPERSEDED),
+  `CharterAmendment` (member-proposed vs a base version; approval mints
+  `createdVersion`), `GovernancePolicy` (dotted machine key ↔ `articleRef`,
+  ACTIVE/RETIRED), `ModerationAction.charterVersionId` + `policyKeys[]`.
+- **`CharterService`** — draft → publish (immutable once published; publish
+  supersedes prior atomically), amendments propose/withdraw/decide,
+  policy register/retire/lookup; audits under targetType `CHARTER`.
+- **Endpoints** — public `/v1/governance/charter` current + versions +
+  `versions/:v` (drafts hidden) + `policies`; member `amendments`
+  propose/mine/withdraw; admin `governance/admin/charter/*` + `policies`
+  are **PLATFORM-gated** (constitutional tier — not ELECTORAL, separation
+  of powers). New `GET admin/charter/versions/:id` returns drafts.
+- **Moderation link** — `takeAction` auto-stamps `charterVersionId` (the
+  charter in force at decision time) + accepts `policyKeys`; Phase 2
+  sheriff actions will assert provision keys.
+- **Seed** — `npm run seed:charter` → v1.0 "The Civic Charter of Our
+  Intel", 16 articles (I–XVI) + 9 active policies.
+- **Frontend** — web `/charter` (ScreenStub: version banner + status
+  badge, two-column article TOC, per-article sections, change history,
+  member "Propose amendment" modal; rail nav entry added). Admin
+  `/charter` (PLATFORM): versions table + draft create/edit + publish,
+  amendment queue + decide modal, policy registry register/retire.
+- **Verified live** — v1 PUBLISHED via API (16 articles); propose→WITHDRAWN,
+  propose→REJECTED (double-decide → 409); PATCH published → 409;
+  electoral → 403 on charter admin. 246/246 tests; api/web/admin tsc clean.

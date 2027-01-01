@@ -435,6 +435,12 @@ model User {
   commissionsRevoked     SheriffCommission[] @relation("commission_revoker")
   sheriffActionsReversed SheriffAction[]     @relation("sheriff_action_reverser")
 
+  // Civic Charter — authorship + amendment workflow.
+  charterVersionsAuthorized CharterVersion[]   @relation("charter_authorizer")
+  amendmentsProposed        CharterAmendment[] @relation("amendment_proposer")
+  amendmentsDecided         CharterAmendment[] @relation("amendment_decider")
+  policiesCreated           GovernancePolicy[] @relation("policy_creator")
+
   @@index([status])
   @@map("users")
 }
@@ -1554,8 +1560,13 @@ model ModerationAction {
   expiresAt   DateTime?            @map("expires_at") @db.Timestamptz
   createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz
 
-  moderationCase ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
-  moderator      User?          @relation("moderator", fields: [moderatorId], references: [id], onDelete: SetNull)
+  /// Charter version + policy keys this decision was taken under.
+  charterVersionId String?  @map("charter_version_id") @db.Uuid
+  policyKeys       String[] @default([]) @map("policy_keys")
+
+  charterVersion CharterVersion? @relation(fields: [charterVersionId], references: [id], onDelete: SetNull)
+  moderationCase ModerationCase  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  moderator      User?           @relation("moderator", fields: [moderatorId], references: [id], onDelete: SetNull)
   appeals        Appeal[]
   /// Set when a sheriff-commission action originated this row.
   sheriffAction  SheriffAction?
@@ -2042,6 +2053,24 @@ enum ChallengeStatus {
   REJECTED
 }
 
+enum CharterStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+}
+
+enum AmendmentStatus {
+  PROPOSED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum PolicyStatus {
+  ACTIVE
+  RETIRED
+}
+
 /// A community election for one jurisdiction node.
 model CommunityElection {
   id                 String            @id @default(uuid()) @db.Uuid
@@ -2190,4 +2219,81 @@ model ElectionChallenge {
 
   @@index([electionId, status])
   @@map("election_challenges")
+}
+
+/// A versioned Civic Charter — the constitutional document. PUBLISHED
+/// versions are immutable; only SUPERSEDED by a later published version.
+model CharterVersion {
+  id             String        @id @default(uuid()) @db.Uuid
+  version        Int           @unique
+  title          String
+  /// Full document body (markdown) — the human-readable charter.
+  body           String
+  /// Structured article index for navigation: [{ref, title, sections:[{ref,text}]}].
+  articles       Json          @db.JsonB
+  effectiveAt    DateTime?     @map("effective_at") @db.Timestamptz
+  publishedAt    DateTime?     @map("published_at") @db.Timestamptz
+  status         CharterStatus @default(DRAFT)
+  /// Free-text change summary ("what this version changes").
+  changeNote     String?       @map("change_note")
+  authorizedById String        @map("authorized_by_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  authorizedBy      User               @relation("charter_authorizer", fields: [authorizedById], references: [id])
+  amendments        CharterAmendment[] @relation("amendment_base")
+  createdAmendments CharterAmendment[] @relation("amendment_result")
+  policies          GovernancePolicy[]
+  moderationActions ModerationAction[]
+
+  @@index([status, version])
+  @@map("charter_versions")
+}
+
+/// A proposed change to the Charter — community-proposed, platform-decided.
+model CharterAmendment {
+  id               String          @id @default(uuid()) @db.Uuid
+  versionId        String          @map("version_id") @db.Uuid
+  proposerId       String          @map("proposer_id") @db.Uuid
+  title            String
+  summary          String
+  /// Proposed replacement/addition text (markdown). Optional for discuss-only proposals.
+  proposedBody     String?         @map("proposed_body")
+  status           AmendmentStatus @default(PROPOSED)
+  decisionById     String?         @map("decision_by_id") @db.Uuid
+  decisionNote     String?         @map("decision_note")
+  decidedAt        DateTime?       @map("decided_at") @db.Timestamptz
+  /// The charter version minted when this amendment was approved.
+  createdVersionId String?         @map("created_version_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  baseVersion    CharterVersion  @relation("amendment_base", fields: [versionId], references: [id], onDelete: Cascade)
+  proposer       User            @relation("amendment_proposer", fields: [proposerId], references: [id])
+  decidedBy      User?           @relation("amendment_decider", fields: [decisionById], references: [id], onDelete: SetNull)
+  createdVersion CharterVersion? @relation("amendment_result", fields: [createdVersionId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("charter_amendments")
+}
+
+/// The governance policy registry — machine-enforceable provisions
+/// referenced by backend authorization/moderation services. Kept separate
+/// from charter prose; prose never compiles to permissions.
+model GovernancePolicy {
+  id               String       @id @default(uuid()) @db.Uuid
+  /// Stable machine key, e.g. "sheriff.jurisdiction_bound".
+  key              String       @unique
+  /// Article/section in the charter this provision stems from (e.g. "VI", "VI.2").
+  articleRef       String       @map("article_ref")
+  title            String
+  description      String
+  status           PolicyStatus @default(ACTIVE)
+  charterVersionId String?      @map("charter_version_id") @db.Uuid
+  createdById      String       @map("created_by_id") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  charterVersion CharterVersion? @relation(fields: [charterVersionId], references: [id], onDelete: SetNull)
+  createdBy      User            @relation("policy_creator", fields: [createdById], references: [id])
+
+  @@index([status])
+  @@map("governance_policies")
 }
