@@ -198,6 +198,14 @@ export class GovernanceAdminController {
     return this.elections.cancel({ id: user.id, role: user.role }, id, dto.reason, dto.reviewerId);
   }
 
+  @Get('elections/:id/verification')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'Pre-certification integrity report — recount, digest, participation, ballots, quorum' })
+  async verification(@CurrentUser() user: User, @Param('id') id: string) {
+    const election = await this.elections.getElection(id);
+    return this.elections.verificationReport(election, { id: user.id, role: user.role });
+  }
+
   @Post('elections/:id/certify')
   @Roles(...ELECTORAL)
   @ApiOperation({ summary: 'Certify a frozen tally — mints sheriff commissions' })

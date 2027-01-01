@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min,
 } from 'class-validator';
-import { ElectionStatus, type User } from '@prisma/client';
+import { ChallengeKind, ElectionStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { ElectionsService } from './elections.service';
@@ -17,7 +17,9 @@ class VoteDto {
 }
 
 class ChallengeDto {
+  @IsEnum(ChallengeKind) kind!: ChallengeKind;
   @IsString() @MaxLength(2000) body!: string;
+  @IsOptional() @IsString() @MaxLength(4000) evidence?: string;
 }
 
 class ReceiptQuery {
@@ -82,8 +84,8 @@ export class ElectionsController {
 
   @Post(':id/challenge')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Challenge a frozen tally (voters only — pauses certification)' })
+  @ApiOperation({ summary: 'Challenge a frozen tally on published grounds (voters only — pauses certification)' })
   challenge(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ChallengeDto) {
-    return this.elections.challenge(user.id, id, dto.body);
+    return this.elections.challenge(user.id, id, dto);
   }
 }

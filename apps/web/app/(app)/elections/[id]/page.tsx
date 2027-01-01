@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { Avatar, Button, EmptyState, Input, Modal, useToast } from '@our-intel/ui';
+import { Avatar, Button, EmptyState, Input, Modal, Select, useToast } from '@our-intel/ui';
 import { api, getToken } from '../../../../lib/api';
 import { ScreenStub } from '../../../../components/screen-stub';
 
@@ -20,7 +20,8 @@ interface Election {
   adminArea: string | null; locality: string | null;
   nominationsOpenAt: string; nominationsCloseAt: string;
   votingOpenAt: string; votingCloseAt: string;
-  certifiedAt: string | null; cancelledReason: string | null;
+  certifiedAt: string | null; cancelledReason: string | null; resultRef: string | null;
+  tally: { version: string; computedAt: string; turnout: number; digest: string } | null;
   votingMethod: string; minParticipation: number; tieBreak: string;
   termDays: number | null; challengeWindowHours: number; challengesCloseAt: string | null;
   voterRules: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean } | null;
@@ -65,6 +66,8 @@ export default function ElectionDetailPage() {
   const [statement, setStatement] = useState('');
   const [chOpen, setChOpen] = useState(false);
   const [chBody, setChBody] = useState('');
+  const [chKind, setChKind] = useState('TALLY_DISCREPANCY');
+  const [chEvidence, setChEvidence] = useState('');
   const [confirm, setConfirm] = useState<Candidacy | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -131,6 +134,7 @@ export default function ElectionDetailPage() {
                 <span className="oi-meta">{e.cancelledReason}</span>
               ) : null}
               {e.certifiedAt ? <span className="oi-meta">certified {fmt(e.certifiedAt)}</span> : null}
+              {e.resultRef ? <span className="oi-meta" style={{ fontFamily: 'monospace' }}>result {e.resultRef}</span> : null}
             </div>
             {e.description ? <p className="oi-body" style={{ margin: 0 }}>{e.description}</p> : null}
             <div className="oi-meta" style={{ display: 'grid', gap: 4 }}>
@@ -148,6 +152,11 @@ export default function ElectionDetailPage() {
               <span>Ties: {e.tieBreak === 'OLDEST_ACCOUNT' ? 'oldest account wins' : 'earliest candidacy wins'}</span>
               <span>Term: {e.termDays ?? 'standard'} days · challenge window {e.challengeWindowHours}h</span>
               <span>Voters: {rulesText(e.voterRules)} · Candidates: {rulesText(e.candidateRules)}</span>
+              {e.tally ? (
+                <span style={{ fontFamily: 'monospace', fontSize: 11 }}>
+                  Tally {e.tally.version} · {e.tally.turnout} ballots · digest {e.tally.digest.slice(0, 16)}…
+                </span>
+              ) : null}
             </div>
           </section>
 
@@ -336,8 +345,10 @@ export default function ElectionDetailPage() {
               disabled={chBody.trim().length < 4}
               onClick={async () => {
                 if (!e) return;
-                if (await act(`/v1/governance/elections/${e.id}/challenge`, { body: chBody.trim() }, 'Challenge filed — certification is paused')) {
-                  setChOpen(false); setChBody('');
+                if (await act(`/v1/governance/elections/${e.id}/challenge`, {
+                  kind: chKind, body: chBody.trim(), evidence: chEvidence.trim() || undefined,
+                }, 'Challenge filed — certification is paused')) {
+                  setChOpen(false); setChBody(''); setChEvidence(''); setChKind('TALLY_DISCREPANCY');
                 }
               }}
             >File challenge</Button>
@@ -348,11 +359,29 @@ export default function ElectionDetailPage() {
           Voters may challenge a frozen tally until {e ? fmt(e.challengesCloseAt) : 'the window closes'}.
           An upheld challenge cancels the election; a rejected one resumes certification.
         </p>
-        <textarea
-          className="oi-input" placeholder="Grounds — describe the integrity issue"
-          style={{ minHeight: 110, resize: 'vertical' }}
-          value={chBody} onChange={(ev) => setChBody(ev.target.value)}
-        />
+        <div style={{ display: 'grid', gap: 10 }}>
+          <Select
+            value={chKind} onChange={(ev) => setChKind(ev.target.value)} aria-label="Challenge grounds"
+            options={[
+              { value: 'TALLY_DISCREPANCY', label: 'Tally discrepancy' },
+              { value: 'VOTING_IRREGULARITY', label: 'Voting irregularities' },
+              { value: 'SUSPECTED_MANIPULATION', label: 'Suspected manipulation' },
+              { value: 'ELIGIBILITY_DISPUTE', label: 'Eligibility dispute' },
+              { value: 'CANDIDACY_DISQUALIFICATION', label: 'Candidate disqualification' },
+              { value: 'PROCEDURAL_VIOLATION', label: 'Procedural violation' },
+            ]}
+          />
+          <textarea
+            className="oi-input" placeholder="Grounds — describe the integrity issue"
+            style={{ minHeight: 90, resize: 'vertical' }}
+            value={chBody} onChange={(ev) => setChBody(ev.target.value)}
+          />
+          <textarea
+            className="oi-input" placeholder="Evidence (optional) — links, report ids, observations"
+            style={{ minHeight: 60, resize: 'vertical' }}
+            value={chEvidence} onChange={(ev) => setChEvidence(ev.target.value)}
+          />
+        </div>
       </Modal>
     </ScreenStub>
   );

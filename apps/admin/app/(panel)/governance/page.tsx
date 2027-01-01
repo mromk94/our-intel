@@ -25,9 +25,14 @@ interface Candidacy {
 }
 
 interface Challenge {
-  id: string; status: string; body: string; createdAt: string;
+  id: string; status: string; kind: string; body: string; evidence: string | null; createdAt: string;
   challenger?: { handle: string } | null;
   election?: { id: string; level: string; status: string } | null;
+}
+
+interface VerificationReport {
+  ok: boolean;
+  checks: { key: string; ok: boolean; detail: string }[];
 }
 
 interface Commission {
@@ -107,6 +112,7 @@ export default function GovernancePage() {
   const [amendForm, setAmendForm] = useState({ name: '', description: '', minParticipation: '', termDays: '', challengeWindowHours: '', tieBreak: '' });
   const [certify, setCertify] = useState<Election | null>(null);
   const [reviewer, setReviewer] = useState('');
+  const [verify, setVerify] = useState<{ e: Election; report: VerificationReport | null } | null>(null);
   const [cancelT, setCancelT] = useState<Election | null>(null);
   const [reason, setReason] = useState('');
   const [dq, setDq] = useState<Candidacy | null>(null);
@@ -198,6 +204,13 @@ export default function GovernancePage() {
     const r = await api.post(`/v1/governance/admin/elections/${certify.id}/certify`, { reviewerId: reviewer || undefined });
     if (!r.ok) return fail(r.error);
     setCertify(null); setReviewer(''); setMsg('Certified — commissions minted'); loadElections(); loadCommissions();
+  };
+
+  const runVerify = async (e: Election) => {
+    setVerify({ e, report: null });
+    const r = await api.get<VerificationReport>(`/v1/governance/admin/elections/${e.id}/verification`);
+    if (!r.ok) { setVerify(null); return fail(r.error); }
+    setVerify({ e, report: r.data ?? null });
   };
 
   const doCancel = async () => {
@@ -297,7 +310,12 @@ export default function GovernancePage() {
                             challengeWindowHours: String(e.challengeWindowHours), tieBreak: e.tieBreak,
                           });
                         }}>Amend</Btn> : null}
-                        {e.status === 'TALLYING' ? <Btn sm kind="primary" onClick={() => { setCertify(e); setReviewer(''); }}>Certify</Btn> : null}
+                        {e.status === 'TALLYING' ? (
+                          <>
+                            <Btn sm kind="ghost" onClick={() => void runVerify(e)}>Verify</Btn>
+                            <Btn sm kind="primary" onClick={() => { setCertify(e); setReviewer(''); }}>Certify</Btn>
+                          </>
+                        ) : null}
                         {!['CERTIFIED', 'CANCELLED'].includes(e.status) ? (
                           <Btn sm kind="ghost" onClick={() => { setCancelT(e); setReason(''); setReviewer(''); }}>Cancel</Btn>
                         ) : null}
@@ -340,11 +358,12 @@ export default function GovernancePage() {
           ))}
         </div>
         {!challenges ? <span className="oi-spin" /> : challenges.length === 0 ? <Empty>No challenges in this state.</Empty> : (
-          <Table head={['Election', 'Level', 'Challenger', 'Filed', 'Status', 'Actions']}>
+          <Table head={['Election', 'Level', 'Grounds', 'Challenger', 'Filed', 'Status', 'Actions']}>
             {challenges.map((c) => (
               <tr key={c.id}>
                 <Td mono>{c.election?.id?.slice(0, 8) ?? '—'}</Td>
                 <Td>{c.election?.level ?? '—'}</Td>
+                <Td><Badge tone="info">{c.kind?.replaceAll('_', ' ') ?? '—'}</Badge>{c.evidence ? <div className="oi-text-tertiary" style={{ fontSize: 11, maxWidth: 220 }}>{c.evidence}</div> : null}</Td>
                 <Td>@{c.challenger?.handle ?? '—'}</Td>
                 <Td mono>{fmt(c.createdAt)}</Td>
                 <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
@@ -500,6 +519,22 @@ export default function GovernancePage() {
           <Btn onClick={() => setCertify(null)}>Cancel</Btn>
           <Btn kind="primary" onClick={() => void doCertify()}>Certify</Btn>
         </div>
+      </Modal>
+
+      <Modal open={!!verify} onClose={() => setVerify(null)} title={`Integrity report — ${verify?.e.name ?? 'election'}`}>
+        {!verify?.report ? <span className="oi-spin" /> : (
+          <div style={{ display: 'grid', gap: 6 }}>
+            <Badge tone={verify.report.ok ? 'ok' : 'danger'}>
+              {verify.report.ok ? 'All checks pass — ready to certify' : 'Checks failed — certification will refuse'}
+            </Badge>
+            {verify.report.checks.map((c) => (
+              <div key={c.key} style={{ display: 'flex', gap: 8, alignItems: 'baseline', fontSize: 13 }}>
+                <Badge tone={c.ok ? 'ok' : 'danger'}>{c.key}</Badge>
+                <span>{c.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </Modal>
 
       <Modal open={!!cancelT} onClose={() => setCancelT(null)} title={`Cancel — ${cancelT?.name ?? 'election'}`}>

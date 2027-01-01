@@ -463,18 +463,36 @@ any pre-certification state ──(admin cancel + reason)──▶ CANCELLED
   (`voterRules.allowCreatorVote` lifts) and candidates cannot self-vote
   (`candidateRules.allowSelfVote` lifts). Ballot read APIs return
   counts/aggregates only.
-- **Tally** — on `votingCloseAt` the sweep freezes a `tallySnapshot`
-  `{candidacyId: count}` into the election row (tamper evidence) and
-  notifies electoral admins.
-- **Certification** — electoral admin certifies: validates snapshot vs
-  live recount, mints `SheriffCommission`(s) (term =
-  `governance.sheriffTermDays`, default 90), notifies winner +
-  jurisdiction followers, audits. Certification is the **only** path to
-  a commission (except `appointedById` direct appointment for bootstraps
-  — same endpoint, `electionId: null`, audited).
-- **Challenge** — eligible voter files during `TALLYING`; pauses
-  certification; decided by electoral admin (or higher); upheld →
-  `CANCELLED` (and optionally rescheduled), rejected → back to `TALLYING`.
+- **Tally** — on `votingCloseAt` the sweep freezes a **structured,
+  tamper-evident snapshot** into `tallySnapshot`: `{version, counts,
+  turnout, computedAt, digest}`. `version` (`plurality-1.0`) preserves
+  the counting rules; `digest` is sha256 over the canonical tally
+  (election id + voting close + version + sorted counts). The freeze is
+  a single status-guarded `updateMany` — concurrent workers can't
+  double-freeze — and electoral admins are notified.
+- **Verification** — `GET governance/admin/elections/:id/verification`
+  (`election.tally`) runs the pre-certification checklist and returns
+  every check: status, open challenges, snapshot↔live-recount drift,
+  digest recomputation, duplicate participation, out-of-window ballots,
+  quorum. The same report gates `certify` — any failed check refuses
+  with `governance.certify_blocked` + the full report audited.
+- **Certification** — electoral admin certifies: the verification
+  report must pass; winners = top `seats` ACCEPTED candidacies by the
+  configured deterministic tie-break; then ONE transaction mints
+  `SheriffCommission`(s), expires same-node caretakers, and writes the
+  certification record: `certifiedById`, `certifiedAt`,
+  `certifiedReviewerId` (countersigner when second-review is on), and
+  **`resultRef`** — `OI-{election}-{digest}` — the official reference,
+  bound to the verified tally. Results are never rewritten: certified
+  rows are terminal and the snapshot has no update path.
+- **Challenge** — eligible voter files during `TALLYING` on published
+  grounds (`ChallengeKind`: candidate disqualification / voting
+  irregularity / suspected manipulation / eligibility dispute / tally
+  discrepancy / procedural violation) with optional evidence; the
+  election moves to `CHALLENGED` and certification pauses. An electoral
+  admin (or higher) decides — upheld → `CANCELLED` (countersigned when
+  second-review is on), rejected → `TALLYING`. The reviewer
+  (`decisionById`), `decisionNote`, and `decidedAt` are recorded.
 
 ---
 
@@ -558,7 +576,7 @@ active commission (read-only). Mobile follows.
 | Vote privacy | **Split ledger**: `election_ballots` has no voter column (nothing to leak — not just unserialized); participation rows carry no choice; receipt verification proves inclusion via one-way hash, not identity. Ballot APIs return aggregates only. Caveat (documented, not claimed away): an operator with raw DB access could correlate participation and ballot `createdAt` timestamps for timing attacks, and row-insert order is weakly correlating — this is **server-side anonymity at the application-record layer**, not cryptographic anonymity; a mix-net/encryption scheme remains future work and would need independent assessment before stronger claims. |
 | Receipt forgery / tracking | Receipt is a 24-byte one-time bearer code; only its SHA-256 is stored. `GET …/receipt?code=` returns counted/not-found — no enumeration (unique hash, no list API), no identity attached. |
 | Duplicate-vote race | Participation `create` precedes ballot `create` inside one transaction; the unique index rejects the second inserter (P2002→409) — verified under concurrency in specs. |
-| Election tampering by the certifier | `tallySnapshot` frozen at close; `certify` re-counts and refuses on mismatch; certification + every admin decision audited; challenges pause certification. |
+| Election tampering by the certifier | `tallySnapshot` frozen at close with a canonical **digest**; certification requires the full verification report to pass (recount match, digest recompute, no dup participation, no out-of-window ballots, quorum, no open challenge); `certify_blocked` audits the failures; challenges pause certification; certified rows are terminal with no result-rewrite path. |
 | Electoral admin self-dealing (running where they officiate) | Recusal rule — electoral admins can't nominate/vote in elections they manage (invariant #3 already blocks candidacy: `role='USER'` required). |
 | Stale commission after expiry/revocation | `isActiveCommission` evaluated fresh per action (`status=ACTIVE AND termEndsAt > now`); sweep backstops expiry transitions. |
 | Sheriff mass-targeting | Per-sheriff rate limit (`rl:sheriff:{commissionId}`) on actions; capped restriction durations; full `SheriffAction` ledger + reversal trail. |

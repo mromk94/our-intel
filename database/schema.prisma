@@ -2068,6 +2068,16 @@ enum ChallengeStatus {
   REJECTED
 }
 
+/// The published grounds a voter may challenge a result on.
+enum ChallengeKind {
+  CANDIDACY_DISQUALIFICATION
+  VOTING_IRREGULARITY
+  SUSPECTED_MANIPULATION
+  ELIGIBILITY_DISPUTE
+  TALLY_DISCREPANCY
+  PROCEDURAL_VIOLATION
+}
+
 enum CharterStatus {
   DRAFT
   PUBLISHED
@@ -2100,10 +2110,16 @@ model CommunityElection {
   votingOpenAt       DateTime          @map("voting_open_at") @db.Timestamptz
   votingCloseAt      DateTime          @map("voting_close_at") @db.Timestamptz
   createdById        String            @map("created_by_id") @db.Uuid
-  /// Counts frozen at voting close — tamper evidence for certification.
+  /// Structured tally frozen at voting close — {version, counts,
+  /// turnout, computedAt, digest}. The digest is the tamper evidence
+  /// certification verifies against a live recount.
   tallySnapshot      Json?             @map("tally_snapshot") @db.JsonB
   certifiedById      String?           @map("certified_by_id") @db.Uuid
   certifiedAt        DateTime?         @map("certified_at") @db.Timestamptz
+  /// The countersigning reviewer when second-review is configured.
+  certifiedReviewerId String?          @map("certified_reviewer_id") @db.Uuid
+  /// Official result reference, minted at certification (e.g. OI-…).
+  resultRef          String?           @unique @map("result_ref")
   cancelledReason    String?           @map("cancelled_reason")
   /// Election design (PROMPT 07) — configured at schedule, amendable with
   /// audit+notice until nominations open, frozen thereafter.
@@ -2275,7 +2291,11 @@ model ElectionChallenge {
   id           String          @id @default(uuid()) @db.Uuid
   electionId   String          @map("election_id") @db.Uuid
   challengerId String          @map("challenger_id") @db.Uuid
+  /// The published grounds — drives reviewer routing and reporting.
+  kind         ChallengeKind   @default(TALLY_DISCREPANCY)
   body         String          @db.VarChar(2000)
+  /// Supporting evidence — links, report ids, observation notes.
+  evidence     String?         @db.VarChar(4000)
   status       ChallengeStatus @default(OPEN)
   decisionById String?         @map("decision_by_id") @db.Uuid
   decisionNote String?         @map("decision_note")

@@ -77,19 +77,22 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // VOTING → TALLYING at votingCloseAt — freeze the tally snapshot.
+    // VOTING → TALLYING at votingCloseAt — freeze the structured,
+    // tamper-evident tally (version + counts + turnout + digest).
     const toTally = await this.dueElections('VOTING', { votingCloseAt: { lte: now } });
     for (const e of toTally) {
-      const counts = await this.elections.tallyCounts(e);
+      const tally = await this.elections.computeTally(e);
       const moved = await this.prisma.communityElection.updateMany({
         where: { id: e.id, status: 'VOTING' },
-        data: { status: 'TALLYING', tallySnapshot: counts },
+        data: { status: 'TALLYING', tallySnapshot: tally as unknown as Prisma.InputJsonValue },
       });
       if (moved.count === 0) continue; // another tick won the race
-      await this.audit(null, 'governance.tally_frozen', e.id, { tally: counts as unknown as Prisma.InputJsonValue });
+      await this.audit(null, 'governance.tally_frozen', e.id, {
+        version: tally.version, turnout: tally.turnout, digest: tally.digest,
+      });
       await this.notifyElectoralAdmins(
         'Election ready for certification',
-        'Voting closed in a sheriff election — the tally is frozen and awaiting certification.',
+        `Voting closed in a sheriff election — ${tally.turnout} ballots tallied (digest ${tally.digest.slice(0, 12)}…), awaiting certification.`,
         `gov:tally:${e.id}`,
       );
     }

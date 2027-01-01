@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { CommunityElection } from '@prisma/client';
-import { ElectionsService } from './elections.service';
+import { ElectionsService, TALLY_VERSION, type TallySnapshot } from './elections.service';
 import { GovernanceService } from './governance.service';
 
 const DAY = 864e5;
@@ -14,7 +14,7 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   nominationsOpenAt: new Date(NOW - 10 * DAY), nominationsCloseAt: new Date(NOW - 5 * DAY),
   votingOpenAt: new Date(NOW - 5 * DAY), votingCloseAt: new Date(NOW + 5 * DAY),
   createdById: 'admin-1', tallySnapshot: null,
-  certifiedById: null, certifiedAt: null, cancelledReason: null,
+  certifiedById: null, certifiedAt: null, certifiedReviewerId: null, resultRef: null, cancelledReason: null,
   name: null, description: null, votingMethod: 'PLURALITY' as const, minParticipation: 0,
   tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
   challengesCloseAt: null, voterRules: null, candidateRules: null,
@@ -37,14 +37,17 @@ const makePrisma = () => {
   electionBallot: {
     findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(),
     create: jest.fn(), groupBy: jest.fn().mockResolvedValue([]),
+    count: jest.fn().mockResolvedValue(0),
   },
   electionParticipation: {
     findFirst: jest.fn().mockResolvedValue(null), create: jest.fn(),
+    groupBy: jest.fn().mockResolvedValue([]),
   },
   electionChallenge: {
     findUnique: jest.fn(), findFirst: jest.fn().mockResolvedValue(null),
     findMany: jest.fn().mockResolvedValue([]), create: jest.fn(), update: jest.fn(),
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    count: jest.fn().mockResolvedValue(0),
   },
   sheriffCommission: {
     findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(),
@@ -81,6 +84,14 @@ const svc = () => {
   const s = new ElectionsService(prisma as never, gov as unknown as GovernanceService, dispatch as never);
   return { s, prisma, gov, dispatch };
 };
+
+/** A real structured snapshot — digest computed by the actual service. */
+const snap = (s: ElectionsService, e: CommunityElection, counts: Record<string, number>): Prisma.JsonValue => ({
+  version: TALLY_VERSION, counts,
+  turnout: Object.values(counts).reduce((a, b) => a + b, 0),
+  computedAt: new Date().toISOString(),
+  digest: s.tallyDigest(e, counts),
+}) as unknown as Prisma.JsonValue;
 
 const eligibleUser = (prisma: ReturnType<typeof makePrisma>, over: Record<string, unknown> = {}) => {
   prisma.user.findUnique.mockResolvedValue({
@@ -299,15 +310,28 @@ describe('ElectionsService — lifecycle', () => {
       };
       prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'TALLYING' }));
       prisma.electionParticipation.findFirst.mockResolvedValue({ id: 'p1' });
-      const out = await s.challenge('u1', 'e1', 'count looks wrong');
+      const out = await s.challenge('u1', 'e1', { body: 'count looks wrong', kind: 'TALLY_DISCREPANCY' });
       expect(out.challenge.id).toBe('ch1');
+    });
+
+    it('records the published grounds + evidence', async () => {
+      const { s, prisma } = svc();
+      const create = jest.fn().mockResolvedValue({ id: 'ch1' });
+      prismaTx = { electionChallenge: { create }, communityElection: { update: jest.fn() } };
+      prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'TALLYING' }));
+      prisma.electionParticipation.findFirst.mockResolvedValue({ id: 'p1' });
+      await s.challenge('u1', 'e1', {
+        body: 'I saw ballot stuffing', kind: 'VOTING_IRREGULARITY', evidence: 'report-123, observed 14:00',
+      });
+      expect(create.mock.calls[0][0].data.kind).toBe('VOTING_IRREGULARITY');
+      expect(create.mock.calls[0][0].data.evidence).toContain('report-123');
     });
 
     it('rejects non-voters', async () => {
       const { s, prisma } = svc();
       prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'TALLYING' }));
       prisma.electionParticipation.findFirst.mockResolvedValue(null);
-      await expect(s.challenge('u1', 'e1', 'x')).rejects.toThrow(ForbiddenException);
+      await expect(s.challenge('u1', 'e1', { body: 'x', kind: 'TALLY_DISCREPANCY' })).rejects.toThrow(ForbiddenException);
     });
 
     it('rejects a second open challenge', async () => {
@@ -315,14 +339,15 @@ describe('ElectionsService — lifecycle', () => {
       prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'TALLYING' }));
       prisma.electionParticipation.findFirst.mockResolvedValue({ id: 'p1' });
       prisma.electionChallenge.findFirst.mockResolvedValue({ id: 'ch-open' });
-      await expect(s.challenge('u2', 'e1', 'x')).rejects.toThrow(ConflictException);
+      await expect(s.challenge('u2', 'e1', { body: 'x', kind: 'TALLY_DISCREPANCY' })).rejects.toThrow(ConflictException);
     });
   });
 
   describe('certify', () => {
-    const setupTally = (prisma: ReturnType<typeof makePrisma>) => {
+    const setupTally = (s: ElectionsService, prisma: ReturnType<typeof makePrisma>) => {
+      const e = election({ status: 'TALLYING' });
       prisma.communityElection.findUnique.mockResolvedValue(
-        election({ status: 'TALLYING', tallySnapshot: { 'cand-1': 5, 'cand-2': 3 } }));
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, { 'cand-1': 5, 'cand-2': 3 }) }));
       prisma.electionBallot.groupBy.mockResolvedValue([
         { candidacyId: 'cand-1', _count: { _all: 5 } },
         { candidacyId: 'cand-2', _count: { _all: 3 } },
@@ -334,7 +359,7 @@ describe('ElectionsService — lifecycle', () => {
 
     it('mints a commission for the winner and certifies', async () => {
       const { s, prisma, dispatch } = svc();
-      setupTally(prisma);
+      setupTally(s, prisma);
       prismaTx = {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
         communityElection: { update: jest.fn() },
@@ -354,15 +379,16 @@ describe('ElectionsService — lifecycle', () => {
 
     it('blocks while a challenge is open', async () => {
       const { s, prisma } = svc();
+      const e = election({ status: 'TALLYING' });
       prisma.communityElection.findUnique.mockResolvedValue(
-        election({ status: 'TALLYING', tallySnapshot: {} }));
-      prisma.electionChallenge.findFirst.mockResolvedValue({ id: 'ch1' });
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, {}) }));
+      prisma.electionChallenge.count.mockResolvedValue(1);
       await expect(s.certify(admin, 'e1')).rejects.toThrow(ConflictException);
     });
 
     it('blocks on snapshot/recount drift (tamper evidence)', async () => {
       const { s, prisma } = svc();
-      setupTally(prisma);
+      setupTally(s, prisma);
       prisma.electionBallot.groupBy.mockResolvedValue([
         { candidacyId: 'cand-1', _count: { _all: 9 } }, // drift!
       ]);
@@ -371,9 +397,62 @@ describe('ElectionsService — lifecycle', () => {
       expect(actions).toContain('governance.certify_blocked');
     });
 
+    it('blocks on a doctored snapshot (digest mismatch)', async () => {
+      const { s, prisma } = svc();
+      setupTally(s, prisma);
+      const e = election({ status: 'TALLYING' });
+      // A doctored snapshot — counts agree with the recount but the
+      // digest was recomputed under a different election id by a tamperer.
+      const doctored = {
+        ...(snap(s, e, { 'cand-1': 5, 'cand-2': 3 }) as unknown as TallySnapshot),
+        digest: s.tallyDigest({ id: 'e-other', votingCloseAt: e.votingCloseAt }, { 'cand-1': 5, 'cand-2': 3 }),
+      } as unknown as Prisma.JsonValue;
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', tallySnapshot: doctored }));
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(/digest|integrity/i);
+    });
+
+    it('blocks on duplicate participation rows', async () => {
+      const { s, prisma } = svc();
+      setupTally(s, prisma);
+      prisma.electionParticipation.groupBy.mockResolvedValue([
+        { voterId: 'u1', _count: { _all: 2 } },
+      ]);
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(/duplicate participation/i);
+    });
+
+    it('blocks on out-of-window ballots', async () => {
+      const { s, prisma } = svc();
+      setupTally(s, prisma);
+      prisma.electionBallot.count
+        .mockResolvedValueOnce(2)  // outsideWindow
+        .mockResolvedValueOnce(0); // forIneligible
+      await expect(s.certify(admin, 'e1')).rejects.toThrow(/invalid ballot/i);
+    });
+
+    it('records the certifier, reviewer, timestamp and official resultRef atomically', async () => {
+      const { s, prisma } = svc();
+      setupTally(s, prisma);
+      prisma.platformConfig.findUnique.mockImplementation((args: { where: { key: string } }) =>
+        Promise.resolve(args.where.key === 'governance.secondReviewer.required' ? { value: true } : null));
+      prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
+      const update = jest.fn();
+      prismaTx = {
+        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
+        communityElection: { update },
+      };
+      const out = await s.certify(admin, 'e1', 'rev-1');
+      const data = update.mock.calls[0][0].data;
+      expect(data.certifiedById).toBe('admin-1');
+      expect(data.certifiedReviewerId).toBe('rev-1');
+      expect(data.certifiedAt).toBeInstanceOf(Date);
+      expect(out.resultRef).toMatch(/^OI-E1-/);
+      expect(data.resultRef).toBe(out.resultRef);
+    });
+
     it('requires the election.certify permission — MODERATOR can’t certify', async () => {
       const { s, prisma } = svc();
-      setupTally(prisma);
+      setupTally(s, prisma);
       await expect(s.certify({ id: 'm1', role: 'MODERATOR' }, 'e1')).rejects.toThrow(ForbiddenException);
     });
 
@@ -385,27 +464,27 @@ describe('ElectionsService — lifecycle', () => {
 
       it('refuses certification without a countersignature', async () => {
         const { s, prisma } = svc();
-        setupTally(prisma); withReview(prisma);
+        setupTally(s, prisma); withReview(prisma);
         await expect(s.certify(admin, 'e1')).rejects.toThrow(/second electoral reviewer/);
       });
 
       it('refuses the election’s own manager as reviewer', async () => {
         const { s, prisma } = svc();
-        setupTally(prisma); withReview(prisma);
+        setupTally(s, prisma); withReview(prisma);
         await expect(s.certify({ id: 'admin-2', role: 'ELECTORAL_ADMIN' }, 'e1', 'admin-1'))
           .rejects.toThrow(/independent of the election manager/);
       });
 
       it('refuses a non-electoral reviewer', async () => {
         const { s, prisma } = svc();
-        setupTally(prisma); withReview(prisma);
+        setupTally(s, prisma); withReview(prisma);
         prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'MODERATOR', status: 'ACTIVE' });
         await expect(s.certify(admin, 'e1', 'rev-1')).rejects.toThrow(/electoral-tier/);
       });
 
       it('certifies with an independent electoral reviewer — audit records both', async () => {
         const { s, prisma } = svc();
-        setupTally(prisma); withReview(prisma);
+        setupTally(s, prisma); withReview(prisma);
         prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
         prismaTx = {
           sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
@@ -659,18 +738,18 @@ describe('ElectionsService — lifecycle', () => {
 
     it('certify refuses below the participation quorum', async () => {
       const { s, prisma } = svc();
+      const e = election({ status: 'TALLYING' });
       prisma.communityElection.findUnique.mockResolvedValue(
-        election({ status: 'TALLYING', tallySnapshot: { c1: 2 }, minParticipation: 5 }));
-      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, { c1: 2 }), minParticipation: 5 }));
       prisma.electionBallot.groupBy.mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 2 } }]);
       await expect(s.certify(admin, 'e1')).rejects.toThrow(/quorum not met/i);
     });
 
     it('OLDEST_ACCOUNT tie-break prefers the older account', async () => {
       const { s, prisma } = svc();
+      const e = election({ status: 'TALLYING' });
       prisma.communityElection.findUnique.mockResolvedValue(
-        election({ status: 'TALLYING', tallySnapshot: { c1: 3, c2: 3 }, tieBreak: 'OLDEST_ACCOUNT' }));
-      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, { c1: 3, c2: 3 }), tieBreak: 'OLDEST_ACCOUNT' }));
       prisma.electionBallot.groupBy.mockResolvedValue([
         { candidacyId: 'c1', _count: { _all: 3 } }, { candidacyId: 'c2', _count: { _all: 3 } },
       ]);
@@ -693,9 +772,9 @@ describe('ElectionsService — lifecycle', () => {
 
     it('per-election termDays overrides the global term', async () => {
       const { s, prisma } = svc();
+      const e = election({ status: 'TALLYING' });
       prisma.communityElection.findUnique.mockResolvedValue(
-        election({ status: 'TALLYING', tallySnapshot: { c1: 3 }, termDays: 45 }));
-      prisma.electionChallenge.findFirst.mockResolvedValue(null);
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, { c1: 3 }), termDays: 45 }));
       prisma.electionBallot.groupBy.mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 3 } }]);
       prisma.electionCandidacy.findMany.mockResolvedValue([{ id: 'c1', userId: 'u1', createdAt: new Date() }]);
       prismaTx = {
@@ -712,7 +791,7 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma } = svc();
       prisma.communityElection.findUnique.mockResolvedValue(
         election({ status: 'TALLYING', challengesCloseAt: new Date(NOW - 1000) }));
-      await expect(s.challenge('u1', 'e1', 'fraud')).rejects.toThrow(/window.*closed/i);
+      await expect(s.challenge('u1', 'e1', { body: 'fraud', kind: 'SUSPECTED_MANIPULATION' })).rejects.toThrow(/window.*closed/i);
     });
 
     it('voterRules tighten (never loosen) the account-age floor', async () => {

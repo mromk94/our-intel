@@ -5,7 +5,7 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type {
-  CommunityElection, ElectionStatus, JurisdictionLevel, User, UserRole,
+  ChallengeKind, CommunityElection, ElectionStatus, JurisdictionLevel, User, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
@@ -64,6 +64,23 @@ const DEFAULT_MIN_ACCOUNT_AGE_DAYS = 30;
 const DEFAULT_SHERIFF_TERM_DAYS = 90;
 const DAY_MS = 864e5;
 const NOTIFY_FANOUT_CAP = 500;
+
+/**
+ * Tally calculation version — preserved inside every frozen snapshot.
+ * Bump whenever the counting rules change so an old snapshot can never
+ * be mistaken for a recount under different rules.
+ */
+export const TALLY_VERSION = 'plurality-1.0';
+
+/** The structured, tamper-evident tally frozen at voting close. */
+export interface TallySnapshot {
+  version: string;
+  counts: Record<string, number>;
+  turnout: number;
+  computedAt: string;
+  /** sha256 over the canonical tally — recount drift breaks this. */
+  digest: string;
+}
 
 const CANDIDATE_PUBLIC = {
   id: true, status: true, statement: true, createdAt: true,
@@ -375,8 +392,15 @@ export class ElectionsService {
     return { counted: true, candidacyId: ballot.candidacyId, castAt: ballot.createdAt };
   }
 
-  /** Eligible voters may challenge a tally — pauses certification. */
-  async challenge(userId: string, electionId: string, body: string) {
+  /**
+   * Eligible voters may challenge a tally on the published grounds —
+   * the election moves to CHALLENGED and certification stays paused
+   * until an electoral admin decides it.
+   */
+  async challenge(
+    userId: string, electionId: string,
+    input: { body: string; kind: ChallengeKind; evidence?: string },
+  ) {
     const election = await this.mustElection(electionId);
     if (election.status !== 'TALLYING') {
       throw new ConflictException('Challenges are only open during tallying');
@@ -394,14 +418,19 @@ export class ElectionsService {
     if (open) throw new ConflictException('An open challenge already exists for this election');
     const challenge = await this.prisma.$transaction(async (tx) => {
       const c = await tx.electionChallenge.create({
-        data: { electionId, challengerId: userId, body },
+        data: {
+          electionId, challengerId: userId,
+          body: input.body, kind: input.kind, evidence: input.evidence ?? null,
+        },
       });
       await tx.communityElection.update({
         where: { id: electionId }, data: { status: 'CHALLENGED' },
       });
       return c;
     });
-    await this.audit(userId, 'governance.challenge_filed', electionId, { challengeId: challenge.id });
+    await this.audit(userId, 'governance.challenge_filed', electionId, {
+      challengeId: challenge.id, kind: input.kind,
+    });
     await this.notifyElectoralAdmins(
       'Election challenged',
       `A challenge was filed against an election in ${await this.nodeLabel(election)}. Certification is paused.`,
@@ -606,7 +635,13 @@ export class ElectionsService {
     return { disqualified: true };
   }
 
-  /** TALLYING → CERTIFIED + commission mint — the only election path to a commission. */
+  /**
+   * TALLYING → CERTIFIED + commission mint — the only election path to
+   * a commission. Atomic: every gate is verified, then the certification
+   * record (certifier, reviewer, timestamp, official resultRef) and the
+   * commission mint commit in ONE transaction — a partial certification
+   * can never exist.
+   */
   async certify(actor: ElectoralActor, electionId: string, reviewerId?: string) {
     this.requirePerm(actor, 'election.certify');
     const adminId = actor.id;
@@ -614,36 +649,20 @@ export class ElectionsService {
     if (election.status !== 'TALLYING') {
       throw new ConflictException('Only a tallied election can be certified');
     }
-    const openChallenge = await this.prisma.electionChallenge.findFirst({
-      where: { electionId, status: 'OPEN' }, select: { id: true },
-    });
-    if (openChallenge) throw new ConflictException('An open challenge must be decided first');
 
-    // Snapshot vs live recount — drift means tampering; refuse to certify.
-    // The recount must bypass tallyCounts, which prefers the snapshot.
-    const snapshot = (election.tallySnapshot ?? {}) as Record<string, number>;
-    const grouped = await this.prisma.electionBallot.groupBy({
-      by: ['candidacyId'], where: { electionId }, _count: { _all: true },
-    });
-    const live = Object.fromEntries(grouped.map((g) => [g.candidacyId, g._count._all]));
-    const drift = Object.keys({ ...snapshot, ...live })
-      .some((k) => (snapshot[k] ?? 0) !== (live[k] ?? 0));
-    if (drift) {
-      await this.audit(adminId, 'governance.certify_blocked', electionId, { snapshot, live });
-      throw new ConflictException('Tally snapshot does not match the live recount — investigate before certifying');
-    }
-
-    // Participation quorum — a certified mandate requires the configured
-    // minimum turnout; failing it is a public result, not a quiet pass.
-    const turnout = grouped.reduce((sum, g) => sum + g._count._all, 0);
-    if (turnout < election.minParticipation) {
+    // The full pre-certification checklist — any failed gate refuses the
+    // certification and the complete report lands in the audit trail.
+    const verification = await this.verificationReport(election);
+    if (!verification.ok) {
       await this.audit(adminId, 'governance.certify_blocked', electionId, {
-        reason: 'quorum', turnout, minParticipation: election.minParticipation,
+        failed: verification.checks.filter((c) => !c.ok).map((c) => c.key),
+        report: verification,
       });
-      throw new ConflictException(
-        `Participation quorum not met — ${turnout}/${election.minParticipation} ballots`,
-      );
+      const reasons = verification.checks.filter((c) => !c.ok).map((c) => c.detail).join('; ');
+      throw new ConflictException(`Certification refused — ${reasons}`);
     }
+    const snapshot = (election.tallySnapshot ?? {}) as unknown as TallySnapshot;
+    const counts = snapshot.counts ?? {};
 
     // Winners: top `seats` ACCEPTED candidacies — votes desc, then the
     // election's configured deterministic tie-break.
@@ -661,7 +680,7 @@ export class ElectionsService {
       users.forEach((u) => accountAge.set(u.id, u.createdAt.getTime()));
     }
     const winners = candidacies
-      .map((c) => ({ ...c, votes: snapshot[c.id] ?? 0 }))
+      .map((c) => ({ ...c, votes: counts[c.id] ?? 0 }))
       .sort((a, b) => b.votes - a.votes ||
         (election.tieBreak === 'OLDEST_ACCOUNT'
           ? (accountAge.get(a.userId) ?? Infinity) - (accountAge.get(b.userId) ?? Infinity)
@@ -677,6 +696,10 @@ export class ElectionsService {
       ?? await this.configInt('governance.sheriffTermDays', DEFAULT_SHERIFF_TERM_DAYS);
     const now = new Date();
     const termEnds = new Date(now.getTime() + termDays * DAY_MS);
+    // Official result reference — deterministic from the verified tally,
+    // so the reference itself is evidence the certified result is the
+    // frozen one (a rewritten tally would yield a different ref).
+    const resultRef = `OI-${electionId.slice(0, 8)}-${(snapshot.digest ?? '').slice(0, 8)}`.toUpperCase();
 
     const commissions = await this.prisma.$transaction(async (tx) => {
       // Succession: an elected sheriff replaces any caretaker on this node —
@@ -703,14 +726,17 @@ export class ElectionsService {
       }
       await tx.communityElection.update({
         where: { id: electionId },
-        data: { status: 'CERTIFIED', certifiedById: adminId, certifiedAt: now },
+        data: {
+          status: 'CERTIFIED', certifiedById: adminId, certifiedAt: now,
+          certifiedReviewerId: reviewerId ?? null, resultRef,
+        },
       });
       return rows;
     });
 
     await this.audit(adminId, 'governance.election_certified', electionId, {
       seats: election.seats, winners: winners.map((w) => ({ candidacyId: w.id, userId: w.userId, votes: w.votes })),
-      reviewerId: reviewerId ?? null,
+      reviewerId: reviewerId ?? null, resultRef, tallyDigest: snapshot.digest ?? null,
     });
     const label = await this.nodeLabel(election);
     for (const w of winners) {
@@ -725,7 +751,7 @@ export class ElectionsService {
     await this.notifyFollowers(election, 'Sheriff commissioned',
       `The ${label} election is certified and sheriff commission${winners.length > 1 ? 's are' : ' is'} active.`,
       `gov:certified:${electionId}`);
-    return { certified: true, commissions };
+    return { certified: true, resultRef, commissions };
   }
 
   /**
@@ -909,6 +935,17 @@ export class ElectionsService {
       nominationsOpenAt: e.nominationsOpenAt, nominationsCloseAt: e.nominationsCloseAt,
       votingOpenAt: e.votingOpenAt, votingCloseAt: e.votingCloseAt,
       certifiedAt: e.certifiedAt, cancelledReason: e.cancelledReason,
+      resultRef: e.resultRef,
+      // Preliminary-result transparency — anyone can recompute the digest.
+      tally: (() => {
+        const s = e.tallySnapshot as TallySnapshot | null;
+        return s && typeof s === 'object' && 'counts' in s
+          ? {
+              version: s.version, computedAt: s.computedAt,
+              turnout: s.turnout, digest: s.digest,
+            }
+          : null;
+      })(),
       // The published rulebook — public by charter (transparency).
       votingMethod: e.votingMethod, minParticipation: e.minParticipation,
       tieBreak: e.tieBreak, termDays: e.termDays,
@@ -919,19 +956,154 @@ export class ElectionsService {
     };
   }
 
-  /** Ballot counts per candidacy — frozen snapshot preferred, live recount otherwise. */
-  async tallyCounts(election: CommunityElection): Promise<Record<string, number>> {
-    if (election.tallySnapshot) return election.tallySnapshot as Record<string, number>;
+  /** Live recount — the independent count verification compares against. */
+  async recount(electionId: string): Promise<Record<string, number>> {
     const grouped = await this.prisma.electionBallot.groupBy({
-      by: ['candidacyId'], where: { electionId: election.id }, _count: { _all: true },
+      by: ['candidacyId'], where: { electionId }, _count: { _all: true },
     });
     return Object.fromEntries(grouped.map((g) => [g.candidacyId, g._count._all]));
+  }
+
+  /**
+   * Canonical tally digest — sha256 over a stable serialization
+   * (election id + voting close + version + sorted counts). Any drift
+   * between the frozen snapshot and a recount — or a doctored snapshot —
+   * produces a different digest.
+   */
+  tallyDigest(election: Pick<CommunityElection, 'id' | 'votingCloseAt'>, counts: Record<string, number>): string {
+    const canonical = [
+      election.id,
+      election.votingCloseAt.toISOString(),
+      TALLY_VERSION,
+      ...Object.keys(counts).sort().map((k) => `${k}:${counts[k]}`),
+    ].join('|');
+    return createHash('sha256').update(canonical).digest('hex');
+  }
+
+  /**
+   * The structured, tamper-evident preliminary tally — computed at
+   * voting close and frozen into `tallySnapshot` by the sweep.
+   */
+  async computeTally(election: CommunityElection): Promise<TallySnapshot> {
+    const counts = await this.recount(election.id);
+    return {
+      version: TALLY_VERSION,
+      counts,
+      turnout: Object.values(counts).reduce((a, b) => a + b, 0),
+      computedAt: new Date().toISOString(),
+      digest: this.tallyDigest(election, counts),
+    };
+  }
+
+  /** Normalize a stored snapshot — structured (current) or legacy flat map. */
+  snapshotCounts(election: CommunityElection): Record<string, number> | null {
+    const s = election.tallySnapshot as (TallySnapshot | Record<string, number>) | null;
+    if (!s) return null;
+    if (typeof s === 'object' && 'counts' in s) return s.counts as Record<string, number>;
+    return s as Record<string, number>;
+  }
+
+  /** Ballot counts per candidacy — frozen snapshot preferred, live recount otherwise. */
+  async tallyCounts(election: CommunityElection): Promise<Record<string, number>> {
+    return this.snapshotCounts(election) ?? this.recount(election.id);
+  }
+
+  /**
+   * Pre-certification verification — the checklist the spec requires,
+   * run against the frozen snapshot and the live tables:
+   *  · status is TALLYING
+   *  · no OPEN challenge
+   *  · snapshot counts match an independent recount
+   *  · stored digest recomputes (snapshot un-doctored)
+   *  · no duplicate participation rows
+   *  · no ballots outside the voting window
+   *  · participation quorum met
+   * Every check is reported — certification collects the failures.
+   */
+  async verificationReport(election: CommunityElection, actor?: ElectoralActor) {
+    if (actor) this.requirePerm(actor, 'election.tally');
+    const checks: { key: string; ok: boolean; detail: string }[] = [];
+
+    checks.push({
+      key: 'status', ok: election.status === 'TALLYING',
+      detail: election.status === 'TALLYING' ? 'Tally frozen, awaiting certification' : `Election is ${election.status.toLowerCase()}, not tallying`,
+    });
+
+    const openChallenges = await this.prisma.electionChallenge.count({
+      where: { electionId: election.id, status: 'OPEN' },
+    });
+    checks.push({
+      key: 'challenges', ok: openChallenges === 0,
+      detail: openChallenges === 0 ? 'No unresolved challenges' : `${openChallenges} open challenge(s) must be decided first`,
+    });
+
+    const snapshot = election.tallySnapshot as TallySnapshot | null;
+    const counts = this.snapshotCounts(election) ?? {};
+    const live = await this.recount(election.id);
+    const drift = Object.keys({ ...counts, ...live })
+      .some((k) => (counts[k] ?? 0) !== (live[k] ?? 0));
+    checks.push({
+      key: 'recount', ok: !drift,
+      detail: drift ? 'Snapshot does not match the live recount — possible tampering' : 'Recount matches the frozen snapshot',
+    });
+
+    const digestOk = !!snapshot?.digest && snapshot.digest === this.tallyDigest(election, counts);
+    checks.push({
+      key: 'digest', ok: digestOk,
+      detail: digestOk ? `Digest ${snapshot?.digest?.slice(0, 12)}… verified` : 'Stored tally digest does not recompute — snapshot integrity failure',
+    });
+
+    const participationGroups = await this.prisma.electionParticipation.groupBy({
+      by: ['voterId'], where: { electionId: election.id }, _count: { _all: true },
+    });
+    const duplicates = participationGroups.filter((g) => g._count._all > 1).length;
+    checks.push({
+      key: 'participation', ok: duplicates === 0,
+      detail: duplicates === 0 ? 'One participation per voter' : `${duplicates} duplicate participation row(s)`,
+    });
+
+    const [outsideWindow, forIneligible] = await Promise.all([
+      this.prisma.electionBallot.count({
+        where: {
+          electionId: election.id,
+          OR: [
+            { createdAt: { lt: election.votingOpenAt } },
+            { createdAt: { gte: election.votingCloseAt } },
+          ],
+        },
+      }),
+      this.prisma.electionBallot.count({
+        where: { electionId: election.id, candidacy: { status: { in: ['REJECTED', 'DISQUALIFIED'] } } },
+      }),
+    ]);
+    const invalid = outsideWindow + forIneligible;
+    checks.push({
+      key: 'ballots', ok: invalid === 0,
+      detail: invalid === 0
+        ? 'All ballots inside the window for eligible candidacies'
+        : `${invalid} invalid ballot(s) (${outsideWindow} outside window, ${forIneligible} for ineligible candidacies)`,
+    });
+
+    const turnout = Object.values(counts).reduce((a, b) => a + b, 0);
+    checks.push({
+      key: 'quorum', ok: turnout >= election.minParticipation,
+      detail: turnout >= election.minParticipation
+        ? `Turnout ${turnout} meets the ${election.minParticipation} minimum`
+        : `Participation quorum not met — ${turnout}/${election.minParticipation} ballots`,
+    });
+
+    return { ok: checks.every((c) => c.ok), checks };
   }
 
   private async mustElection(id: string) {
     const e = await this.prisma.communityElection.findUnique({ where: { id } });
     if (!e) throw new NotFoundException('Election not found');
     return e;
+  }
+
+  /** Raw row for internal/admin verification — the report itself is gated. */
+  async getElection(id: string) {
+    return this.mustElection(id);
   }
 
   /**

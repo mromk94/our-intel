@@ -12,7 +12,7 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   nominationsOpenAt: new Date(NOW - DAY), nominationsCloseAt: new Date(NOW - 3600_000),
   votingOpenAt: new Date(NOW - 3600_000), votingCloseAt: new Date(NOW - 60_000),
   createdById: 'admin-1', tallySnapshot: null,
-  certifiedById: null, certifiedAt: null, cancelledReason: null,
+  certifiedById: null, certifiedAt: null, certifiedReviewerId: null, resultRef: null, cancelledReason: null,
   name: null, description: null, votingMethod: 'PLURALITY' as const, minParticipation: 0,
   tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
   challengesCloseAt: null, voterRules: null, candidateRules: null,
@@ -91,8 +91,14 @@ describe('GovernanceSweepService — phase transitions', () => {
     await s.tick();
     const upd = prisma.communityElection.updateMany.mock.calls[0][0];
     expect(upd.data.status).toBe('TALLYING');
-    expect(upd.data.tallySnapshot).toEqual({ c1: 4 });
-    expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.tally_frozen');
+    const snap = upd.data.tallySnapshot;
+    expect(snap.version).toBe('plurality-1.0');
+    expect(snap.counts).toEqual({ c1: 4 });
+    expect(snap.turnout).toBe(4);
+    expect(snap.digest).toMatch(/^[0-9a-f]{64}$/);
+    const audit = prisma.auditLog.create.mock.calls[0][0].data;
+    expect(audit.action).toBe('governance.tally_frozen');
+    expect(audit.metadata.digest).toBe(snap.digest);
   });
 
   it('is idempotent — a lost race writes nothing', async () => {
