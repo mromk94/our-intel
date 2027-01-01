@@ -19,34 +19,21 @@ import {
 } from '@nestjs/common';
 import {
   Prisma,
-  type CivicRank,
   type User,
 } from '@prisma/client';
-import { DEFAULT_TRUST_CONFIG, type TrustLabelBand } from '../../common/trust';
+import {
+  buildStanding,
+  checkStanding,
+  type CriterionCheck,
+  type StandingCriteria,
+} from '../../common/standing';
 import { PrismaService } from '../../prisma/prisma.service';
 
 type Tx = Prisma.TransactionClient;
 
-/** Trust classification seniority — index = strength. */
-const TRUST_ORDER = ['NEW_RECORD', 'DEVELOPING', 'ESTABLISHED', 'RELIABLE', 'HIGHLY_RELIABLE'];
-
-export interface RankCriteria {
-  minPoints?: number;
-  minQualifyingReports?: number;
-  minValidated?: number;
-  minTrust?: string;
-  minAccountDays?: number;
-  minDistinctTypes?: number;
-  minCorroborations?: number;
-  minCorrections?: number;
-}
-
-export interface CriterionResult {
-  criterion: keyof RankCriteria;
-  required: unknown;
-  actual: unknown;
-  met: boolean;
-}
+/** Rank criteria = the shared standing vocabulary. */
+export type RankCriteria = StandingCriteria;
+export type CriterionResult = CriterionCheck;
 
 @Injectable()
 export class RanksService {
@@ -66,50 +53,13 @@ export class RanksService {
    * results so a user sees exactly what stands between them and the tier.
    */
   async evaluate(userId: string, tx: Tx | PrismaService = this.prisma) {
-    const [account, user, types, corroborations, ranks, assessment] = await Promise.all([
-      tx.reputationAccount.findUnique({ where: { userId } }),
-      tx.user.findUnique({ where: { id: userId }, select: { createdAt: true } }),
-      tx.civicContribution.findMany({
-        where: { userId, status: 'EVALUATED' },
-        select: { contributionType: true },
-        distinct: ['contributionType'],
-      }),
-      tx.civicContribution.count({
-        where: { userId, contributionType: 'REPORT_CORROBORATED', status: 'EVALUATED' },
-      }),
+    const [standing, ranks] = await Promise.all([
+      buildStanding(userId, tx),
       tx.civicRank.findMany({ where: { active: true }, orderBy: { position: 'desc' } }),
-      tx.trustAssessment.findFirst({
-        where: { userId },
-        orderBy: { computedAt: 'desc' },
-        select: { label: true },
-      }),
     ]);
-    const accountDays = user
-      ? Math.floor((Date.now() - user.createdAt.getTime()) / 86_400_000)
-      : 0;
-    const trustKey = this.trustKeyOf(assessment?.label);
-
-    const actual = {
-      minPoints: account?.lifetimeEarned ?? 0,
-      minQualifyingReports: account?.qualifyingReports ?? 0,
-      minValidated: account?.validatedReports ?? 0,
-      minTrust: trustKey,
-      minAccountDays: accountDays,
-      minDistinctTypes: types.length,
-      minCorroborations: corroborations,
-      minCorrections: account?.acceptedCorrections ?? 0,
-    };
 
     const results = ranks.map((rank) => {
-      const criteria = (rank.criteria ?? {}) as RankCriteria;
-      const checks = Object.entries(criteria).map(([criterion, required]) => {
-        const a = actual[criterion as keyof RankCriteria];
-        const met =
-          criterion === 'minTrust'
-            ? TRUST_ORDER.indexOf(trustKey) >= TRUST_ORDER.indexOf(String(required))
-            : (a as number) >= (required as number);
-        return { criterion, required, actual: a, met } as CriterionResult;
-      });
+      const checks = checkStanding(standing, (rank.criteria ?? {}) as RankCriteria);
       return { rank, checks, eligible: checks.length > 0 && checks.every((c) => c.met) };
     });
 
@@ -124,14 +74,6 @@ export class RanksService {
         checks: r.checks,
       })),
     };
-  }
-
-  private trustKeyOf(label?: string | null): string {
-    if (!label) return 'NEW_RECORD';
-    const band = DEFAULT_TRUST_CONFIG.labels.find(
-      (b: TrustLabelBand) => b.label === label || b.key === label,
-    );
-    return band?.key ?? 'NEW_RECORD';
   }
 
   /**

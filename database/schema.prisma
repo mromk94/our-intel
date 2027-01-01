@@ -490,6 +490,10 @@ model User {
   rankHoldings        RankHolding[]       @relation("rank_holding_user")
   ranksRevoked        RankHolding[]       @relation("rank_revoked_by")
   ranksUpdated        CivicRank[]         @relation("rank_updated_by")
+  badgeAwards         BadgeAward[]        @relation("badge_award_user")
+  badgeAwardsIssued   BadgeAward[]        @relation("badge_award_issuer")
+  badgeAwardsRevoked  BadgeAward[]        @relation("badge_award_revoker")
+  badgesUpdated       Badge[]             @relation("badge_updated_by")
 
   @@index([status])
   @@map("users")
@@ -731,6 +735,8 @@ model Country {
   elections      CommunityElection[]
   commissions    SheriffCommission[]
   civicContributions CivicContribution[]
+  badges         Badge[]
+  badgeAwards    BadgeAward[]
 
   @@map("countries")
 }
@@ -2022,6 +2028,131 @@ model RankHolding {
   @@index([userId, status])
   @@index([rankId, status])
   @@map("rank_holdings")
+}
+
+/// Recognition domains — badges classify WHAT kind of contribution a
+/// distinction honors. Not ordered; category ≠ seniority.
+enum BadgeCategory {
+  /// Submission/quality of reporting work.
+  CONTRIBUTION
+  /// Validation and corroboration work.
+  VALIDATION
+  /// Community-building participation.
+  COMMUNITY
+  /// Sustained, reliable participation over time.
+  CONSISTENCY
+  /// Cultural and heritage preservation contributions.
+  CULTURAL_HERITAGE
+  /// Singular distinctions — titles, honors.
+  DISTINCTION
+  /// Permanent historical achievement classes.
+  LEGACY
+  /// Time-windowed seasonal programmes.
+  SEASONAL
+}
+
+enum BadgeAwardStatus {
+  /// Currently held — within its recognition period.
+  ACTIVE
+  /// A former ACTIVE award — the record + dates stay visible forever.
+  HISTORICAL
+  /// Time-limited award whose window closed.
+  EXPIRED
+  /// Documented-review revocation — reason stays private unless the
+  /// badge definition opts into public disclosure.
+  REVOKED
+}
+
+/// Badge definitions — admin/seeded catalogue entries. Visual variants
+/// are data (artwork refs per status); no presentation lives in logic.
+model Badge {
+  id          String        @id @default(uuid()) @db.Uuid
+  /// Stable machine key — 'first-verified', 'community-champion', …
+  key         String        @unique
+  name        String
+  description String?
+  category    BadgeCategory
+  /// Per-status artwork refs: {"active": "…", "historical": "…",
+  /// "expired": "…", "revoked": "…"} — clients pick by award status.
+  artwork     Json?         @db.JsonB
+  /// Machine-evaluable requirements (shared standing vocabulary).
+  /// NULL = manual-award only (titles, special recognition).
+  criteria    Json?         @db.JsonB
+  /// Who stands behind the award — 'system' | 'platform' | 'community'.
+  issuingAuthority String   @default("system") @map("issuing_authority")
+  /// Jurisdiction scope — null = global.
+  countryId   String?       @map("country_id") @db.Uuid
+  /// One ACTIVE holder at a time (titles) — awarding supersedes the
+  /// previous holder to HISTORICAL; their record is never overwritten.
+  uniqueTitle Boolean       @default(false) @map("unique_title")
+  /// Whether one user may hold repeated awards of this badge.
+  allowMultiple Boolean     @default(false) @map("allow_multiple")
+  /// Time-limited awards — awards expire this many days after issue.
+  expiresAfterDays Int?     @map("expires_after_days")
+  /// Seasonal window — outside it the badge cannot be newly awarded.
+  activeFrom  DateTime?     @map("active_from") @db.Timestamptz
+  activeTo    DateTime?     @map("active_to") @db.Timestamptz
+  /// Whether the badge appears in the public catalogue.
+  publicVisible Boolean     @default(true) @map("public_visible")
+  /// Whether REVOKED awards render publicly (with the revoked variant).
+  /// Default false — revoked awards disappear from public surfaces,
+  /// never exposing the reason.
+  revealRevoked Boolean     @default(false) @map("reveal_revoked")
+  /// Bumped on criteria edits — awards stamp the version they earned
+  /// under so rule changes never rewrite history.
+  version     Int           @default(1)
+  /// Future-award switch — disabling never revokes earned awards.
+  active      Boolean       @default(true)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedById String?       @map("updated_by_id") @db.Uuid
+
+  country   Country?     @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  awards    BadgeAward[]
+  updatedBy User?        @relation("badge_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([category, active])
+  @@map("badges")
+}
+
+/// Immutable badge award history — current AND former holders.
+/// Awards never update destructively: transitions append status only.
+model BadgeAward {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String           @map("user_id") @db.Uuid
+  badgeId      String           @map("badge_id") @db.Uuid
+  status       BadgeAwardStatus @default(ACTIVE)
+  /// The criteria version this award was earned under.
+  badgeVersion Int              @map("badge_version")
+  /// Public issuance reason — why this award happened.
+  reason       String
+  /// Qualification evidence — criteria checks / source refs snapshot.
+  evidence     Json?            @db.JsonB
+  /// Jurisdiction of the award (snapshot — not necessarily the badge's).
+  countryId    String?          @map("country_id") @db.Uuid
+  /// The issuing event — {type, sourceType, sourceId} e.g. an election
+  /// result, a mission completion, a manual grant.
+  issuingEvent Json?            @map("issuing_event") @db.JsonB
+  /// Who issued — null = the evaluation engine.
+  issuedById   String?          @map("issued_by_id") @db.Uuid
+  issuedAt     DateTime         @default(now()) @map("issued_at") @db.Timestamptz
+  expiresAt    DateTime?        @map("expires_at") @db.Timestamptz
+  /// When the award stopped being ACTIVE (historical/expired/revoked) —
+  /// the public period-end date.
+  endedAt      DateTime?        @map("ended_at") @db.Timestamptz
+  revokedById  String?          @map("revoked_by_id") @db.Uuid
+  /// PRIVATE — never serialized on public surfaces.
+  revokeReason String?          @map("revoke_reason")
+
+  user      User      @relation("badge_award_user", fields: [userId], references: [id], onDelete: Cascade)
+  badge     Badge     @relation(fields: [badgeId], references: [id])
+  country   Country?  @relation(fields: [countryId], references: [id], onDelete: SetNull)
+  issuedBy  User?     @relation("badge_award_issuer", fields: [issuedById], references: [id], onDelete: SetNull)
+  revokedBy User?     @relation("badge_award_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([badgeId, status])
+  @@index([badgeId, countryId])
+  @@map("badge_awards")
 }
 
 /// Materialized balance + standing projection — derived, rebuildable, and

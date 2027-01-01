@@ -504,6 +504,23 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `GET/POST /admin/reputation/ranks`, `PUT /ranks/:key` (bump version),
 > `GET /ranks/:key/{impact,preview}`, `POST /holdings/:id/revoke` —
 > all audited; edits never rewrite earned holdings.
+>
+> **P06 shipped** (migration 46 `20270203000000_achievement_badges` —
+> `Badge` (8 categories, per-status artwork variants, criteria, issuing
+> authority, jurisdiction, unique-title, seasonal window, expiry days,
+> revealRevoked) + `BadgeAward` immutable history (ACTIVE/HISTORICAL/
+> EXPIRED/REVOKED)). `BadgesService` shares the standing criteria
+> vocabulary via `common/standing.ts` (extracted from ranks — ranks and
+> badges now speak identical criteria). Criteria badges auto-award on
+> `GET /reputation/me/badges`; criteria-null titles award only via
+> audited manual grant (reason required, self-award forbidden). Title
+> awards supersede the previous holder to HISTORICAL — never
+> overwritten, dates stay visible on `GET /reputation/badges/:key/
+> holders`. Revocations store a private reason (public wall hides
+> revoked awards unless the badge opts into `revealRevoked`). Awards
+> emit `reputation.badge_awarded` → REPUTATION notification. Admin
+> surface: badges CRUD + award + preview + awards history + revoke +
+> expire sweep — all audited.
 
 | Prompt | Scope | Depends |
 |---|---|---|
@@ -511,7 +528,7 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 | **03** ✅ | Central points engine + configurable reward rules + anti-farming flags + admin rule/flag/correction surface. | — |
 | **04** ✅ | Trust & quality engine — versioned decayed-evidence scoring, configurable labels, explainability + review path, no-authority invariant. | — |
 | **05** ✅ | Civic ranks: seeded 6-rank catalogue, multi-criteria evaluation + promotion, immutable `RankHolding` history, award outbox → notification, admin create/edit/preview/impact/revoke. | 02 |
-| **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
+| **06** ✅ | Badges: 8-category catalogue, shared standing-criteria engine, immutable `BadgeAward` history (ACTIVE→HISTORICAL/EXPIRED/REVOKED), title supersession preserving former holders, audited manual grants (no self-award), private revocation reasons, holders wall, award outbox → notification. | 02 |
 | **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |
 | **06** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
 | **07** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |

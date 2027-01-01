@@ -92,6 +92,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'governance.admin_alarm': (e) => this.onGovernance(e),
       // ---- civic reputation (cycle 2) — rank/badge/recognition events.
       'reputation.rank_awarded': (e) => this.onReputation(e),
+      'reputation.badge_awarded': (e) => this.onReputation(e),
     };
   }
 

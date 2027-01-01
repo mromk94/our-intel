@@ -9,11 +9,13 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { ReputationFlagStatus, User } from '@prisma/client';
+import type { Prisma, ReputationFlagStatus, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { MODERATION, TRUST_SAFETY } from '../../common/auth/staff-roles';
 import type { RewardRule } from '../../common/ledger';
+import type { StandingCriteria } from '../../common/standing';
+import { BadgesService } from './badges.service';
 import { RanksService, type RankCriteria } from './ranks.service';
 import { RewardsService } from './rewards.service';
 
@@ -29,6 +31,7 @@ export class ReputationAdminController {
   constructor(
     private readonly rewards: RewardsService,
     private readonly ranks: RanksService,
+    private readonly badges: BadgesService,
   ) {}
 
   @Get('rules')
@@ -140,5 +143,95 @@ export class ReputationAdminController {
   @ApiOperation({ summary: 'Documented-review revocation — the only path that removes a rank (audited)' })
   revokeHolding(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { reason?: string }) {
     return this.ranks.revoke(admin, id, dto.reason ?? '');
+  }
+
+  // ---- achievement badges ----------------------------------------------------
+
+  @Get('badges')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Full badge catalogue including inactive definitions' })
+  badgeCatalogue() {
+    return this.badges.catalogue(false);
+  }
+
+  @Post('badges')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create a badge definition (audited)' })
+  createBadge(
+    @CurrentUser() admin: User,
+    @Body()
+    dto: {
+      key: string; name: string; description?: string; category: string;
+      artwork?: Prisma.InputJsonValue; criteria?: StandingCriteria;
+      issuingAuthority?: string; countryId?: string; uniqueTitle?: boolean;
+      allowMultiple?: boolean; expiresAfterDays?: number;
+      activeFrom?: string; activeTo?: string;
+      publicVisible?: boolean; revealRevoked?: boolean;
+    },
+  ) {
+    return this.badges.createBadge(admin, dto);
+  }
+
+  @Put('badges/:key')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Edit a badge — criteria changes bump the version and apply to ' +
+      'future awards only; earned awards are never rewritten',
+  })
+  updateBadge(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: {
+    name?: string; description?: string; category?: string;
+    artwork?: Prisma.InputJsonValue; criteria?: StandingCriteria;
+    issuingAuthority?: string; countryId?: string | null;
+    uniqueTitle?: boolean; allowMultiple?: boolean;
+    expiresAfterDays?: number | null; activeFrom?: string | null;
+    activeTo?: string | null; publicVisible?: boolean;
+    revealRevoked?: boolean; active?: boolean;
+  }) {
+    return this.badges.updateBadge(admin, key, dto);
+  }
+
+  @Post('badges/:key/award')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Manual special-recognition award — audited, reason required, ' +
+      'self-award impossible',
+  })
+  awardBadge(
+    @CurrentUser() admin: User,
+    @Param('key') key: string,
+    @Body() dto: { userId: string; reason: string; countryId?: string },
+  ) {
+    return this.badges.grant(admin, { badgeKey: key, ...dto });
+  }
+
+  @Get('badges/:key/preview')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Preview a specific user\'s qualification against a badge' })
+  badgePreview(@Param('key') key: string, @Query('userId') userId: string) {
+    if (!userId) throw new ForbiddenException('userId is required');
+    return this.badges.preview(userId, key);
+  }
+
+  @Get('awards')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Award history across all badges — every status, issuer, reason' })
+  awardHistory(@Query('badgeKey') badgeKey?: string) {
+    return this.badges.awardHistory(badgeKey);
+  }
+
+  @Post('awards/:id/revoke')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Documented-review revocation — reason required, never exposed publicly' })
+  revokeAward(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { reason?: string }) {
+    return this.badges.revoke(admin, id, dto.reason ?? '');
+  }
+
+  @Post('awards/expire')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Expiry sweep — ACTIVE awards past their window → EXPIRED' })
+  expireAwards() {
+    return this.badges.expireSweep();
   }
 }

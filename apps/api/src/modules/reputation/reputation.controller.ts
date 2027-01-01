@@ -1,7 +1,8 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { BadgesService } from './badges.service';
 import { ReputationService } from './reputation.service';
 import { RanksService } from './ranks.service';
 import { TrustService } from './trust.service';
@@ -14,6 +15,7 @@ export class ReputationController {
     private readonly reputation: ReputationService,
     private readonly trust: TrustService,
     private readonly ranks: RanksService,
+    private readonly badges: BadgesService,
   ) {}
 
   @Get('me')
@@ -75,5 +77,32 @@ export class ReputationController {
   @ApiOperation({ summary: 'The civic rank catalogue — names, requirements, presentation metadata' })
   catalogue() {
     return this.ranks.catalogue(true);
+  }
+
+  @Get('me/badges')
+  @ApiOperation({
+    summary:
+      'Your badge shelf — evaluates eligibility and awards newly-earned ' +
+      'badges, then returns current + historical awards (period dates preserved)',
+  })
+  async myBadges(@CurrentUser() user: User) {
+    await this.badges.awardIfEligible(user.id);
+    return this.badges.mine(user.id);
+  }
+
+  @Get('badges')
+  @ApiOperation({ summary: 'The published badge catalogue — artwork variants, categories, requirements' })
+  badgeCatalogue() {
+    return this.badges.catalogue();
+  }
+
+  @Get('badges/:key/holders')
+  @ApiOperation({
+    summary:
+      'Current + former holders of a badge — former recognition dates stay ' +
+      'visible; revocation reasons are never public',
+  })
+  badgeHolders(@Param('key') key: string) {
+    return this.badges.holders(key);
   }
 }

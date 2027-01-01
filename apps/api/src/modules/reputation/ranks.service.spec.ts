@@ -116,7 +116,7 @@ describe('RanksService', () => {
     const svc = new RanksService(prisma as never);
     const out = await svc.promoteIfEligible('u-1');
     expect(out.promoted).toBe(true);
-    expect(out.rank.key).toBe('observer');
+    expect(out.rank!.key).toBe('observer');
     const holding = prisma.tx.rankHolding.create.mock.calls[0][0].data;
     expect(holding.rankVersion).toBe(1);
     expect(holding.satisfied.checks.every((c: any) => c.met)).toBe(true);
@@ -152,7 +152,7 @@ describe('RanksService', () => {
     const svc2 = new RanksService(prisma2 as never);
     const out2 = await svc2.promoteIfEligible('u-1');
     expect(out2.promoted).toBe(false);
-    expect(out2.current.key).toBe('observer');
+    expect(out2.current!.key).toBe('observer');
     expect(prisma2.holdings[0].status).toBe('ACTIVE');
   });
 
