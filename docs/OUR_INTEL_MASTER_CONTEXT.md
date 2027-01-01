@@ -1320,3 +1320,46 @@ same draft/media pipeline, friendlier surface.
   tsc, flutter analyze, live NYC anchor returns 19 scoped reports +
   suggestions; Lagos anon → restricted flag. Screenshots
   docs/design/after/p15-*.png.
+
+## OUR INTEL 2.0 — PROMPT 16: INCIDENT ROOMS
+
+- **Schema** — `incident_follows` (userId+incidentId unique, frequency
+  INSTANT/DIGEST/MUTED mirroring geo/topic follows). Migration
+  `20261231300000_incident_follows_p16`. `Comment.incidentId` already
+  existed — incident discussion needed no schema change.
+- **API** — `GET /v1/incidents/:id/room` aggregate: incident header,
+  stats (reports/contributors/evidence/updates/comments/followers/
+  verifiedPct), verification mix, original+related reports (contributor,
+  eventAt, evidence w/ latest review status, media, per-report updates),
+  merged chronological timeline (reports + report updates + staff
+  updates + outbox status transitions), viewer follow state, `restricted`
+  diplomatic flag. Follow endpoints POST/DELETE/PATCH `/v1/incidents/:id/
+  follow` (frequency). Staff `POST :id/updates` emits
+  `incident.update_posted`. `linkReport` now emits
+  `incident.report_linked`. Intel detail payload includes `incidents[]`
+  so reports chip-link into their room.
+- **Discussion** — `GET/POST /v1/incidents/:id/comments` in
+  InteractionsService reusing `decorateComments` (reaction counts,
+  viewer state, reply previews).
+- **Relay** — new handlers: report_linked / update_posted /
+  status_changed / comment.added → `incidentFollow` fan-out per
+  frequency + diplomatic `canAccess`; incident.resolved now also hits
+  room followers. Realtime: `live` namespace `incident:{id}` rooms —
+  gateway `subscribe {incidentId}` with country-fence check.
+- **Web** — `/incidents` index (lifecycle filters, status chips) +
+  `/incidents/[id]` room: gradient hero (status chip, ref, place,
+  honest verification note, restricted banner, follow + frequency
+  chips, share), 6-cell stat strip, sticky floating section nav,
+  rail timeline (kind dots: report/update/room-update/status;
+  submitted + occurred times, contributor, attachments, review
+  status), attached-reports section (ORIGINAL tag), evidence + media
+  grid, full CommentItem discussion; visibility-refocus resync.
+  Rail entry + prefs pin + `.oi-room-*` CSS block; intel detail shows
+  `oi-room-chip` links.
+- **Mobile** — `screens/incidents.dart` (list + room: hero, stats,
+  timeline, reports→intel, evidence, discussion, follow + ChoiceChip
+  frequencies), `/incidents` + `/incidents/:id` routes, Profile entry.
+- **Verified live** — room payload (9 reports/1 update/1 comment),
+  link → outbox → INCIDENT notification to INSTANT follower, PATCH
+  frequency, self-comment skip. 170/170 API tests, api/web tsc,
+  flutter analyze. Screenshots docs/design/after/p16-*.png.

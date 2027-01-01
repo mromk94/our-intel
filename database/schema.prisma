@@ -363,6 +363,7 @@ model User {
   areaFollows    AreaFollow[]
   geoFollows     GeoFollow[]
   categoryFollows CategoryFollow[]
+  incidentFollows IncidentFollow[]
   reports        IntelReport[]
   intelViews     IntelView[]
   broadcasts        LiveBroadcast[] @relation("broadcast_host")
@@ -1263,6 +1264,7 @@ model Incident {
   updates   IncidentUpdate[]
   locations IncidentLocation[]
   comments  Comment[]
+  follows   IncidentFollow[]
 
   @@index([countryId, status])
   @@index([startedAt(sort: Desc)])
@@ -1307,6 +1309,24 @@ model IncidentLocation {
 
   @@index([incidentId])
   @@map("incident_locations")
+}
+
+/// Incident subscriptions — follow one incident room (Prompt 16).
+/// frequency mirrors geo/topic follows: INSTANT pushes, DIGEST batches,
+/// MUTED stays followed but silent.
+model IncidentFollow {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  frequency  NotificationFrequency @default(INSTANT)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, incidentId])
+  @@index([incidentId])
+  @@map("incident_follows")
 }
 
 // ===========================================================================

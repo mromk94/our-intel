@@ -409,6 +409,9 @@ export class IntelService {
         evidence: { where: { status: { not: 'REJECTED' } }, orderBy: { createdAt: 'asc' } },
         updates: { orderBy: { createdAt: 'desc' }, take: 10 },
         tags: { select: { name: true } },
+        incidents: {
+          select: { incident: { select: { publicRef: true, title: true, status: true } } },
+        },
       },
     });
     if (!report) throw new NotFoundException('Report not found');
@@ -429,6 +432,8 @@ export class IntelService {
     // Diplomatic layer — restricted countries gate by residency tier.
     await this.diplomatic.assertAccess(viewer, report.country?.id ?? null);
     const out = this.present(report, viewer) as Record<string, unknown>;
+    // Incident-room membership (Prompt 16) — chips link into /incidents/:ref.
+    out.incidents = (report.incidents ?? []).map((ir) => ir.incident);
     if (viewer) {
       out.viewer = await this.interactions.viewerState(report.id, viewer);
     }

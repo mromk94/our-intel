@@ -76,7 +76,14 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
         socket.join('live:global');
         // Per-broadcast rooms — access-checked; membership drives the
         // viewer count when no provider webhook is feeding it.
-        socket.on('subscribe', async (p: { broadcastId?: string }, ack?: (ok: unknown) => void) => {
+        // incidentId targets incident:{id} — the Incident Rooms channel.
+        socket.on('subscribe', async (p: { broadcastId?: string; incidentId?: string }, ack?: (ok: unknown) => void) => {
+          if (p?.incidentId) {
+            const allowed = await this.canSeeIncident(p.incidentId, userId);
+            if (allowed) socket.join(`incident:${p.incidentId}`);
+            ack?.(allowed ? { ok: true } : { ok: false, error: 'not_permitted' });
+            return;
+          }
           const allowed = p?.broadcastId ? await this.canSeeBroadcast(p.broadcastId, userId) : false;
           if (allowed) {
             socket.join(`live:${p.broadcastId}`);
@@ -85,7 +92,11 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
           }
           ack?.(allowed ? { ok: true } : { ok: false, error: 'not_permitted' });
         });
-        socket.on('unsubscribe', async (p: { broadcastId?: string }) => {
+        socket.on('unsubscribe', async (p: { broadcastId?: string; incidentId?: string }) => {
+          if (p?.incidentId) {
+            socket.leave(`incident:${p.incidentId}`);
+            return;
+          }
           if (!p?.broadcastId) return;
           socket.leave(`live:${p.broadcastId}`);
           socket.data.liveRooms = (socket.data.liveRooms ?? []).filter((r: string) => r !== p.broadcastId);
@@ -151,6 +162,18 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       if (restricted.includes(b.countryId)) return false;
     }
     return true;
+  }
+
+  /** Incident-room visibility — the incident's country gates the fence. */
+  private async canSeeIncident(incidentId: string, userId: string): Promise<boolean> {
+    const i = await this.prisma.incident.findFirst({
+      where: { id: incidentId, deletedAt: null },
+      select: { countryId: true },
+    });
+    if (!i) return false;
+    if (!i.countryId) return true;
+    const restricted = await this.diplomatic.restrictedCountryIds({ id: userId } as never);
+    return !restricted.includes(i.countryId);
   }
 
   private async bumpViewer(broadcastId: string, delta: number) {

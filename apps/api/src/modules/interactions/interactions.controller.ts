@@ -52,6 +52,22 @@ export class InteractionsController {
     return this.interactions.addComment(id, user, dto);
   }
 
+  // ---- incident-room discussion (Prompt 16) -------------------------------
+
+  @Get('incidents/:id/comments')
+  @Public()
+  @ApiOperation({ summary: 'Incident room discussion — top-level comments + reply previews' })
+  incidentComments(@Param('id') id: string, @Query() q: CursorQueryDto, @CurrentUser() viewer?: User) {
+    return this.interactions.incidentComments(id, q, viewer);
+  }
+
+  @Post('incidents/:id/comments')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Comment or reply in an incident room' })
+  addIncidentComment(@Param('id') id: string, @CurrentUser() user: User, @Body() dto: CommentBodyDto) {
+    return this.interactions.addIncidentComment(id, user, dto);
+  }
+
   @Patch('comments/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Edit your comment' })

@@ -43,6 +43,7 @@ export const DEFAULT_PREFS: Prefs = {
   map: {},
   shortcuts: [
     { label: 'Around You', href: '/around' },
+    { label: 'Incident Rooms', href: '/incidents' },
     { label: 'My Area', href: '/map' },
     { label: 'Saved Intel', href: '/collections' },
   ],

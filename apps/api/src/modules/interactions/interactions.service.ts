@@ -34,6 +34,15 @@ export class InteractionsService {
     return r.id;
   }
 
+  private async incidentUuid(idOrRef: string) {
+    const i = await this.prisma.incident.findFirst({
+      where: { ...idOrPublicRef(idOrRef), deletedAt: null },
+      select: { id: true },
+    });
+    if (!i) throw new NotFoundException('Incident not found');
+    return i.id;
+  }
+
   // ---- comments ------------------------------------------------------------
 
   /** Top-level comments, each carrying reply count + first 2 replies. */
@@ -152,6 +161,61 @@ export class InteractionsService {
         aggregateType: 'INTEL_REPORT',
         aggregateId: reportId,
         eventType: 'intel.comment.added',
+        payload: { commentId: comment.id, authorId: user.id, parentId: dto.parentId ?? null },
+      },
+    });
+    return { ...comment, reactionCounts: {}, viewerReactions: [], replyCount: 0, replies: [] };
+  }
+
+  // ---- incident-room discussion (Prompt 16) --------------------------------
+
+  /** Same thread shape as report comments, scoped to the incident. */
+  async incidentComments(idOrRef: string, q: CursorQueryDto, viewer?: User) {
+    const incidentId = await this.incidentUuid(idOrRef);
+    const page = await paginateById(this.prisma.comment, q, {
+      where: { incidentId, parentId: null, status: 'VISIBLE', deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, body: true, createdAt: true, updatedAt: true,
+        author: { select: AUTHOR_MINI },
+        _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
+        replies: {
+          where: { status: 'VISIBLE', deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          take: 2,
+          select: {
+            id: true, body: true, createdAt: true,
+            author: { select: AUTHOR_MINI },
+          },
+        },
+      },
+    });
+    const items = await this.decorateComments(page.items, viewer?.id);
+    return { items, meta: { nextCursor: page.nextCursor } };
+  }
+
+  async addIncidentComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
+    await assertNotRestricted(this.prisma, user.id, 'COMMENT');
+    const incidentId = await this.incidentUuid(idOrRef);
+    if (dto.parentId) {
+      const parent = await this.prisma.comment.findFirst({
+        where: { id: dto.parentId, incidentId, status: 'VISIBLE', deletedAt: null },
+        select: { id: true },
+      });
+      if (!parent) throw new BadRequestException('Parent comment not found in this room');
+    }
+    const comment = await this.prisma.comment.create({
+      data: { incidentId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body },
+      select: {
+        id: true, body: true, createdAt: true, parentId: true,
+        author: { select: AUTHOR_MINI },
+      },
+    });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'INCIDENT',
+        aggregateId: incidentId,
+        eventType: 'incident.comment.added',
         payload: { commentId: comment.id, authorId: user.id, parentId: dto.parentId ?? null },
       },
     });

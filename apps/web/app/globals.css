@@ -1328,3 +1328,203 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
   background: var(--oi-bg-elevated);
   font-size: 13px; color: var(--oi-text-secondary);
 }
+
+/* ================= PROMPT 16 — Incident Rooms ================= */
+.oi-room .oi-toast {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 60; border-left: 3px solid var(--oi-info);
+}
+
+/* --- list card (index) --- */
+.oi-room-card {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 14px 16px; border-radius: var(--oi-radius-lg);
+  border: 1px solid var(--oi-border-subtle);
+  background: var(--oi-glass-bg-secondary);
+  backdrop-filter: blur(var(--oi-glass-blur-secondary));
+  color: inherit; text-decoration: none;
+  transition: border-color var(--oi-dur-fast) var(--oi-ease-standard);
+}
+.oi-room-card:hover { border-color: var(--oi-border-default); }
+.oi-room-card__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.oi-room-card__main p { margin: 0; font-size: 13px; color: var(--oi-text-secondary); }
+.oi-room-card__meta { font-size: 12px; color: var(--oi-text-tertiary); }
+
+/* status chip — honest hierarchy: unverified/developing never looks like
+   an emergency; only ACTIVE gets the caution hue, RESOLVED the calm one. */
+.oi-room-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  border: 1px solid var(--oi-border-subtle); color: var(--oi-text-tertiary);
+}
+.oi-room-status--developing { color: var(--oi-info); border-color: color-mix(in srgb, var(--oi-info) 40%, transparent); }
+.oi-room-status--active { color: var(--oi-warning); border-color: color-mix(in srgb, var(--oi-warning) 45%, transparent); }
+.oi-room-status--resolved { color: var(--oi-success); border-color: color-mix(in srgb, var(--oi-success) 40%, transparent); }
+.oi-room-status--closed, .oi-room-status--unknown { color: var(--oi-text-tertiary); }
+
+/* --- room hero --- */
+.oi-room-hero {
+  padding: 18px 20px; border-radius: var(--oi-radius-xl);
+  border: 1px solid var(--oi-border-subtle);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--oi-accent-primary) 10%, transparent), transparent 55%),
+    var(--oi-glass-bg-secondary);
+  backdrop-filter: blur(var(--oi-glass-blur-secondary));
+  display: flex; flex-direction: column; gap: 10px;
+}
+.oi-room-hero__top { display: flex; align-items: center; gap: 10px; }
+.oi-room-hero__ref { font-size: 12px; color: var(--oi-text-tertiary); font-variant-numeric: tabular-nums; }
+.oi-room-hero__title { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -.01em; }
+.oi-room-hero__meta { margin: 0; font-size: 13px; color: var(--oi-text-secondary); }
+.oi-room-hero__summary { margin: 0; font-size: 14px; color: var(--oi-text-secondary); line-height: 1.55; }
+.oi-room-hero__verify {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 12.5px; color: var(--oi-text-secondary);
+  padding: 8px 12px; border-radius: var(--oi-radius-md);
+  background: color-mix(in srgb, var(--oi-info) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--oi-info) 22%, transparent);
+}
+.oi-room-hero__restricted {
+  font-size: 12.5px; color: var(--oi-warning);
+  padding: 8px 12px; border-radius: var(--oi-radius-md);
+  background: color-mix(in srgb, var(--oi-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--oi-warning) 25%, transparent);
+}
+.oi-room-freq { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* --- stat strip --- */
+.oi-room-stats {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
+  margin: var(--oi-space-4) 0;
+}
+.oi-room-stat {
+  padding: 10px 12px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-subtle);
+  background: var(--oi-glass-bg-ambient);
+  display: flex; flex-direction: column; gap: 2px; text-align: center;
+}
+.oi-room-stat strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.oi-room-stat span { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--oi-text-tertiary); }
+@media (max-width: 640px) { .oi-room-stats { grid-template-columns: repeat(3, 1fr); } }
+
+/* --- floating section nav --- */
+.oi-room-nav {
+  position: sticky; top: calc(var(--oi-header-h, 64px) + 8px); z-index: 30;
+  display: flex; gap: 4px; align-self: center;
+  padding: 5px; border-radius: 999px;
+  background: var(--oi-glass-bg-floating);
+  backdrop-filter: blur(var(--oi-glass-blur-floating));
+  border: 1px solid var(--oi-border-subtle);
+  box-shadow: var(--oi-shadow-2);
+  margin: 0 auto var(--oi-space-5); width: fit-content;
+}
+.oi-room-nav a {
+  padding: 6px 14px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600;
+  color: var(--oi-text-secondary); text-decoration: none;
+}
+.oi-room-nav a.on { background: var(--oi-accent-primary); color: var(--oi-text-on-accent); }
+
+/* --- sections --- */
+.oi-room-sec { scroll-margin-top: calc(var(--oi-header-h, 64px) + 64px); margin-bottom: var(--oi-space-6); }
+.oi-room-sec__h {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--oi-text-tertiary); margin: 0 0 var(--oi-space-3);
+}
+
+/* --- timeline --- */
+.oi-room-tl { list-style: none; margin: 0; padding: 0; position: relative; }
+.oi-room-tl::before {
+  content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px;
+  width: 2px; background: var(--oi-border-subtle); border-radius: 1px;
+}
+.oi-room-tl__row { position: relative; padding: 0 0 14px 26px; }
+.oi-room-tl__dot {
+  position: absolute; left: 2px; top: 6px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--oi-bg-elevated);
+  border: 2px solid var(--oi-text-tertiary);
+}
+.oi-room-tl__row--report .oi-room-tl__dot { border-color: var(--oi-info); }
+.oi-room-tl__row--incident_update .oi-room-tl__dot { border-color: var(--oi-accent-secondary); }
+.oi-room-tl__row--status .oi-room-tl__dot { border-color: var(--oi-success); }
+.oi-room-tl__card {
+  padding: 10px 14px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-subtle); background: var(--oi-glass-bg-ambient);
+}
+.oi-room-tl__head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.oi-room-tl__kind { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--oi-text-tertiary); }
+.oi-room-tl__when { font-size: 11.5px; color: var(--oi-text-tertiary); font-variant-numeric: tabular-nums; }
+.oi-room-tl__title { margin: 4px 0 0; font-weight: 600; font-size: 14px; }
+.oi-room-tl__body { margin: 4px 0 0; font-size: 13px; color: var(--oi-text-secondary); line-height: 1.5; }
+.oi-room-tl__foot {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 6px; font-size: 11.5px; color: var(--oi-text-tertiary);
+}
+.oi-room-tl__foot span { display: inline-flex; align-items: center; gap: 4px; }
+.oi-room-tl__ref { color: var(--oi-accent-primary); text-decoration: none; font-variant-numeric: tabular-nums; }
+
+/* --- report rows --- */
+.oi-room-report {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 12px 14px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-subtle); background: var(--oi-glass-bg-ambient);
+  color: inherit; text-decoration: none;
+}
+.oi-room-report:hover { border-color: var(--oi-border-default); }
+.oi-room-report--origin { border-color: color-mix(in srgb, var(--oi-accent-primary) 35%, transparent); }
+.oi-room-report__tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--oi-accent-primary);
+}
+.oi-room-report__row { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.oi-room-report__meta { font-size: 12px; color: var(--oi-text-tertiary); }
+
+/* --- evidence --- */
+.oi-room-ev {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 10px 14px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-subtle); background: var(--oi-glass-bg-ambient);
+}
+.oi-room-ev__kind {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--oi-accent-secondary); min-width: 60px; padding-top: 2px;
+}
+.oi-room-ev__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.oi-room-ev__main a { color: var(--oi-accent-primary); font-size: 13px; word-break: break-all; }
+.oi-room-ev__meta { font-size: 11.5px; color: var(--oi-text-tertiary); }
+.oi-room-ev__status {
+  font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--oi-text-tertiary); white-space: nowrap; padding-top: 2px;
+}
+.oi-room-ev__status--accepted, .oi-room-ev__status--verified { color: var(--oi-success); }
+.oi-room-ev__status--rejected, .oi-room-ev__status--discredited { color: var(--oi-danger); }
+.oi-room-media { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+.oi-room-media__cell { border-radius: var(--oi-radius-md); overflow: hidden; border: 1px solid var(--oi-border-subtle); aspect-ratio: 4/3; }
+.oi-room-media__cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* --- composer --- */
+.oi-room-composer { display: flex; flex-direction: column; gap: 8px; margin-bottom: var(--oi-space-4); }
+.oi-room-composer textarea {
+  width: 100%; resize: vertical; font: inherit; color: inherit;
+  padding: 10px 14px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-default); background: var(--oi-bg-elevated);
+}
+.oi-room-composer textarea:focus-visible { outline: 2px solid var(--oi-accent-primary); outline-offset: 1px; }
+
+.oi-room-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--oi-info) 35%, transparent);
+  background: color-mix(in srgb, var(--oi-info) 8%, transparent);
+  color: var(--oi-info); font-size: 12.5px; font-weight: 600; text-decoration: none;
+}
+.oi-room-chip__status { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; opacity: .75; }
+@media (max-width: 520px) {
+  .oi-room-hero__top { flex-wrap: wrap; }
+  .oi-room-hero__top > div { margin-left: 0 !important; width: 100%; }
+  .oi-room-hero__title { font-size: 20px; }
+}

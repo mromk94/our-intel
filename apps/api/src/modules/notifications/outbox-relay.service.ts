@@ -48,6 +48,10 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'intel.repost.added': (e) => this.onRepost(e),
       'social.follow.created': (e) => this.onFollow(e),
       'incident.resolved': (e) => this.onIncidentResolved(e),
+      'incident.status_changed': (e) => this.onIncidentStatusChanged(e),
+      'incident.report_linked': (e) => this.onIncidentReportLinked(e),
+      'incident.update_posted': (e) => this.onIncidentUpdatePosted(e),
+      'incident.comment.added': (e) => this.onIncidentComment(e),
       'moderation.content_reported': (e) => this.onContentReported(e),
       'ai.triage.requested': (e) => this.onAiTriageRequested(e),
     };
@@ -388,10 +392,136 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         frequency: f.frequency,
       });
     }
+    // Incident-room followers are the most precise audience — they're opted
+    // in to this specific incident, independent of geo follows.
+    await this.notifyIncidentFollowers(incident.id, {
+      kind: 'INCIDENT_RESOLVED',
+      title: `Incident ${incident.status.toLowerCase()}: ${incident.title}`,
+      dedupePrefix: `incident-follow:${incident.id}:${incident.status}`,
+    });
     this.realtime.emitToRoom('live', 'live:global', {
       id: randomUUID(), type: 'incident.resolved', at: new Date().toISOString(),
       payload: { incidentId: incident.id, title: incident.title, status: incident.status },
     });
+    this.realtime.emitToRoom('live', `incident:${incident.id}`, {
+      id: randomUUID(), type: 'incident.resolved', at: new Date().toISOString(),
+      payload: { incidentId: incident.id, status: incident.status },
+    });
+  }
+
+  /** Non-terminal lifecycle moves (e.g. DEVELOPING → ACTIVE) — room followers. */
+  private async onIncidentStatusChanged(evt: OutboxEvent) {
+    const incident = await this.prisma.incident.findUnique({
+      where: { id: evt.aggregateId },
+      select: { id: true, title: true, status: true, countryId: true },
+    });
+    if (!incident) return;
+    const p = evt.payload as Payload;
+    await this.notifyIncidentFollowers(incident.id, {
+      kind: 'INCIDENT',
+      title: `${incident.title} — status ${String(p.from).toLowerCase()} → ${String(p.to).toLowerCase()}`,
+      dedupePrefix: `incident-follow:${incident.id}:${p.from}→${p.to}`,
+    });
+    this.realtime.emitToRoom('live', `incident:${incident.id}`, {
+      id: randomUUID(), type: 'incident.status_changed', at: new Date().toISOString(),
+      payload: { incidentId: incident.id, from: p.from, to: p.to },
+    });
+  }
+
+  /** A report was attached to the room — followers asked for exactly this. */
+  private async onIncidentReportLinked(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    await this.notifyIncidentFollowers(evt.aggregateId, {
+      kind: 'INCIDENT',
+      title: `New report linked: ${p.title ?? 'incident'}`,
+      body: (p.reportTitle as string) ?? (p.reportRef as string) ?? undefined,
+      dedupePrefix: `incident-follow:${evt.aggregateId}:link:${p.reportRef}`,
+    });
+    this.realtime.emitToRoom('live', `incident:${evt.aggregateId}`, {
+      id: randomUUID(), type: 'incident.report_linked', at: new Date().toISOString(),
+      payload: { incidentId: evt.aggregateId, reportRef: p.reportRef },
+    });
+  }
+
+  /** Staff room update. */
+  private async onIncidentUpdatePosted(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    await this.notifyIncidentFollowers(evt.aggregateId, {
+      kind: 'INCIDENT',
+      title: `Update: ${p.title ?? 'incident'}`,
+      body: (p.excerpt as string) ?? undefined,
+      dedupePrefix: `incident-follow:${evt.aggregateId}:update:${evt.id}`,
+      skipUserId: p.by as string | undefined,
+    });
+    this.realtime.emitToRoom('live', `incident:${evt.aggregateId}`, {
+      id: randomUUID(), type: 'incident.update_posted', at: new Date().toISOString(),
+      payload: { incidentId: evt.aggregateId },
+    });
+  }
+
+  /** Discussion activity — keeps room followers in the loop (replies still
+   *  reach the parent author through the same helper). */
+  private async onIncidentComment(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: p.commentId as string },
+      select: { body: true, parent: { select: { authorId: true } } },
+    });
+    if (!comment) return;
+    const actor = await this.userName(p.authorId as string);
+    const parentAuthor = comment.parent?.authorId;
+    if (parentAuthor && parentAuthor !== p.authorId) {
+      await this.dispatch.notify({
+        userId: parentAuthor, kind: 'REPLY',
+        title: `${actor} replied in an incident room`,
+        body: comment.body.slice(0, 140),
+        targetType: 'INCIDENT', targetId: evt.aggregateId,
+        dedupeKey: `ireply:${p.commentId}`,
+      });
+    }
+    await this.notifyIncidentFollowers(evt.aggregateId, {
+      kind: 'INCIDENT',
+      title: `New discussion in an incident you follow`,
+      body: comment.body.slice(0, 140),
+      dedupePrefix: `incident-follow:${evt.aggregateId}:comment:${p.commentId}`,
+      skipUserId: p.authorId as string | undefined,
+    });
+    this.realtime.emitToRoom('live', `incident:${evt.aggregateId}`, {
+      id: randomUUID(), type: 'incident.comment.added', at: new Date().toISOString(),
+      payload: { incidentId: evt.aggregateId, commentId: p.commentId },
+    });
+  }
+
+  /** Fan-out to IncidentFollow rows — each follower's own frequency applies
+   *  (dispatch defers DIGEST, drops MUTED); diplomatic access still gates. */
+  private async notifyIncidentFollowers(
+    incidentId: string,
+    opts: {
+      kind: 'INCIDENT' | 'INCIDENT_RESOLVED';
+      title: string;
+      body?: string;
+      dedupePrefix: string;
+      skipUserId?: string;
+    },
+  ) {
+    const incident = await this.prisma.incident.findUnique({
+      where: { id: incidentId }, select: { countryId: true },
+    });
+    const follows = await this.prisma.incidentFollow.findMany({
+      where: { incidentId },
+      select: { userId: true, frequency: true },
+    });
+    for (const f of follows) {
+      if (opts.skipUserId && f.userId === opts.skipUserId) continue;
+      if (!(await this.canAccess(f.userId, incident?.countryId ?? null))) continue;
+      await this.dispatch.notify({
+        userId: f.userId, kind: opts.kind,
+        title: opts.title, body: opts.body,
+        targetType: 'INCIDENT', targetId: incidentId,
+        dedupeKey: `${opts.dedupePrefix}:${f.userId}`,
+        frequency: f.frequency,
+      });
+    }
   }
 
   private async onContentReported(evt: OutboxEvent) {

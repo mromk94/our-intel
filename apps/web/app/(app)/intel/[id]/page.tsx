@@ -37,6 +37,7 @@ interface ReportDetail {
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
   media?: { id: string; kind: string; url: string; thumbnailUrl?: string; renditions?: { label: string; url: string; width: number; height: number; format?: string }[] }[];
   _count?: { confirmations: number; comments: number; updates: number };
+  incidents?: { publicRef: string; title: string; status: string }[];
   viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean; confirmed: boolean };
 }
 
@@ -389,6 +390,17 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         <VerificationBadge status={report.verificationStatus} />
         {report.incidentStatus && <StatusIndicator status={report.incidentStatus} />}
       </div>
+
+      {(report.incidents ?? []).length > 0 && (
+        <div className="oi-row" style={{ margin: '0 0 var(--oi-space-4)', flexWrap: 'wrap' }}>
+          {(report.incidents ?? []).map((i) => (
+            <a key={i.publicRef} href={`/incidents/${i.publicRef}`} className="oi-room-chip">
+              <IAlert size={12} /> Incident room: {i.title}
+              <span className="oi-room-chip__status">{i.status.toLowerCase()}</span>
+            </a>
+          ))}
+        </div>
+      )}
 
       <WhyStatus id={id} signedIn={signedIn} onAppealed={(m) => { setNotice(m); setTimeout(() => setNotice(null), 3500); }} />
 

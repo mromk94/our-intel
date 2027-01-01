@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { BottomNav, Button } from '@our-intel/ui';
 import { Brand } from './logo';
 import {
+  IAlert,
   IAround,
   IBell,
   ICollection,
@@ -43,6 +44,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   ];
   const secondary = [
     { href: '/around', label: 'Around You', icon: <IAround /> },
+    { href: '/incidents', label: 'Incident Rooms', icon: <IAlert /> },
     { href: '/search', label: 'Search', icon: <ISearch /> },
     { href: '/trends', label: 'Trends', icon: <ITrends /> },
     { href: '/missions', label: 'Missions', icon: <IMissions /> },
