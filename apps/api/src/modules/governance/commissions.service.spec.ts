@@ -43,6 +43,7 @@ const svc = () => {
   const elections = electionsMock();
   const s = new CommissionsService(
     prisma as never, elections as unknown as ElectionsService,
+    { assertPilotCountry: jest.fn() } as never,
   );
   return { s, prisma, elections };
 };

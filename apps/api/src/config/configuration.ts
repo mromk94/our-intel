@@ -75,6 +75,15 @@ export const configuration = () => {
   web: {
     baseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
   },
+  governance: {
+    /**
+     * Community-governance master switch — the entire /governance surface
+     * (member, sheriff, electoral, charter) 404s when off and the sweep
+     * does not tick. Defaults OFF in production for controlled pilot
+     * rollout; explicitly set GOVERNANCE_ENABLED=true to activate.
+     */
+    enabled: (process.env.GOVERNANCE_ENABLED ?? (env === 'production' ? 'false' : 'true')) === 'true',
+  },
   live: {
     /** LiveKit — managed realtime video (docs/LIVE-PROVIDER-EVALUATION.md). */
     url: process.env.LIVEKIT_URL ?? '',

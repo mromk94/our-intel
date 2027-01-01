@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min,
@@ -7,6 +7,7 @@ import { ChallengeKind, ElectionStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { ElectionsService } from './elections.service';
+import { GovernanceFlagGuard } from './governance-flag.guard';
 
 class NominateDto {
   @IsOptional() @IsString() @MaxLength(2000) statement?: string;
@@ -38,6 +39,7 @@ class ListQuery {
 }
 
 @ApiTags('governance')
+@UseGuards(GovernanceFlagGuard)
 @Controller({ path: 'governance/elections', version: '1' })
 export class ElectionsController {
   constructor(private readonly elections: ElectionsService) {}

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min,
@@ -17,6 +17,7 @@ import { ElectionsService } from './elections.service';
 import { GovernanceService } from './governance.service';
 import { SheriffService } from './sheriff.service';
 import { SHERIFF_ACTION_KINDS, SHERIFF_OVERSIGHT, type SheriffActionKind } from './governance.policy';
+import { GovernanceFlagGuard } from './governance-flag.guard';
 
 class JurisdictionsQuery {
   @IsOptional() @IsString() countryId?: string;
@@ -105,6 +106,7 @@ class PetitionsQuery {
 }
 
 @ApiTags('governance')
+@UseGuards(GovernanceFlagGuard)
 @Controller({ path: 'governance', version: '1' })
 export class GovernanceController {
   constructor(

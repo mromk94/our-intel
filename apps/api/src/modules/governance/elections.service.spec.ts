@@ -97,7 +97,8 @@ const svc = () => {
   const prisma = makePrisma();
   const gov = govMock();
   const dispatch = dispatchMock();
-  const s = new ElectionsService(prisma as never, gov as unknown as GovernanceService);
+  const s = new ElectionsService(prisma as never, gov as unknown as GovernanceService,
+    { assertPilotCountry: jest.fn() } as never);
   return { s, prisma, gov, dispatch };
 };
 

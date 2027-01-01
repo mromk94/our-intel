@@ -7,6 +7,7 @@ import { Prisma, type JurisdictionLevel, type UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PLATFORM } from '../../common/auth/staff-roles';
 import { ElectionsService } from './elections.service';
+import { GovernanceGateService } from './governance-gate.service';
 
 const DAY_MS = 86400e3;
 const DEFAULT_CARETAKER_TERM_DAYS = 30;
@@ -34,6 +35,7 @@ export class CommissionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly elections: ElectionsService,
+    private readonly gate: GovernanceGateService,
   ) {}
 
   /**
@@ -97,6 +99,7 @@ export class CommissionsService {
       throw new BadRequestException('A documented justification is required for caretaker appointments');
     }
     const node = await this.elections.validateNode(input);
+    await this.gate.assertPilotCountry(node.countryId);
     const target = await this.prisma.user.findUnique({
       where: { id: input.userId },
       select: { id: true, status: true, role: true },

@@ -1647,6 +1647,9 @@ model AuditLog {
 
   @@index([actorId, createdAt])
   @@index([targetType, targetId])
+  /// Action-scoped queries — governance audit slices + monitoring rollups
+  /// filter on `action`; pair with createdAt for time-windowed scans.
+  @@index([action, createdAt])
   @@map("audit_logs")
 }
 

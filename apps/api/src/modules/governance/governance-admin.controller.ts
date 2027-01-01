@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString,
@@ -14,6 +14,8 @@ import { CharterService, type CharterArticle } from './charter.service';
 import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
 import { GovernanceAssistantService } from './governance-assistant.service';
+import { GovernanceFlagGuard } from './governance-flag.guard';
+import { GovernanceMonitoringService } from './monitoring.service';
 
 class ScheduleElectionDto {
   @IsEnum(JurisdictionLevel) level!: JurisdictionLevel;
@@ -185,6 +187,7 @@ class AssistAnnouncementDto {
 
 @ApiTags('governance-admin')
 @ApiBearerAuth()
+@UseGuards(GovernanceFlagGuard)
 @Controller({ path: 'governance/admin', version: '1' })
 export class GovernanceAdminController {
   constructor(
@@ -193,6 +196,7 @@ export class GovernanceAdminController {
     private readonly commissionSvc: CommissionsService,
     private readonly accountability: AccountabilityService,
     private readonly assistant: GovernanceAssistantService,
+    private readonly monitoringSvc: GovernanceMonitoringService,
   ) {}
 
   @Post('elections')
@@ -292,6 +296,13 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Recall petition register — oversight view (counts, never signer identities)' })
   petitions(@Query() q: PetitionsQuery) {
     return this.accountability.listPetitions({ status: q.status, commissionId: q.commissionId });
+  }
+
+  @Get('monitoring')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Operational monitoring — elections, commissions, integrity signals, queues, outbox health' })
+  monitoring() {
+    return this.monitoringSvc.overview();
   }
 
   @Get('audit')

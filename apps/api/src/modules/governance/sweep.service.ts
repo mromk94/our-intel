@@ -3,6 +3,7 @@ import type { CommunityElection, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountabilityService } from './accountability.service';
 import { ElectionsService } from './elections.service';
+import { GovernanceGateService } from './governance-gate.service';
 
 /**
  * Governance sweep — the same setInterval tick pattern as the outbox
@@ -24,6 +25,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly elections: ElectionsService,
     private readonly accountability: AccountabilityService,
+    private readonly gate: GovernanceGateService,
   ) {}
 
   onModuleInit() {
@@ -36,6 +38,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(now = new Date()) {
+    if (!this.gate.enabled()) return; // master switch off — no transitions at all
     if (this.running) return; // single-flight — a slow tick never overlaps
     this.running = true;
     try {

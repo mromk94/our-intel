@@ -49,11 +49,13 @@ const makePrisma = () => ({
 const svc = () => {
   const prisma = makePrisma();
   const electionsDispatch = { notify: jest.fn().mockResolvedValue(null) };
-  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService);
+  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService,
+    { assertPilotCountry: jest.fn() } as never);
   const accountability = { lapseDuePetitions: jest.fn().mockResolvedValue(0) };
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
   return {
-    s: new GovernanceSweepService(prisma as never, elections, accountability as unknown as AccountabilityService),
+    s: new GovernanceSweepService(prisma as never, elections, accountability as unknown as AccountabilityService,
+      { enabled: () => true } as never),
     prisma, dispatch, electionsDispatch, accountability,
   };
 };

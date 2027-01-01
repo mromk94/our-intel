@@ -1119,6 +1119,33 @@ active commission (read-only). Mobile follows.
     required by the audit), authorization matrix, outstanding issues,
     remediation plan. Verdict: no unresolved critical findings.
 
+**Phase 3l — production deployment (PROMPT 21)** ✅ landed
+
+18. Rollout gate: `GOVERNANCE_ENABLED` (default OFF in production) —
+    `GovernanceFlagGuard` 404s every `/governance/**` route and the
+    sweep refuses to tick when off. `governance.pilot.countries`
+    (PlatformConfig, country UUIDs) confines creation paths — election
+    scheduling and caretaker appointment — to the enabled pilot set;
+    downstream objects are confined transitively.
+18a. Operational monitoring: `GovernanceMonitoringService.overview()` +
+    `GET governance/admin/monitoring` (SHERIFF_OVERSIGHT) — phase
+    distribution, stalled transitions (>5min past due = dead-sweep
+    signal), certification latency, commission expiries + caretakers
+    without successors, integrity signals (rate-limit trips,
+    auto-cancels, overrides, >50%-in-last-hour participation spikes),
+    appeals/complaints queue depth, outbox pending/retry/dead-lettered,
+    governance audit volume, live gate state.
+18b. DB hardening: `audit_logs(action, created_at)` index migration
+    (40th). Seeds already refuse production via hard guard; the first
+    Electoral Admin is provisioned by hierarchical role grant, never
+    seeded.
+18c. Deliverable: `docs/GOVERNANCE_DEPLOYMENT.md` — env config,
+    migration sequence, background-service mechanics, monitoring
+    guide, admin operating manual, charter reference, API docs,
+    pilot checklist, rollback plan, readiness report. Pilot lifecycle
+    remains open per the prompt — module is deploy-ready, complete
+    only after a live pilot passes the §8 checklist.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

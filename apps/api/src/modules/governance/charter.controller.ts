@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CharterService } from './charter.service';
+import { GovernanceFlagGuard } from './governance-flag.guard';
 
 class ProposeAmendmentDto {
   @IsOptional() @IsString() versionId?: string;
@@ -14,6 +15,7 @@ class ProposeAmendmentDto {
 }
 
 @ApiTags('governance')
+@UseGuards(GovernanceFlagGuard)
 @Controller({ path: 'governance/charter', version: '1' })
 export class CharterController {
   constructor(private readonly charter: CharterService) {}

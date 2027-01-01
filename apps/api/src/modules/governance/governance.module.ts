@@ -8,6 +8,8 @@ import { CommissionsService } from './commissions.service';
 import { ElectionsController } from './elections.controller';
 import { ElectionsService } from './elections.service';
 import { GovernanceAssistantService } from './governance-assistant.service';
+import { GovernanceGateService } from './governance-gate.service';
+import { GovernanceMonitoringService } from './monitoring.service';
 import { GovernanceAdminController } from './governance-admin.controller';
 import { GovernanceController } from './governance.controller';
 import { GovernanceService } from './governance.service';
@@ -22,6 +24,7 @@ import { SheriffService } from './sheriff.service';
   ],
   providers: [
     GovernanceService, ElectionsService, GovernanceSweepService, CharterService,
+    GovernanceGateService, GovernanceMonitoringService,
     JurisdictionService, SheriffService, CommissionsService, AccountabilityService,
     GovernanceAssistantService,
   ],

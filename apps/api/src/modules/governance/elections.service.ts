@@ -10,6 +10,7 @@ import type {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ELECTORAL } from '../../common/auth/staff-roles';
+import { GovernanceGateService } from './governance-gate.service';
 import { GovernanceService, type Jurisdiction } from './governance.service';
 import { hasGovernancePermission, type GovernancePermission } from './governance.policy';
 
@@ -97,6 +98,7 @@ export class ElectionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly governance: GovernanceService,
+    private readonly gate: GovernanceGateService,
   ) {}
 
   // ------------------------------------------------- authority gates
@@ -633,6 +635,9 @@ export class ElectionsService {
     this.requirePerm(actor, 'election.create');
     const adminId = actor.id;
     const node = await this.validateNode(input);
+    // Pilot boundary — while a pilot country list is configured, elections
+    // may only be scheduled inside it.
+    await this.gate.assertPilotCountry(node.countryId);
     this.validateWindows(input);
     this.validateConfig(input);
     // One office, one live election — a concurrent non-terminal election
