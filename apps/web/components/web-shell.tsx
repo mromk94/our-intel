@@ -112,9 +112,27 @@ export function WebShell({ children }: { children: React.ReactNode }) {
         }
         .oi-web-content { flex: 1; min-width: 0; padding-bottom: 96px; }
         .oi-web-bottomnav { display: none; }
+        .oi-web-topbar {
+          display: none; align-items: center; gap: 10px;
+          height: 52px; padding: 0 var(--oi-page-gutter);
+          position: sticky; top: 0; z-index: var(--oi-z-sticky);
+          background: var(--oi-glass-solid-primary);
+          border-bottom: 1px solid var(--oi-glass-border);
+        }
+        @supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+          .oi-web-topbar {
+            background: var(--oi-glass-bg-primary);
+            -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+            backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+          }
+        }
         @media (max-width: 1023px) {
           .oi-web-rail { display: none; }
+          .oi-web-topbar { display: flex; }
           .oi-web-bottomnav { display: block; position: fixed; inset: auto 0 0 0; z-index: var(--oi-z-nav); }
+        }
+        @media (prefers-reduced-transparency: reduce) {
+          .oi-web-topbar { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
         }
       `}</style>
 
@@ -168,7 +186,14 @@ export function WebShell({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        <div className="oi-web-content">{children}</div>
+        <div className="oi-web-content">
+          <div className="oi-web-topbar" aria-hidden={false}>
+            <Link href="/" style={{ textDecoration: 'none', display: 'inline-flex' }}>
+              <Brand size={24} />
+            </Link>
+          </div>
+          {children}
+        </div>
       </div>
 
       <div className="oi-web-bottomnav">

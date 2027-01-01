@@ -77,7 +77,9 @@ export class IntelService {
   }
 
   async create(user: User, dto: CreateIntelDto) {
-    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL');
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
+      countryId: dto.countryId, adminAreaId: dto.adminAreaId, localityId: dto.localityId,
+    });
     // Same publish gate the draft path enforces — category must be live,
     // subcategory must belong to it.
     const [category, subcategory] = await Promise.all([
@@ -247,7 +249,6 @@ export class IntelService {
    * or a substantive description.
    */
   async publish(id: string, user: User) {
-    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL');
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -255,6 +256,9 @@ export class IntelService {
     if (report.authorId !== user.id) {
       throw new ForbiddenException('Only the author can publish this report');
     }
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
+      countryId: report.countryId, adminAreaId: report.adminAreaId, localityId: report.localityId,
+    });
     if (report.lifecycle !== 'DRAFT') {
       throw new BadRequestException(`Report is already ${report.lifecycle.toLowerCase()}`);
     }

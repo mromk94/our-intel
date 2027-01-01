@@ -43,10 +43,11 @@ const makePrisma = () => {
     moderationCase: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), create: jest.fn(), update: jest.fn(), count: jest.fn().mockResolvedValue(0) },
     contentReport: { create: jest.fn() },
     sheriffCommission: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
-    sheriffAction: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+    sheriffAction: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), count: jest.fn().mockResolvedValue(0) },
+    communityRestriction: { create: jest.fn(), updateMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     intelReport: { findUnique: jest.fn() },
     comment: { findUnique: jest.fn() },
-    user: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     userProfile: { findUnique: jest.fn() },
     appeal: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
     communityAnnouncement: {
@@ -325,6 +326,78 @@ describe('SheriffService — openCase (PROMPT 13)', () => {
   });
 });
 
+describe('SheriffService — graduated enforcement (PROMPT 14)', () => {
+  const setupRestricable = (o: ReturnType<typeof svc>) => {
+    const { prisma, gov, jur } = o;
+    gov.activeCommissions.mockResolvedValue([commission()]);
+    prisma.moderationCase.findUnique.mockResolvedValue(modCase({ targetType: 'USER', targetId: 'u-target' }));
+    jur.routeCase.mockResolvedValue(routed());
+    prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+    prisma.userProfile.findUnique.mockResolvedValue({ residencyLevel: 'RESIDENT' });
+    prisma.sheriffAction.create.mockResolvedValue({ id: 'sa-1' });
+    prisma.communityRestriction.create.mockResolvedValue({ id: 'cr-1' });
+  };
+
+  it('ACCOUNT_RESTRICTION requires an expiry — indefinite is refused', async () => {
+    const o = svc();
+    setupRestricable(o);
+    await expect(
+      o.s.act('sheriff-1', 'case-1', { kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE' }),
+    ).rejects.toThrow(/must expire/);
+  });
+
+  it('past and over-cap expiries are refused', async () => {
+    const o = svc();
+    setupRestricable(o);
+    await expect(
+      o.s.act('sheriff-1', 'case-1', {
+        kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE',
+        expiresAt: new Date(Date.now() - 60e3).toISOString(),
+      }),
+    ).rejects.toThrow(/future timestamp/);
+    await expect(
+      o.s.act('sheriff-1', 'case-1', {
+        kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE',
+        expiresAt: new Date(Date.now() + 45 * 86400e3).toISOString(),
+      }),
+    ).rejects.toThrow(/cap at 30 days/);
+  });
+
+  it('writes a CommunityRestriction scoped to the commission — never UserRestriction', async () => {
+    const o = svc();
+    setupRestricable(o);
+    const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString();
+    await o.s.act('sheriff-1', 'case-1', {
+      kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE',
+      expiresAt, reason: 'repeat spam after warning',
+    });
+    expect(o.mod.takeAction).toHaveBeenCalledWith(
+      'sheriff-1', 'case-1',
+      expect.objectContaining({
+        kind: 'ACCOUNT_RESTRICTION',
+        communityRestriction: {
+          userId: 'u-target', commissionId: 'comm-1',
+          level: 'LOCALITY', countryId: 'ng',
+          adminAreaId: 'lagos-state', localityId: 'lagos',
+        },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('rate limit trips — 429, audit, electoral alarm', async () => {
+    const o = svc();
+    setupRestricable(o);
+    o.prisma.sheriffAction.count.mockResolvedValue(25);
+    await expect(o.s.act('sheriff-1', 'case-1', { kind: 'NOTE' }))
+      .rejects.toMatchObject({ status: 429 });
+    expect(o.prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ action: 'governance.rate_limit_exceeded' }),
+    }));
+    expect(o.mod.takeAction).not.toHaveBeenCalled();
+  });
+});
+
 describe('SheriffService — reverse', () => {
   const link = (over = {}) => ({
     id: 'sa-1', commissionId: 'comm-1', actionId: 'act-1', caseId: 'case-1',
@@ -357,6 +430,9 @@ describe('SheriffService — reverse', () => {
     expect(mod.takeAction).toHaveBeenCalledWith(
       'mod-1', 'case-1', expect.objectContaining({ kind: 'REINSTATEMENT' }), expect.anything(),
     );
+    expect(prisma.communityRestriction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { caseId: 'case-1', revokedAt: null },
+    }));
     expect(disp.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'sheriff-1', kind: 'GOVERNANCE' }));
   });
 

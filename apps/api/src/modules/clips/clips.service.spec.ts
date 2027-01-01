@@ -40,6 +40,7 @@ function makeSvc(rows: unknown[] = [clipRow('0001')], overrides: Record<string, 
     categoryFollow: { findMany: jest.fn().mockResolvedValue([]) },
     userProfile: { findUnique: jest.fn().mockResolvedValue(null) },
     userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
+    communityRestriction: { findMany: jest.fn().mockResolvedValue([]) },
     intelView: {
       create: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),

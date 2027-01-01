@@ -21,6 +21,7 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
       findMany: jest.fn(),
     },
     userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
+    communityRestriction: { findMany: jest.fn().mockResolvedValue([]) },
     intelCategory: { findUnique: jest.fn().mockResolvedValue(opts.category ?? null) },
     intelSubcategory: { findUnique: jest.fn().mockResolvedValue(opts.subcategory ?? null) },
     intelRevision: { findMany: jest.fn().mockResolvedValue([]) },

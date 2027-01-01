@@ -875,6 +875,37 @@ active commission (read-only). Mobile follows.
 10d. Web queue gains a source filter, source chips, and an
     "Open case" modal (observation/dispute, target + reason + grounds).
 
+**Phase 3e — graduated enforcement (PROMPT 14)** ✅ landed
+11a. The action whitelist maps to the five-level ladder
+    (`SHERIFF_ENFORCEMENT_LEVELS`): L1 NOTE → L2 WARNING →
+    L3 VISIBILITY_RESTRICTION/CONTENT_REMOVAL → L4
+    ACCOUNT_RESTRICTION (community-scoped) → L5 ESCALATION
+    (administrative referral). Levels surface in the act UI.
+11b. `CommunityRestriction` — the jurisdiction-scoped restriction
+    model the spec demanded instead of platform UserRestriction:
+    user, commission, jurisdiction node, restricted action,
+    start, mandatory expiry (≤30d cap), reason, case link,
+    revocation. `takeAction` writes it when the caller passes
+    `communityRestriction` scope; sheriffs can never touch
+    `user_restrictions`.
+11c. Enforcement lives in `assertNotRestricted(prisma, user, kind,
+    geo)` — write ops pass the geo they land in (intel create/publish,
+    report+incident comments, reactions, clips, live starts; messaging
+    stays global). A restriction fires ONLY when the write is inside
+    the restricted node (COUNTRY match / ADMIN_AREA subtree via
+    ancestor walk / LOCALITY match) — activity elsewhere unaffected.
+11d. Duration guardrails: expiresAt required + ≤30d cap for sheriff
+    restrictions; nothing auto-extends. Reversal and REINSTATEMENT
+    revoke matching rows.
+11e. Rate limiting: `SHERIFF_RATE_LIMIT` (25 actions/60min per
+    commission, ledger-counted incl. reversed) trips → 429 +
+    `governance.rate_limit_exceeded` audit + electoral-admin alarm —
+    the suspicious-mass-enforcement detector.
+11f. Branding: every page head now carries the full brand lockup
+    (mark + wordmark); a mobile topbar holds the brand when the nav
+    rail collapses; the admin console gets the same brand header and
+    collapses to a topbar under 860px.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

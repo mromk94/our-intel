@@ -43,6 +43,23 @@ export class InteractionsService {
     return i.id;
   }
 
+  /** Community-restriction scoping — the geo a comment/reaction lands in. */
+  private async reportGeo(reportId: string) {
+    const r = await this.prisma.intelReport.findUnique({
+      where: { id: reportId },
+      select: { countryId: true, adminAreaId: true, localityId: true },
+    });
+    return r ?? undefined;
+  }
+
+  private async incidentGeo(incidentId: string) {
+    const i = await this.prisma.incident.findUnique({
+      where: { id: incidentId },
+      select: { countryId: true, adminAreaId: true },
+    });
+    return i ?? undefined;
+  }
+
   // ---- comments ------------------------------------------------------------
 
   /** Top-level comments, each carrying reply count + first 2 replies. */
@@ -140,8 +157,8 @@ export class InteractionsService {
   }
 
   async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
-    await assertNotRestricted(this.prisma, user.id, 'COMMENT');
     const reportId = await this.reportUuid(idOrRef);
+    await assertNotRestricted(this.prisma, user.id, 'COMMENT', await this.reportGeo(reportId));
     if (dto.parentId) {
       const parent = await this.prisma.comment.findFirst({
         where: { id: dto.parentId, reportId, status: 'VISIBLE', deletedAt: null },
@@ -195,8 +212,8 @@ export class InteractionsService {
   }
 
   async addIncidentComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
-    await assertNotRestricted(this.prisma, user.id, 'COMMENT');
     const incidentId = await this.incidentUuid(idOrRef);
+    await assertNotRestricted(this.prisma, user.id, 'COMMENT', await this.incidentGeo(incidentId));
     if (dto.parentId) {
       const parent = await this.prisma.comment.findFirst({
         where: { id: dto.parentId, incidentId, status: 'VISIBLE', deletedAt: null },
@@ -246,12 +263,15 @@ export class InteractionsService {
   // ---- reactions -------------------------------------------------------------
 
   async react(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User) {
-    await assertNotRestricted(this.prisma, user.id, 'REACT');
     if (!Object.values(ReactionKind).includes(kind)) {
       throw new BadRequestException(`Unknown reaction kind '${kind}'`);
     }
     const targetId =
       targetType === 'REPORT' ? await this.reportUuid(targetIdOrRef) : targetIdOrRef;
+    await assertNotRestricted(
+      this.prisma, user.id, 'REACT',
+      targetType === 'REPORT' ? await this.reportGeo(targetId) : undefined,
+    );
     // Idempotent — unique(userId, targetType, targetId, kind).
     await this.prisma.reaction.upsert({
       where: {

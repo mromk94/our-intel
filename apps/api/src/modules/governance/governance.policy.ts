@@ -147,3 +147,34 @@ export const SHERIFF_ACTION_KINDS = [
   'ACCOUNT_RESTRICTION',
 ] as const;
 export type SheriffActionKind = (typeof SHERIFF_ACTION_KINDS)[number];
+
+/**
+ * Graduated enforcement ladder (PROMPT 14) — the action whitelist maps
+ * onto the five charter levels; level numbers surface in the act UI.
+ */
+export const SHERIFF_ENFORCEMENT_LEVELS: Record<SheriffActionKind, number> = {
+  NOTE: 1,                    // community guidance
+  WARNING: 2,                 // formal warning
+  VISIBILITY_RESTRICTION: 3,  // content visibility restriction
+  CONTENT_REMOVAL: 3,         // content removal
+  ACCOUNT_RESTRICTION: 4,     // temporary community-scoped participation restriction
+  ESCALATION: 5,              // administrative referral
+};
+
+/**
+ * Mass-enforcement brakes — a compromised or runaway commission can't
+ * carpet its jurisdiction. Rolling window, per commission, counted from
+ * the SheriffAction ledger so preserved rows (incl. reversed) still count.
+ */
+export const SHERIFF_RATE_LIMIT = {
+  windowMinutes: 60,
+  maxActions: 25,
+} as const;
+
+/**
+ * Duration guardrails for sheriff-imposed restrictions: expiry is
+ * mandatory (enforced in SheriffService.act) and capped — a "temporary"
+   community restriction can never outrun this ceiling. Nothing extends
+ * automatically; a follow-up restriction is a new audited action.
+ */
+export const SHERIFF_MAX_RESTRICTION_DAYS = 30;

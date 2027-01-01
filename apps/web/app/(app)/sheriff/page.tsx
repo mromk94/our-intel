@@ -52,6 +52,10 @@ interface CaseDetail {
     id: string; actionId: string; status: string;
     decisionNote: string | null; decidedAt: string | null; createdAt: string;
   }[];
+  restrictions?: {
+    id: string; kind: string; level: string; startsAt: string; expiresAt: string;
+    revokedAt: string | null; reason: string | null; active: boolean;
+  }[];
 }
 
 interface AppealItem {
@@ -112,12 +116,20 @@ const TARGET_FILTERS = [
 ];
 
 const KINDS = [
-  { value: 'NOTE', label: 'Note — record context on the case' },
-  { value: 'WARNING', label: 'Warning — formal notice to the member' },
-  { value: 'ESCALATION', label: 'Escalation — hand up to staff' },
-  { value: 'CONTENT_REMOVAL', label: 'Content removal' },
-  { value: 'VISIBILITY_RESTRICTION', label: 'Visibility restriction' },
-  { value: 'ACCOUNT_RESTRICTION', label: 'Account restriction' },
+  { value: 'NOTE', label: 'L1 · Note — community guidance on the record' },
+  { value: 'WARNING', label: 'L2 · Warning — formal notice to the member' },
+  { value: 'VISIBILITY_RESTRICTION', label: 'L3 · Visibility restriction on the content' },
+  { value: 'CONTENT_REMOVAL', label: 'L3 · Content removal' },
+  { value: 'ACCOUNT_RESTRICTION', label: 'L4 · Participation restriction — this community only, must expire' },
+  { value: 'ESCALATION', label: 'L5 · Administrative referral to staff' },
+];
+
+const RESTRICTION_KINDS = [
+  { value: 'ALL_WRITE', label: 'All writing — posts, comments, reactions' },
+  { value: 'POST_INTEL', label: 'Posting intel only' },
+  { value: 'COMMENT', label: 'Commenting only' },
+  { value: 'REACT', label: 'Reactions only' },
+  { value: 'MESSAGE', label: 'Messaging only' },
 ];
 
 const STATUS_FILTERS = [
@@ -168,7 +180,7 @@ export default function SheriffCommandPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [actOn, setActOn] = useState<QueueItem['case'] | null>(null);
   const [actCommission, setActCommission] = useState<QueueItem['commission'] | null>(null);
-  const [form, setForm] = useState({ kind: 'NOTE', reason: '' });
+  const [form, setForm] = useState({ kind: 'NOTE', reason: '', restrictionKind: 'ALL_WRITE', restrictDays: '7' });
 
   const [appeals, setAppeals] = useState<AppealItem[] | null>(null);
   const [notices, setNotices] = useState<Notice[] | null>(null);
@@ -252,10 +264,16 @@ export default function SheriffCommandPage() {
     if (!actOn) return;
     const r = await api.post(`/v1/governance/sheriff/cases/${actOn.id}/act`, {
       kind: form.kind, reason: form.reason || undefined,
+      ...(form.kind === 'ACCOUNT_RESTRICTION'
+        ? {
+            restrictionKind: form.restrictionKind,
+            expiresAt: new Date(Date.now() + Number(form.restrictDays || '7') * 86400e3).toISOString(),
+          }
+        : {}),
     });
     if (!r.ok) return toast(r.error ?? 'Action refused', 'error');
     toast('Action recorded — it is in the public oversight ledger', 'success');
-    setActOn(null); setDetail(null); setForm({ kind: 'NOTE', reason: '' });
+    setActOn(null); setDetail(null); setForm({ kind: 'NOTE', reason: '', restrictionKind: 'ALL_WRITE', restrictDays: '7' });
     setQueue(null); loadQueue(); loadOverview();
   };
 
@@ -415,7 +433,7 @@ export default function SheriffCommandPage() {
                   <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                     <Button size="sm" variant="ghost" onClick={() => void openDetail(q.case.id)}>Details</Button>
                     <Button size="sm" variant="secondary" disabled={q.conflict || !['OPEN', 'TRIAGED'].includes(q.case.status)}
-                      onClick={() => { setActOn(q.case); setActCommission(q.commission); setForm({ kind: 'NOTE', reason: '' }); }}>
+                      onClick={() => { setActOn(q.case); setActCommission(q.commission); setForm({ kind: 'NOTE', reason: '', restrictionKind: 'ALL_WRITE', restrictDays: '7' }); }}>
                       Act
                     </Button>
                   </span>
@@ -619,7 +637,7 @@ export default function SheriffCommandPage() {
         footer={detail && !detail.conflict && ['OPEN', 'TRIAGED'].includes(detail.case.status) ? (
           <>
             <Button variant="ghost" onClick={() => setDetail(null)}>Close</Button>
-            <Button onClick={() => { setActOn(detail.case); setActCommission(detail.commission); setDetail(null); setForm({ kind: 'NOTE', reason: '' }); }}>
+            <Button onClick={() => { setActOn(detail.case); setActCommission(detail.commission); setDetail(null); setForm({ kind: 'NOTE', reason: '', restrictionKind: 'ALL_WRITE', restrictDays: '7' }); }}>
               Act on this case
             </Button>
           </>
@@ -676,6 +694,20 @@ export default function SheriffCommandPage() {
                 </div>
               )}
             </div>
+
+            {(detail.restrictions?.length ?? 0) > 0 ? (
+              <div>
+                <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 6 }}>
+                  COMMUNITY RESTRICTIONS
+                </div>
+                {detail.restrictions!.map((r) => (
+                  <div key={r.id} className="oi-meta" style={{ fontSize: 13 }}>
+                    {r.kind} · {r.level.toLowerCase()} · {r.active ? 'active' : r.revokedAt ? 'revoked' : 'expired'}
+                    {' '}· {fmtD(r.startsAt)} → {fmtD(r.expiresAt)}{r.reason ? ` — ${r.reason}` : ''}
+                  </div>
+                ))}
+              </div>
+            ) : null}
 
             {detail.appeals.length > 0 ? (
               <div>
@@ -753,6 +785,28 @@ export default function SheriffCommandPage() {
             options={(actCommission?.isCaretaker ? KINDS.filter((k) => k.value !== 'ACCOUNT_RESTRICTION') : KINDS)
               .map((k) => ({ value: k.value, label: k.label }))}
           />
+          {form.kind === 'ACCOUNT_RESTRICTION' ? (
+            <>
+              <Select
+                value={form.restrictionKind}
+                onChange={(e) => setForm({ ...form, restrictionKind: e.target.value })}
+                options={RESTRICTION_KINDS}
+              />
+              <Select
+                value={form.restrictDays}
+                onChange={(e) => setForm({ ...form, restrictDays: e.target.value })}
+                options={[
+                  { value: '1', label: '1 day' }, { value: '3', label: '3 days' },
+                  { value: '7', label: '7 days' }, { value: '14', label: '14 days' },
+                  { value: '30', label: '30 days — maximum' },
+                ]}
+              />
+              <p className="oi-meta">
+                Applies only inside this commission’s jurisdiction — the member keeps
+                full activity elsewhere. Expiry is mandatory; nothing renews it silently.
+              </p>
+            </>
+          ) : null}
           <textarea
             className="oi-input" placeholder="Reason — shown in the public ledger"
             style={{ minHeight: 80, resize: 'vertical' }}

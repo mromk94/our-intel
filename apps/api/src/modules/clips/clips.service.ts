@@ -105,7 +105,9 @@ export class ClipsService {
     language?: string;
     addressText?: string;
   }) {
-    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL');
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
+      countryId: dto.countryId, adminAreaId: dto.adminAreaId, localityId: dto.localityId,
+    });
 
     if (dto.linkedReportId) {
       const linked = await this.prisma.intelReport.findFirst({

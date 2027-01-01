@@ -432,6 +432,8 @@ model User {
   restrictions       UserRestriction[]      @relation("restricted_user")
   restrictionsSet    UserRestriction[]      @relation("restriction_set_by")
   restrictionsLifted UserRestriction[]      @relation("restriction_lifted_by")
+  communityRestrictions        CommunityRestriction[] @relation("community_restricted_user")
+  communityRestrictionsRevoked CommunityRestriction[] @relation("community_restriction_revoker")
   appeals            Appeal[]               @relation("appellant")
   appealsDecided     Appeal[]               @relation("appeal_decider")
   privilegedAccess   PrivilegedAccessLog[]  @relation("privileged_actor")
@@ -1565,6 +1567,7 @@ model ModerationCase {
 
   reporter User?              @relation("reporter", fields: [reporterId], references: [id], onDelete: SetNull)
   actions  ModerationAction[]
+  communityRestrictions CommunityRestriction[]
 
   @@index([status, priority(sort: Desc), createdAt])
   @@index([targetType, targetId])
@@ -2285,6 +2288,7 @@ model SheriffCommission {
   followUpElection CommunityElection? @relation("caretaker_followup", fields: [followUpElectionId], references: [id], onDelete: SetNull)
   actions     SheriffAction[]
   announcements CommunityAnnouncement[]
+  restrictions CommunityRestriction[]
 
   @@index([userId, status])
   @@index([countryId, adminAreaId, localityId, status])
@@ -2312,6 +2316,41 @@ model SheriffAction {
 
   @@index([commissionId, createdAt])
   @@map("sheriff_actions")
+}
+
+/// Jurisdiction-scoped restriction — the sheriff's Level-4 enforcement
+/// tool. Unlike UserRestriction (platform-wide, staff-tier), this binds
+/// to one commission's node: the write block applies only when the user's
+/// activity lands inside the restricted community's jurisdiction. Expiry
+/// is mandatory — sheriff restrictions can never be indefinite; oversight
+/// reversal / REINSTATEMENT sets revokedAt.
+model CommunityRestriction {
+  id           String            @id @default(uuid()) @db.Uuid
+  userId       String            @map("user_id") @db.Uuid
+  commissionId String            @map("commission_id") @db.Uuid
+  /// The moderation case this restriction was imposed under.
+  caseId       String?           @map("case_id") @db.Uuid
+  level        JurisdictionLevel
+  countryId    String            @map("country_id") @db.Uuid
+  adminAreaId  String?           @map("admin_area_id") @db.Uuid
+  localityId   String?           @map("locality_id") @db.Uuid
+  kind         RestrictionKind
+  startsAt     DateTime          @default(now()) @map("starts_at") @db.Timestamptz
+  /// Mandatory — no indefinite sheriff restrictions.
+  expiresAt    DateTime          @map("expires_at") @db.Timestamptz
+  reason       String?
+  revokedAt    DateTime?         @map("revoked_at") @db.Timestamptz
+  revokedById  String?           @map("revoked_by_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  user       User              @relation("community_restricted_user", fields: [userId], references: [id], onDelete: Cascade)
+  commission SheriffCommission @relation(fields: [commissionId], references: [id])
+  case       ModerationCase?   @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  revokedBy  User?             @relation("community_restriction_revoker", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([countryId])
+  @@map("community_restrictions")
 }
 
 /// A notice issued by a commissioned community Sheriff to their

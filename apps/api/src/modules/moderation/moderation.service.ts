@@ -98,6 +98,20 @@ export class ModerationService {
   async takeAction(moderatorId: string, caseId: string, dto: {
     kind: ModerationActionKind; reason?: string; priority?: number;
     restrictionKind?: RestrictionKind; expiresAt?: string;
+    /**
+     * Sheriff path — when set, ACCOUNT_RESTRICTION writes a
+     * jurisdiction-scoped CommunityRestriction (always expires) against
+     * `userId`, instead of a platform-wide UserRestriction. That power
+     * never reaches sheriffs.
+     */
+    communityRestriction?: {
+      userId: string;
+      commissionId: string;
+      level: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY';
+      countryId: string;
+      adminAreaId?: string | null;
+      localityId?: string | null;
+    };
     /** Machine-enforceable charter provisions the action asserts (e.g. sheriff powers). */
     policyKeys?: string[];
   }, txClient?: Prisma.TransactionClient) {
@@ -156,7 +170,26 @@ export class ModerationService {
           data: { status: 'SUSPENDED' },
         });
       }
-      if (dto.kind === 'ACCOUNT_RESTRICTION' && modCase.targetType === 'USER') {
+      if (dto.kind === 'ACCOUNT_RESTRICTION' && dto.communityRestriction) {
+        if (!dto.expiresAt) {
+          throw new BadRequestException('Community restrictions must carry an expiry');
+        }
+        const scope = dto.communityRestriction;
+        await tx.communityRestriction.create({
+          data: {
+            userId: scope.userId,
+            commissionId: scope.commissionId,
+            caseId,
+            level: scope.level,
+            countryId: scope.countryId,
+            adminAreaId: scope.adminAreaId ?? null,
+            localityId: scope.localityId ?? null,
+            kind: dto.restrictionKind!,
+            reason: dto.reason ?? null,
+            expiresAt: new Date(dto.expiresAt),
+          },
+        });
+      } else if (dto.kind === 'ACCOUNT_RESTRICTION' && modCase.targetType === 'USER') {
         await tx.userRestriction.create({
           data: {
             userId: modCase.targetId,
@@ -171,6 +204,10 @@ export class ModerationService {
         await tx.userRestriction.updateMany({
           where: { userId: modCase.targetId, liftedAt: null },
           data: { liftedAt: new Date(), liftedById: moderatorId },
+        });
+        await tx.communityRestriction.updateMany({
+          where: { userId: modCase.targetId, revokedAt: null },
+          data: { revokedAt: new Date(), revokedById: moderatorId },
         });
         await tx.user.updateMany({
           where: { id: modCase.targetId, status: 'SUSPENDED' },

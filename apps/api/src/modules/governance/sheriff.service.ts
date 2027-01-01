@@ -1,6 +1,6 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException,
-  Injectable, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, HttpException,
+  HttpStatus, Injectable, NotFoundException,
 } from '@nestjs/common';
 import type {
   ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseSource,
@@ -12,7 +12,8 @@ import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { GovernanceService, type SheriffTarget } from './governance.service';
 import { JurisdictionService, type JurisdictionChain, type JurisdictionSnapshot } from './jurisdiction.service';
 import {
-  SHERIFF_ACTION_KINDS, SHERIFF_OVERSIGHT, SHERIFF_REQUIRED_POLICIES,
+  SHERIFF_ACTION_KINDS, SHERIFF_MAX_RESTRICTION_DAYS, SHERIFF_OVERSIGHT,
+  SHERIFF_RATE_LIMIT, SHERIFF_REQUIRED_POLICIES,
   type SheriffActionKind,
 } from './governance.policy';
 
@@ -204,13 +205,24 @@ export class SheriffService {
     }
 
     const actionIds = kase.actions.map((a) => a.id);
-    const appeals = actionIds.length
-      ? await this.prisma.appeal.findMany({
-          where: { actionId: { in: actionIds } },
-          select: { id: true, actionId: true, status: true, decisionNote: true, decidedAt: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-        })
-      : [];
+    const [appeals, restrictions] = await Promise.all([
+      actionIds.length
+        ? this.prisma.appeal.findMany({
+            where: { actionId: { in: actionIds } },
+            select: { id: true, actionId: true, status: true, decisionNote: true, decidedAt: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      // Community restrictions imposed under this case — the Level-4 record.
+      this.prisma.communityRestriction.findMany({
+        where: { caseId },
+        select: {
+          id: true, kind: true, level: true, countryId: true, adminAreaId: true,
+          localityId: true, startsAt: true, expiresAt: true, revokedAt: true, reason: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
 
     return {
       case: {
@@ -221,7 +233,7 @@ export class SheriffService {
       },
       jurisdiction: route.snapshot,
       commission: { id: covering.id, level: covering.level, isCaretaker: covering.isCaretaker },
-      conflict: kase.reporterId === userId,
+      conflict: kase.reporterId === userId && (!kase.source || kase.source === 'REPORT'),
       target: await this.targetPreview(kase.targetType, kase.targetId),
       // Applicable policy is stamped on every action — the charter audit trail.
       actions: kase.actions.map((a) => ({
@@ -234,6 +246,10 @@ export class SheriffService {
       appeals: appeals.map((a) => ({
         id: a.id, actionId: a.actionId, status: a.status,
         decisionNote: a.decisionNote, decidedAt: a.decidedAt, createdAt: a.createdAt,
+      })),
+      restrictions: restrictions.map((r) => ({
+        ...r,
+        active: !r.revokedAt && r.startsAt <= new Date() && r.expiresAt > new Date(),
       })),
     };
   }
@@ -518,6 +534,37 @@ export class SheriffService {
       throw new ForbiddenException('Caretaker commissions cannot issue account restrictions — elected sheriffs only');
     }
 
+    // Mass-enforcement brake — every recorded sheriff action counts
+    // (reversed included: the ledger is history). Tripping the window
+    // refuses the action, audits, and alarms electoral admin.
+    const windowStart = new Date(Date.now() - SHERIFF_RATE_LIMIT.windowMinutes * 60e3);
+    const recentActions = await this.prisma.sheriffAction.count({
+      where: { commissionId: covering.id, createdAt: { gt: windowStart } },
+    });
+    if (recentActions >= SHERIFF_RATE_LIMIT.maxActions) {
+      await this.prisma.auditLog.create({
+        data: {
+          actorId: userId,
+          action: 'governance.rate_limit_exceeded',
+          targetType: 'COMMISSION',
+          targetId: covering.id,
+          metadata: {
+            windowMinutes: SHERIFF_RATE_LIMIT.windowMinutes,
+            count: recentActions, caseId, kind: dto.kind,
+          },
+        },
+      });
+      await this.notifyElectoralAdmins(
+        'Sheriff rate limit tripped',
+        `Commission ${covering.id.slice(0, 8)} recorded ${recentActions} actions in ${SHERIFF_RATE_LIMIT.windowMinutes}m — mass-enforcement brake engaged until the window drains.`,
+        `rate_limit:${covering.id}`,
+      );
+      throw new HttpException(
+        `Commission rate limit — ${recentActions} actions in ${SHERIFF_RATE_LIMIT.windowMinutes}m. Electoral administration has been notified.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     // The invariant matrix applies to the sanctioned user — for content
     // targets that's the author; incidents carry no user to judge.
     const target = await this.caseTarget(kase);
@@ -534,6 +581,25 @@ export class SheriffService {
       }
     }
 
+    // Duration guardrails — a sheriff's restriction is always temporary:
+    // expiry required, capped; nothing auto-extends (a follow-up is a new
+    // audited action, not a silent extension).
+    if (dto.kind === 'ACCOUNT_RESTRICTION') {
+      if (!target) {
+        throw new BadRequestException('ACCOUNT_RESTRICTION needs a case with a targetable account');
+      }
+      if (!dto.expiresAt) {
+        throw new BadRequestException('Community restrictions must expire — expiresAt is required');
+      }
+      const exp = new Date(dto.expiresAt);
+      if (Number.isNaN(exp.getTime()) || exp.getTime() <= Date.now()) {
+        throw new BadRequestException('expiresAt must be a future timestamp');
+      }
+      if (exp.getTime() > Date.now() + SHERIFF_MAX_RESTRICTION_DAYS * 86400e3) {
+        throw new BadRequestException(`Community restrictions cap at ${SHERIFF_MAX_RESTRICTION_DAYS} days`);
+      }
+    }
+
     const { action, link } = await this.prisma.$transaction(async (tx) => {
       const action = await this.moderation.takeAction(userId, caseId, {
         kind: dto.kind as ModerationActionKind,
@@ -542,6 +608,20 @@ export class SheriffService {
         restrictionKind: dto.restrictionKind,
         expiresAt: dto.expiresAt,
         policyKeys: [...SHERIFF_REQUIRED_POLICIES],
+        // The sheriff's Level-4 stays inside the commission's node — a
+        // CommunityRestriction, never a platform-wide UserRestriction.
+        ...(dto.kind === 'ACCOUNT_RESTRICTION' && target
+          ? {
+              communityRestriction: {
+                userId: target.userId,
+                commissionId: covering.id,
+                level: covering.level,
+                countryId: covering.countryId,
+                adminAreaId: covering.adminAreaId,
+                localityId: covering.localityId,
+              },
+            }
+          : {}),
       }, tx);
       const link = await tx.sheriffAction.create({
         data: {
@@ -600,6 +680,12 @@ export class SheriffService {
       await tx.moderationCase.update({
         where: { id: link.caseId },
         data: { status: 'OPEN', resolvedAt: null },
+      });
+      // Lift any community restriction this case imposed — reversal is
+      // symmetric: the scoped sanction dies with the reversed action.
+      await tx.communityRestriction.updateMany({
+        where: { caseId: link.caseId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedById: actor.id },
       });
       const compensating = await this.moderation.takeAction(actor.id, link.caseId, {
         kind: link.action.kind !== 'REINSTATEMENT' && (await this.isUserCase(tx, link.caseId))
@@ -733,6 +819,20 @@ export class SheriffService {
   }
 
   // ---------------------------------------------------------- internals
+
+  /** Electoral-admin alarm — mirrors ElectionsService.notifyElectoralAdmins. */
+  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
+      select: { id: true }, take: 50,
+    });
+    for (const a of admins) {
+      await this.dispatch.notify({
+        userId: a.id, kind: 'GOVERNANCE', title, body,
+        dedupeKey: `${dedupeKey}:${a.id}`,
+      }).catch(() => undefined);
+    }
+  }
 
   /** The account a case's sanctions land on — content targets judge their author. */
   private async caseTarget(kase: ModerationCase): Promise<SheriffTarget | null> {

@@ -42,6 +42,7 @@ function makeSvc(rows: unknown[] = [bcast('0001')], overrides: Record<string, un
       update: jest.fn().mockResolvedValue({}),
     },
     userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
+    communityRestriction: { findMany: jest.fn().mockResolvedValue([]) },
     userProfile: { findUnique: jest.fn().mockResolvedValue({ isVerified: true }) },
     intelReport: { findFirst: jest.fn().mockResolvedValue({ id: 'r1' }) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },

@@ -1231,7 +1231,7 @@ body {
 .oi-page-head {
   min-height: 56px;
   position: sticky;
-  top: 0;
+  top: var(--oi-topbar-offset, 0);
   z-index: var(--oi-z-sticky);
   margin: 0 calc(-1 * var(--oi-page-gutter));
   padding: 10px var(--oi-page-gutter);
@@ -1247,6 +1247,13 @@ body {
 }
 @media (prefers-reduced-transparency: reduce) {
   .oi-page-head { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+/* Mobile — the nav rail is gone; the shell topbar carries the brand and
+   page heads dock beneath it. The page-head's own brand mark is redundant
+   there, so it yields to the topbar. */
+@media (max-width: 1023px) {
+  :root { --oi-topbar-offset: 52px; }
+  .oi-page-head__brand { display: none !important; }
 }
 .oi-feed-actions {
   display: flex; align-items: center; gap: 10px; flex: none;

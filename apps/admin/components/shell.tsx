@@ -9,6 +9,45 @@ import {
 } from '../lib/auth';
 import { Btn, Input } from './ui';
 
+/** Brand mark — same radar glyph as the web app, kept in sync manually. */
+function BrandMark({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false"
+      style={{ display: 'block', flex: 'none' }}>
+      <defs>
+        <linearGradient id="oi-mark-g" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#6D9BFF" />
+          <stop offset="0.55" stopColor="#4F7DF9" />
+          <stop offset="1" stopColor="#7C5CFF" />
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="url(#oi-mark-g)" />
+      <rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="none"
+        stroke="rgba(255,255,255,0.35)" strokeWidth="0.75" />
+      <circle cx="16" cy="16" r="2.6" fill="#fff" />
+      <path d="M16 10.4a5.6 5.6 0 0 1 5.6 5.6" fill="none" stroke="#fff"
+        strokeWidth="2" strokeLinecap="round" opacity="0.72" />
+      <path d="M16 6a10 10 0 0 1 10 10" fill="none" stroke="#fff"
+        strokeWidth="2" strokeLinecap="round" opacity="0.42" />
+    </svg>
+  );
+}
+
+/** Mark + wordmark lockup — matches the public app's brand header. */
+function Brand({ size = 24, sub }: { size?: number; sub?: string }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+      <BrandMark size={size} />
+      <span style={{ minWidth: 0 }}>
+        <span style={{ fontSize: 15.5, fontWeight: 800, letterSpacing: '0.015em', whiteSpace: 'nowrap' }}>
+          Our&nbsp;<span style={{ color: 'var(--oi-accent-primary)' }}>Intel</span>
+        </span>
+        {sub ? <div className="oi-caption oi-text-tertiary" style={{ marginTop: 1 }}>{sub}</div> : null}
+      </span>
+    </span>
+  );
+}
+
 interface NavItem {
   href: string;
   label: string;
@@ -88,36 +127,71 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }
 
   const items = NAV.filter((n) => can(n.roles));
+  const isActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+  const linkStyle = (href: string) => ({
+    padding: '8px 10px', borderRadius: 'var(--oi-radius-md)', fontSize: 13.5,
+    color: isActive(href) ? 'var(--oi-text-on-accent)' : 'var(--oi-text-secondary)',
+    background: isActive(href) ? 'var(--oi-accent-primary)' : 'transparent',
+    textDecoration: 'none', fontWeight: isActive(href) ? 600 : 400, whiteSpace: 'nowrap' as const,
+  });
   return (
-    <div style={{ display: 'flex', minHeight: '100vh' }}>
-      <nav style={{
+    <div style={{ display: 'flex', minHeight: '100vh' }} className="oi-admin-shell">
+      <style>{`
+        .oi-admin-topbar { display: none; }
+        @media (max-width: 860px) {
+          .oi-admin-shell { flex-direction: column; }
+          .oi-admin-rail { display: none !important; }
+          .oi-admin-topbar {
+            display: block; position: sticky; top: 0; z-index: 50;
+            background: var(--oi-bg-secondary);
+            border-bottom: 1px solid var(--oi-border-subtle);
+          }
+          .oi-admin-topnav { display: flex; gap: 4px; overflow-x: auto; padding: 0 12px 10px; scrollbar-width: thin; }
+          .oi-admin-main { padding: 16px 14px !important; }
+        }
+      `}</style>
+
+      {/* Desktop rail */}
+      <nav className="oi-admin-rail" style={{
         width: 218, flexShrink: 0, borderRight: '1px solid var(--oi-border-subtle)',
         padding: '18px 12px', display: 'flex', flexDirection: 'column', gap: 2,
         position: 'sticky', top: 0, height: '100vh', overflowY: 'auto',
         background: 'var(--oi-bg-secondary)',
       }}>
         <div style={{ padding: '4px 10px 16px' }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>Our Intel</div>
-          <div className="oi-caption oi-text-tertiary">Admin console</div>
+          <Link href="/" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <Brand size={26} sub="Admin console" />
+          </Link>
         </div>
-        {items.map((n) => {
-          const active = n.href === '/' ? pathname === '/' : pathname.startsWith(n.href);
-          return (
-            <Link key={n.href} href={n.href} style={{
-              padding: '8px 10px', borderRadius: 'var(--oi-radius-md)', fontSize: 13.5,
-              color: active ? 'var(--oi-text-on-accent)' : 'var(--oi-text-secondary)',
-              background: active ? 'var(--oi-accent-primary)' : 'transparent',
-              textDecoration: 'none', fontWeight: active ? 600 : 400,
-            }}>{n.label}</Link>
-          );
-        })}
+        {items.map((n) => (
+          <Link key={n.href} href={n.href} style={linkStyle(n.href)}>{n.label}</Link>
+        ))}
         <div style={{ marginTop: 'auto', padding: '12px 10px 4px', borderTop: '1px solid var(--oi-border-subtle)' }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>@{me.handle}</div>
           <div className="oi-caption oi-text-tertiary">{me.role}</div>
           <Btn sm kind="ghost" onClick={signOut}>Sign out</Btn>
         </div>
       </nav>
-      <main style={{ flex: 1, padding: '24px 28px', maxWidth: 1200, overflowX: 'hidden' }}>
+
+      {/* Mobile top bar — brand + horizontal nav */}
+      <div className="oi-admin-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px 8px' }}>
+          <Link href="/" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <Brand size={22} sub="Admin console" />
+          </Link>
+          <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="oi-caption oi-text-tertiary">@{me.handle}</span>
+            <Btn sm kind="ghost" onClick={signOut}>Sign out</Btn>
+          </span>
+        </div>
+        <nav className="oi-admin-topnav">
+          {items.map((n) => (
+            <Link key={n.href} href={n.href} style={linkStyle(n.href)}>{n.label}</Link>
+          ))}
+        </nav>
+      </div>
+
+      <main className="oi-admin-main" style={{ flex: 1, padding: '24px 28px', maxWidth: 1200, overflowX: 'hidden' }}>
         {children}
       </main>
     </div>

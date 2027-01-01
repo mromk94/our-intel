@@ -48,3 +48,40 @@ describe('ModerationService — openCase (PROMPT 13 intake)', () => {
     );
   });
 });
+
+describe('ModerationService — community restrictions (PROMPT 14)', () => {
+  it('communityRestriction scope writes a CommunityRestriction, never a UserRestriction', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const prisma: any = {
+      moderationCase: {
+        findUnique: jest.fn().mockResolvedValue(kase({ targetType: 'USER', targetId: 'u-target' })),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      moderationAction: { create: jest.fn().mockResolvedValue({ id: 'act-1' }) },
+      charterVersion: { findFirst: jest.fn().mockResolvedValue({ id: 'cv-1' }) },
+      communityRestriction: { create: jest.fn().mockResolvedValue({ id: 'cr-1' }), updateMany: jest.fn() },
+      userRestriction: { create: jest.fn(), updateMany: jest.fn() },
+      user: { update: jest.fn(), updateMany: jest.fn() },
+      intelReport: { update: jest.fn() },
+      comment: { updateMany: jest.fn() },
+      auditLog: { create: jest.fn() },
+      reputationEvent: { create: jest.fn() },
+    };
+    prisma.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(prisma));
+    const expiresAt = new Date(Date.now() + 7 * 86400e3).toISOString();
+    await svc(prisma).takeAction('sheriff-1', 'case-1', {
+      kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE', expiresAt,
+      communityRestriction: {
+        userId: 'u-target', commissionId: 'comm-1',
+        level: 'LOCALITY', countryId: 'ng', adminAreaId: 'ls', localityId: 'lagos',
+      },
+    });
+    expect(prisma.communityRestriction.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        userId: 'u-target', commissionId: 'comm-1', caseId: 'case-1',
+        level: 'LOCALITY', kind: 'ALL_WRITE',
+      }),
+    }));
+    expect(prisma.userRestriction.create).not.toHaveBeenCalled();
+  });
+});
