@@ -2,6 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException,
   Injectable, NotFoundException,
 } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type {
   CommunityElection, ElectionStatus, JurisdictionLevel, User, UserRole,
@@ -29,6 +30,10 @@ export interface GeoNode {
 export interface EligibilityRules {
   minAccountAgeDays?: number;
   requireVerifiedResidency?: boolean;
+  /** voterRules: the election's administrator may vote in it (default: recused). */
+  allowCreatorVote?: boolean;
+  /** candidateRules: a candidate may vote for themself (default: recused). */
+  allowSelfVote?: boolean;
 }
 
 export interface ScheduleInput extends GeoNode {
@@ -169,8 +174,8 @@ export class ElectionsService {
 
     let viewer: { hasVoted: boolean; candidacyId: string | null } | null = null;
     if (viewerId) {
-      const [ballot, candidacy] = await Promise.all([
-        this.prisma.electionBallot.findFirst({
+      const [participation, candidacy] = await Promise.all([
+        this.prisma.electionParticipation.findFirst({
           where: { electionId: id, voterId: viewerId }, select: { id: true },
         }),
         this.prisma.electionCandidacy.findUnique({
@@ -178,7 +183,7 @@ export class ElectionsService {
           select: { id: true },
         }),
       ]);
-      viewer = { hasVoted: !!ballot, candidacyId: candidacy?.id ?? null };
+      viewer = { hasVoted: !!participation, candidacyId: candidacy?.id ?? null };
     }
 
     return {
@@ -277,32 +282,97 @@ export class ElectionsService {
   }
 
   /**
-   * One ballot per (election, voter) — the DB unique index is the
-   * invariant; P2002 → 409. Voter→choice never leaves the service:
-   * only aggregate counts are read back.
+   * Secure ballot — participation (WHO) and ballot (WHAT) are written in
+   * one transaction but to separate tables; the ballot row has no voter
+   * column. The participation unique index is the one-person-one-ballot
+   * invariant (P2002 → 409 under concurrent attempts).
+   *
+   * The returned `receipt` is a one-time bearer code shown ONCE — only its
+   * SHA-256 lands on the ballot row, so the voter can later verify
+   * inclusion via `verifyReceipt` without any identity link.
    */
   async vote(userId: string, electionId: string, candidacyId: string) {
     const election = await this.mustElection(electionId);
     if (election.status !== 'VOTING') {
       throw new ConflictException('Voting is not open for this election');
     }
+    // Explicit window check — a stale VOTING status must never admit a ballot.
+    const now = Date.now();
+    if (now < election.votingOpenAt.getTime() || now >= election.votingCloseAt.getTime()) {
+      throw new ConflictException('Outside the voting window');
+    }
+    // Candidate impersonation: the selection must be an ACCEPTED candidacy
+    // of THIS election — a foreign or fabricated id never lands.
     const candidacy = await this.prisma.electionCandidacy.findFirst({
       where: { id: candidacyId, electionId, status: 'ACCEPTED' },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
     if (!candidacy) throw new BadRequestException('Not an accepted candidacy in this election');
     await this.assertVoterEligible(userId, election);
+
+    // Recusal — published rules:
+    //  · the administering electoral admin (createdById) does not vote;
+    //  · a candidate does not vote for themself — either is liftable only by
+    //    explicit election policy.
+    const vRules = (election.voterRules ?? {}) as EligibilityRules;
+    const cRules = (election.candidateRules ?? {}) as EligibilityRules;
+    if (election.createdById === userId && !vRules.allowCreatorVote) {
+      throw new ForbiddenException('The administrator of this election is recused from voting');
+    }
+    if (candidacy.userId === userId && !cRules.allowSelfVote) {
+      throw new ForbiddenException('Candidates may not vote for themselves in this election');
+    }
+
+    const receipt = randomBytes(24).toString('base64url');
+    const receiptHash = createHash('sha256').update(receipt).digest('hex');
     try {
-      await this.prisma.electionBallot.create({ data: { electionId, candidacyId, voterId: userId } });
+      await this.prisma.$transaction(async (tx) => {
+        // Participation first — the unique index rejects a duplicate before
+        // any anonymous ballot is written, so a failed vote leaves nothing.
+        await tx.electionParticipation.create({ data: { electionId, voterId: userId } });
+        await tx.electionBallot.create({ data: { electionId, candidacyId, receiptHash } });
+      });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-        throw new ConflictException('Ballot already cast in this election');
+        const target = (e.meta?.target as string[] | undefined) ?? [];
+        if (target.some((t) => t.includes('voter') || t.includes('election_id'))) {
+          throw new ConflictException('Ballot already cast in this election');
+        }
+        // receipt_hash collision — cryptographically negligible; regenerate once.
+        return this.retryReceipt(userId, electionId, candidacyId);
       }
       throw e;
     }
-    // Secret-ballot audit — the action is logged, never the choice.
+    // Secret-ballot audit — participation is logged, never the choice.
     await this.audit(userId, 'governance.ballot_cast', electionId, {});
-    return { cast: true };
+    return { cast: true, receipt };
+  }
+
+  /** Second attempt on a (negligible) receipt-hash collision. */
+  private async retryReceipt(userId: string, electionId: string, candidacyId: string) {
+    const receipt = randomBytes(24).toString('base64url');
+    const receiptHash = createHash('sha256').update(receipt).digest('hex');
+    await this.prisma.electionBallot.create({ data: { electionId, candidacyId, receiptHash } });
+    await this.audit(userId, 'governance.ballot_cast', electionId, {});
+    return { cast: true, receipt };
+  }
+
+  /**
+   * Receipt verification — the holder of a one-time receipt code confirms
+   * their ballot is in the tally set. The code is never stored; only its
+   * SHA-256 is on the ballot row. The endpoint is public: possession of the
+   * code IS the credential, and a guessed code is computationally infeasible.
+   */
+  async verifyReceipt(electionId: string, code: string) {
+    const receiptHash = createHash('sha256').update(code).digest('hex');
+    const ballot = await this.prisma.electionBallot.findUnique({
+      where: { receiptHash },
+      select: { electionId: true, candidacyId: true, createdAt: true },
+    });
+    if (!ballot || ballot.electionId !== electionId) {
+      throw new NotFoundException('No ballot matches that receipt');
+    }
+    return { counted: true, candidacyId: ballot.candidacyId, castAt: ballot.createdAt };
   }
 
   /** Eligible voters may challenge a tally — pauses certification. */
@@ -314,10 +384,10 @@ export class ElectionsService {
     if (election.challengesCloseAt && election.challengesCloseAt <= new Date()) {
       throw new ConflictException('The challenge window for this election has closed');
     }
-    const ballot = await this.prisma.electionBallot.findFirst({
+    const voted = await this.prisma.electionParticipation.findFirst({
       where: { electionId, voterId: userId }, select: { id: true },
     });
-    if (!ballot) throw new ForbiddenException('Only voters in this election may challenge its result');
+    if (!voted) throw new ForbiddenException('Only voters in this election may challenge its result');
     const open = await this.prisma.electionChallenge.findFirst({
       where: { electionId, status: 'OPEN' }, select: { id: true },
     });

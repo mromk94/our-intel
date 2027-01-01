@@ -65,6 +65,11 @@ export default function ElectionDetailPage() {
   const [statement, setStatement] = useState('');
   const [chOpen, setChOpen] = useState(false);
   const [chBody, setChBody] = useState('');
+  const [confirm, setConfirm] = useState<Candidacy | null>(null);
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verified, setVerified] = useState<{ counted: boolean; candidacyId: string } | null>(null);
 
   useEffect(() => setSignedIn(!!getToken()), []);
 
@@ -80,6 +85,25 @@ export default function ElectionDetailPage() {
     if (r.ok) { toast(ok, 'success'); load(); return true; }
     toast(r.error ?? 'Failed', 'error');
     return false;
+  };
+
+  const castBallot = async () => {
+    if (!confirm || !e) return;
+    const r = await api.post<{ cast: boolean; receipt: string }>(
+      `/v1/governance/elections/${e.id}/vote`, { candidacyId: confirm.id });
+    if (!r.ok || !r.data) return toast(r.error ?? 'Ballot rejected', 'error');
+    setReceipt(r.data.receipt);
+    setConfirm(null); setPick(null);
+    toast('Ballot cast', 'success');
+    load();
+  };
+
+  const verifyReceipt = async () => {
+    if (!e || !verifyCode.trim()) return;
+    const r = await api.get<{ counted: boolean; candidacyId: string }>(
+      `/v1/governance/elections/${e.id}/receipt?code=${encodeURIComponent(verifyCode.trim())}`);
+    if (!r.ok) { setVerified(null); return toast(r.error ?? 'No ballot matches that receipt', 'error'); }
+    setVerified(r.data ?? null);
   };
 
   const voting = e?.status === 'VOTING';
@@ -202,12 +226,16 @@ export default function ElectionDetailPage() {
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <Button
                   disabled={!pick}
-                  onClick={async () => {
-                    if (!pick || !e) return;
-                    if (await act(`/v1/governance/elections/${e.id}/vote`, { candidacyId: pick }, 'Ballot cast')) setPick(null);
-                  }}
+                  onClick={() => setConfirm(e.candidacies.find((c) => c.id === pick) ?? null)}
                 >
                   Cast ballot
+                </Button>
+              </div>
+            ) : null}
+            {tallied ? (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button size="sm" variant="ghost" onClick={() => { setVerifyOpen(true); setVerified(null); setVerifyCode(''); }}>
+                  Verify a ballot receipt
                 </Button>
               </div>
             ) : null}
@@ -238,6 +266,64 @@ export default function ElectionDetailPage() {
           style={{ minHeight: 110, resize: 'vertical' }}
           value={statement} onChange={(ev) => setStatement(ev.target.value)}
         />
+      </Modal>
+
+      {/* ---- ballot confirmation ---- */}
+      <Modal
+        open={!!confirm} onClose={() => setConfirm(null)} title="Confirm your ballot"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirm(null)}>Go back</Button>
+            <Button onClick={() => void castBallot()}>Cast my ballot</Button>
+          </>
+        }
+      >
+        <p className="oi-body" style={{ fontSize: 15 }}>
+          You are voting for <strong>@{confirm?.user.handle}</strong>
+          {confirm?.user.profile?.displayName ? ` (${confirm.user.profile.displayName})` : ''}.
+        </p>
+        <p className="oi-meta" style={{ marginTop: 10 }}>
+          This is final — ballots cannot be changed or withdrawn. Your choice is stored
+          anonymously; you will receive a one-time receipt to verify it was counted.
+        </p>
+      </Modal>
+
+      {/* ---- participation receipt (shown once) ---- */}
+      <Modal
+        open={!!receipt} onClose={() => setReceipt(null)} title="Your ballot receipt"
+        footer={<Button onClick={() => setReceipt(null)}>Done</Button>}
+      >
+        <p className="oi-meta" style={{ marginBottom: 10 }}>
+          Your ballot was counted. Save this receipt — it is the only way to verify
+          inclusion later, and it cannot be recovered. Anyone holding it can see the
+          ballot it proves, so keep it private.
+        </p>
+        <code style={{
+          display: 'block', padding: 12, borderRadius: 'var(--oi-radius-md)',
+          background: 'var(--oi-bg-secondary)', fontSize: 13, wordBreak: 'break-all',
+          userSelect: 'all',
+        }}>{receipt}</code>
+      </Modal>
+
+      {/* ---- receipt verification ---- */}
+      <Modal
+        open={verifyOpen} onClose={() => setVerifyOpen(false)} title="Verify a ballot receipt"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setVerifyOpen(false)}>Close</Button>
+            <Button disabled={!verifyCode.trim()} onClick={() => void verifyReceipt()}>Verify</Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <p className="oi-meta">Paste a ballot receipt code to confirm the ballot is in the tally set.</p>
+          <Input placeholder="Receipt code" value={verifyCode} onChange={(ev) => setVerifyCode(ev.target.value)} />
+          {verified ? (
+            <p className="oi-meta" style={{ color: 'var(--oi-success, #2da56f)' }}>
+              Counted — ballot for candidacy {verified.candidacyId.slice(0, 8)}… is in this election's tally.
+            </p>
+          ) : null}
+        </div>
       </Modal>
 
       {/* ---- challenge ---- */}

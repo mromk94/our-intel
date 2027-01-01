@@ -20,6 +20,10 @@ class ChallengeDto {
   @IsString() @MaxLength(2000) body!: string;
 }
 
+class ReceiptQuery {
+  @IsString() code!: string;
+}
+
 class ListQuery {
   @IsOptional() @IsString() countryId?: string;
   @IsOptional() @IsString() adminAreaId?: string;
@@ -67,6 +71,13 @@ export class ElectionsController {
   @ApiOperation({ summary: 'Cast a ballot — one per voter, enforced by DB unique index' })
   vote(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: VoteDto) {
     return this.elections.vote(user.id, id, dto.candidacyId);
+  }
+
+  @Get(':id/receipt')
+  @Public()
+  @ApiOperation({ summary: 'Verify a ballot receipt — possession of the one-time code is the credential' })
+  verifyReceipt(@Param('id') id: string, @Query() q: ReceiptQuery) {
+    return this.elections.verifyReceipt(id, q.code);
   }
 
   @Post(':id/challenge')

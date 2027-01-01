@@ -283,19 +283,38 @@ model ElectionCandidacy {
   @@map("election_candidacies")
 }
 
-/// Secret ballot — the voter link exists for uniqueness + fraud review
-/// but is NEVER exposed in any read API (see §9).
+/// WHO voted — the participation ledger. Unique per (election, voter);
+/// this is the one-person-one-ballot nullifier. Carries NO choice.
+model ElectionParticipation {
+  id         String   @id @default(uuid()) @db.Uuid
+  electionId String   @map("election_id") @db.Uuid
+  voterId    String   @map("voter_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  voter    User              @relation(fields: [voterId], references: [id], onDelete: Cascade)
+
+  @@unique([electionId, voterId])
+  @@map("election_participations")
+}
+
+/// WHAT was cast — the anonymous ballot. There is intentionally NO
+/// voter column: participation and ballot are written in one
+/// transaction but live in separate tables with no shared key.
+/// `receiptHash` is the SHA-256 of a one-time bearer code shown to the
+/// voter once — it lets the voter verify inclusion without any link
+/// to identity (no plaintext receipt is stored).
 model ElectionBallot {
   id          String   @id @default(uuid()) @db.Uuid
   electionId  String   @map("election_id") @db.Uuid
   candidacyId String   @map("candidacy_id") @db.Uuid
-  voterId     String   @map("voter_id") @db.Uuid
+  receiptHash String   @map("receipt_hash") @db.VarChar(64)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   election  CommunityElection  @relation(fields: [electionId], references: [id], onDelete: Cascade)
   candidacy ElectionCandidacy  @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
 
-  @@unique([electionId, voterId])          // one ballot, enforced in DB
+  @@unique([receiptHash])
   @@index([electionId, candidacyId])
   @@map("election_ballots")
 }
@@ -371,8 +390,8 @@ model ElectionChallenge {
 **`GOVERNANCE`** (nominations open, voting open, results certified,
 commission issued/suspended/revoked, sheriff-action warnings).
 
-`User` relations: `candidacies`, `ballotsCast` (not exposed),
-`commissions` (public on profile as the "Sheriff of X" badge),
+`User` relations: `candidacies`, `electionParticipations` (WHO voted —
+not exposed), `commissions` (public on profile as the "Sheriff of X" badge),
 `electionsCreated`, `challengesFiled`.
 
 `ModerationAction` relations: `sheriffAction SheriffAction?`.
@@ -433,9 +452,17 @@ any pre-certification state ──(admin cancel + reason)──▶ CANCELLED
   elections). Staff + diplomats may vote if resident but may not run.
 - **Nomination** — self-nomination + statement; electoral admin may
   `DISQUALIFY` with reason (audited); candidacy `ACCEPTED` by default.
-- **Ballot** — one per (election, voter), DB-unique, cast only during
-  `VOTING`. Ballot read APIs return counts/aggregates only — never a
-  voter→choice mapping.
+- **Ballot** — participation (`WHO`) and ballot (`WHAT`) are split into
+  two tables written in one transaction. `election_participations`
+  unique `(electionId, voterId)` is the nullifier (P2002 → 409, so
+  concurrent double-votes can't pass); `election_ballots` has no voter
+  column at all — no read path or join can produce a voter→choice map.
+  A one-time bearer `receipt` (24B random, base64url) is returned once;
+  only its SHA-256 is stored, powering `GET …/receipt?code=` inclusion
+  verification. Recusal: the election's creator cannot vote
+  (`voterRules.allowCreatorVote` lifts) and candidates cannot self-vote
+  (`candidateRules.allowSelfVote` lifts). Ballot read APIs return
+  counts/aggregates only.
 - **Tally** — on `votingCloseAt` the sweep freezes a `tallySnapshot`
   `{candidacyId: count}` into the election row (tamper evidence) and
   notifies electoral admins.
@@ -527,8 +554,10 @@ active commission (read-only). Mobile follows.
 | Sheriff reaching `@Roles` endpoints | Impossible — sheriffs keep `role=USER`. |
 | Jurisdiction spoofing via client input | Server resolves containment from the target row on every action; client hints ignored. |
 | Sheriff moderating staff/diplomats/self/other sheriffs | `assertSheriffTargetable` — fresh target read at action time, all 7 invariants, 403 otherwise. |
-| Ballot stuffing / sockpuppets | `@@unique(electionId, voterId)`; eligibility (age, status, no ALL_WRITE, jurisdiction residency); `failedAttempts`-style anomaly detection is a phase-2 hook. |
-| Vote privacy | Ballot APIs return aggregates only; voter link is server-side for fraud review, never serialized. |
+| Ballot stuffing / sockpuppets | `@@unique(electionId, voterId)` on `election_participations` — participation first in the tx, so a duplicate aborts before any anonymous ballot lands; eligibility (age, status, no ALL_WRITE, jurisdiction residency); `failedAttempts`-style anomaly detection is a phase-2 hook. |
+| Vote privacy | **Split ledger**: `election_ballots` has no voter column (nothing to leak — not just unserialized); participation rows carry no choice; receipt verification proves inclusion via one-way hash, not identity. Ballot APIs return aggregates only. Caveat (documented, not claimed away): an operator with raw DB access could correlate participation and ballot `createdAt` timestamps for timing attacks, and row-insert order is weakly correlating — this is **server-side anonymity at the application-record layer**, not cryptographic anonymity; a mix-net/encryption scheme remains future work and would need independent assessment before stronger claims. |
+| Receipt forgery / tracking | Receipt is a 24-byte one-time bearer code; only its SHA-256 is stored. `GET …/receipt?code=` returns counted/not-found — no enumeration (unique hash, no list API), no identity attached. |
+| Duplicate-vote race | Participation `create` precedes ballot `create` inside one transaction; the unique index rejects the second inserter (P2002→409) — verified under concurrency in specs. |
 | Election tampering by the certifier | `tallySnapshot` frozen at close; `certify` re-counts and refuses on mismatch; certification + every admin decision audited; challenges pause certification. |
 | Electoral admin self-dealing (running where they officiate) | Recusal rule — electoral admins can't nominate/vote in elections they manage (invariant #3 already blocks candidacy: `role='USER'` required). |
 | Stale commission after expiry/revocation | `isActiveCommission` evaluated fresh per action (`status=ACTIVE AND termEndsAt > now`); sweep backstops expiry transitions. |

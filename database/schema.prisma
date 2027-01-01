@@ -427,7 +427,7 @@ model User {
   electionsCertified     CommunityElection[] @relation("election_certifier")
   candidacies            ElectionCandidacy[] @relation("candidacy_user")
   candidaciesDecided     ElectionCandidacy[] @relation("candidacy_decider")
-  ballotsCast            ElectionBallot[]    @relation("ballot_voter")
+  votesCast              ElectionParticipation[] @relation("election_voter")
   challengesFiled        ElectionChallenge[] @relation("challenge_challenger")
   challengesDecided      ElectionChallenge[] @relation("challenge_decider")
   electionsPublished     CommunityElection[] @relation("election_publisher")
@@ -2131,10 +2131,11 @@ model CommunityElection {
   createdBy   User                @relation("election_creator", fields: [createdById], references: [id])
   certifiedBy User?               @relation("election_certifier", fields: [certifiedById], references: [id], onDelete: SetNull)
   publishedBy User?               @relation("election_publisher", fields: [publishedById], references: [id], onDelete: SetNull)
-  candidacies ElectionCandidacy[]
-  ballots     ElectionBallot[]
-  challenges  ElectionChallenge[]
-  commissions SheriffCommission[]
+  candidacies    ElectionCandidacy[]
+  ballots        ElectionBallot[]
+  participations ElectionParticipation[]
+  challenges     ElectionChallenge[]
+  commissions    SheriffCommission[]
   /// Caretaker commissions this election was scheduled to succeed.
   caretakerSuccessions SheriffCommission[] @relation("caretaker_followup")
 
@@ -2162,20 +2163,39 @@ model ElectionCandidacy {
   @@map("election_candidacies")
 }
 
-/// Secret ballot — the voter link exists for uniqueness + fraud review but
-/// is NEVER exposed in any read API (counts/aggregates only).
+/// Participation record — WHO voted, never WHAT. The (electionId, voterId)
+/// unique index is the one-person-one-ballot invariant. This table is the
+/// ONLY place a voter↔election link exists; the ballot itself is anonymous.
+model ElectionParticipation {
+  id         String   @id @default(uuid()) @db.Uuid
+  electionId String   @map("election_id") @db.Uuid
+  voterId    String   @map("voter_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  election CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  voter    User              @relation("election_voter", fields: [voterId], references: [id])
+
+  @@unique([electionId, voterId])
+  @@index([voterId])
+  @@map("election_participations")
+}
+
+/// Anonymous ballot — WHAT was chosen, never WHO. There is deliberately no
+/// voter column and no FK to any identity table: one-time nullifier
+/// (receiptHash = SHA-256 of a voter-held receipt code) is the only per-ballot
+/// credential, and the code itself is never stored. Privacy boundary:
+/// ballot↔voter cannot be joined in ordinary records; see
+/// docs/GOVERNANCE_ARCHITECTURE.md for the honest guarantee statement.
 model ElectionBallot {
   id          String   @id @default(uuid()) @db.Uuid
   electionId  String   @map("election_id") @db.Uuid
   candidacyId String   @map("candidacy_id") @db.Uuid
-  voterId     String   @map("voter_id") @db.Uuid
+  receiptHash String   @unique @map("receipt_hash")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   election  CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
   candidacy ElectionCandidacy @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
-  voter     User              @relation("ballot_voter", fields: [voterId], references: [id])
 
-  @@unique([electionId, voterId])
   @@index([electionId, candidacyId])
   @@map("election_ballots")
 }
