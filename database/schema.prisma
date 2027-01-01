@@ -484,6 +484,8 @@ model User {
   pointTransactions   IntelPointTransaction[]
   reputationAccount   ReputationAccount?
   reputationRulesSet  ReputationRule[]     @relation("reputation_rule_updated_by")
+  reputationFlags     ReputationFlag[]     @relation("reputation_flag_user")
+  reputationFlagsResolved ReputationFlag[] @relation("reputation_flag_resolver")
 
   @@index([status])
   @@map("users")
@@ -1843,12 +1845,24 @@ enum ContributionStatus {
   VOIDED
 }
 
+/// Lifecycle classification of a contribution — an eligibility gate, not a
+/// price multiplier: rewards are flat per rule; quality decides whether the
+/// contribution earns at all. (v1 names STANDARD/HIGH_QUALITY/DISPUTED stay
+/// valid for rows written before the v2 classification.)
 enum ContributionQuality {
   PENDING
+  /// Confirmed server-side action — the default qualified state.
+  QUALIFIED
+  VALIDATED
+  CORROBORATED
+  CONFIRMED_USEFUL
+  REJECTED
+  /// Award was compensated by a REVERSAL entry (mirrors VOIDED status).
+  REVERSED
+  /// Legacy v1 classifications — kept for pre-v2 rows.
   STANDARD
   HIGH_QUALITY
   DISPUTED
-  REJECTED
 }
 
 enum PointTransactionType {
@@ -1993,6 +2007,52 @@ model ReputationRule {
   updatedBy User? @relation("reputation_rule_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("reputation_rules")
+}
+
+/// Anti-farming signal classes — flags never punish by themselves; they
+/// queue suspicious patterns for human review.
+enum ReputationFlagType {
+  /// Contribution velocity over the configured window.
+  RATE_SPIKE
+  /// A validates B's report while B validates A's — ring signal.
+  RECIPROCAL_VALIDATION
+  /// Same/similar content re-submitted (linked duplicate chain).
+  DUPLICATE_SUBMISSION
+  /// Repeated rewards against one source — streak abuse signal.
+  SOURCE_CAP_TRIP
+  /// Anything else a reviewer or detector wants surfaced.
+  OTHER
+}
+
+enum ReputationFlagStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+/// Suspicious-activity flag — a review queue row, NEVER an automatic
+/// penalty. Doctrine: algorithmic suspicion is surfaced, not punished.
+model ReputationFlag {
+  id            String              @id @default(uuid()) @db.Uuid
+  userId        String              @map("user_id") @db.Uuid
+  flagType      ReputationFlagType  @map("flag_type")
+  status        ReputationFlagStatus @default(OPEN)
+  /// Why it tripped — counts, paired user ids, source refs.
+  details       Json?               @db.JsonB
+  /// One OPEN flag per (user, type, dedupe key) — re-trips update details.
+  dedupeKey     String              @unique @map("dedupe_key")
+  resolvedById  String?             @map("resolved_by_id") @db.Uuid
+  resolvedAt    DateTime?           @map("resolved_at") @db.Timestamptz
+  resolution    String?
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  user       User  @relation("reputation_flag_user", fields: [userId], references: [id], onDelete: Cascade)
+  resolvedBy User? @relation("reputation_flag_resolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([flagType, status])
+  @@map("reputation_flags")
 }
 
 /// Diplomatic access control — per-country policy gating who may reach that

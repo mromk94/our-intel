@@ -463,10 +463,23 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > VERIFIED→FALSE_OR_RETRACTED voids contributions + posts compensating
 > REVERSAL rows). `Badge`/`LeaderboardEntry`/`RecognitionRecord` tables
 > land with their feature prompts, not ahead of them.
+>
+> **P03 shipped** (migration 42 `20270202000000_reputation_rules_flags` —
+> quality lifecycle + `ReputationFlag` review queue). `common/ledger.ts`
+> is now the v2 points engine: flat prices per configurable rule
+> (`reputation_rules` rows override defaults per type/per country,
+> effectivity-windowed, `enabled:false` = off), quality as eligibility
+> gate not multiplier, `maxPerSource`/`dailyLimitPerUser` caps, milestone-
+> once keys, flag-don't-punish signals (rate spike, reciprocal validation,
+> source-cap trips). `RewardsService` is the central facade — rules CRUD,
+> flag resolution and ADMIN_CORRECTION entries are all audited; admin
+> surface at `/admin/reputation/*`. Prompt defaults priced live: 5/15/20/
+> 5/8/3, mission configurable 10–30.
 
 | Prompt | Scope | Depends |
 |---|---|---|
 | **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
+| **03** ✅ | Central points engine + configurable reward rules + anti-farming flags + admin rule/flag/correction surface. | — |
 | **03** | Civic ranks: config catalogue, evaluation, `RecognitionRecord` writes, rank-change outbox → notification | 02 |
 | **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
 | **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |

@@ -18,8 +18,11 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
       create: jest.fn(async ({ data }: any) => ({ ...data, id: 'cc-1', createdAt: new Date() })),
       findUnique: jest.fn(),
       findMany: jest.fn(async () => []),
+      count: jest.fn(async () => 0),
       update: jest.fn(),
     },
+    reputationRule: { findMany: jest.fn(async () => []) },
+    reputationFlag: { upsert: jest.fn() },
     intelPointTransaction: {
       create: jest.fn(async ({ data }: any) => ({ ...data, id: 'pt-1' })),
       findFirst: jest.fn(async () => null),

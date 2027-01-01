@@ -6,7 +6,7 @@ import type {
 } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { recordReputation } from '../../common/reputation';
-import { contributionKey, recordContribution, reverseForSource } from '../../common/ledger';
+import { contributionKey, recordContribution, reverseForSource, signalReciprocalValidation } from '../../common/ledger';
 import { RateLimiter } from '../../common/rate-limit';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { CursorQueryDto } from '../../common/pagination/cursor';
@@ -146,7 +146,10 @@ export class VerificationService {
             sourceType: 'intel_report', sourceId: report.id,
             countryId: report.countryId, adminAreaId: report.adminAreaId,
             localityId: report.localityId,
-            idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', report.id, `decision:${decision.id}`),
+            quality: 'CORROBORATED',
+            // Milestone-once: whichever corroboration arrives first credits
+            // the author; later corroborations dedupe on the source key.
+            idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', report.id),
           });
         } else if (toStatus === 'VERIFIED') {
           await recordReputation(tx, {
@@ -158,8 +161,7 @@ export class VerificationService {
             sourceType: 'intel_report', sourceId: report.id,
             countryId: report.countryId, adminAreaId: report.adminAreaId,
             localityId: report.localityId,
-            // Terminal-state evaluation: a verified report is high quality.
-            quality: 'HIGH_QUALITY',
+            quality: 'VALIDATED',
             idempotencyKey: contributionKey('REPORT_VALIDATED', 'intel_report', report.id),
           });
           if (userId !== report.authorId) {
@@ -167,13 +169,18 @@ export class VerificationService {
               userId, kind: 'VERIFIED_CONTRIBUTION',
               subjectType: 'intel_report', subjectId: report.id,
             });
-            // The verifier's good validation is itself a contribution.
+            // The verifier's good validation is itself a contribution —
+            // never awarded when validator === author (guarded above).
             await recordContribution(tx, {
               userId, contributionType: 'VALIDATION_CONFIRMED',
               sourceType: 'intel_report', sourceId: report.id,
               countryId: report.countryId, adminAreaId: report.adminAreaId,
               localityId: report.localityId,
               idempotencyKey: contributionKey('VALIDATION_CONFIRMED', 'intel_report', report.id, userId),
+            });
+            // Ring signal: author has confirmed the validator's reports too.
+            await signalReciprocalValidation(tx, {
+              validatorId: userId, authorId: report.authorId, reportId: report.id,
             });
           }
         }

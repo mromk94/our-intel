@@ -1,19 +1,25 @@
 /**
- * Civic reputation economy — the evaluated contribution ledger + the
- * append-only point ledger.
+ * Civic reputation economy — the Intel Points engine.
+ *
+ * THE single write funnel: every point movement in the system flows through
+ * this module. Controllers, frontend components and unrelated services never
+ * touch intel_point_transactions / reputation_accounts directly — a grep for
+ * `intelPointTransaction.create` outside this file is the audit check.
  *
  * Doctrine (docs/REPUTATION_ARCHITECTURE.md):
  *  - The ledgers are the source of truth; ReputationAccount is a derived,
  *    rebuildable projection — never authoritative.
- *  - Contributions record *confirmed server-side actions only* — no client
- *    events. Every write is inside the caller's transaction so the action
- *    and its reputation effect commit or roll back together.
- *  - Idempotency keys are deterministic per logical action — replayed
- *    delivery or double-submit can never post twice.
- *  - Nothing is ever deleted: reversals are compensating transactions that
- *    preserve the original award, the reason, the actor and the rule
- *    version.
- *  - Reputation confers NO authority — this module must never touch roles,
+ *  - Contributions record *confirmed server-side actions only* — points are
+ *    never client-submitted values. Every write is inside the caller's
+ *    transaction so the action and its reward commit or roll back together.
+ *  - Rewards are priced by admin-configurable rules (reputation_rules table)
+ *    with code defaults below — rule changes never rewrite history; each row
+ *    stamps the ruleVersion that priced it.
+ *  - Idempotency keys are deterministic per logical milestone — a milestone
+ *    is rewarded once, replayed delivery can never double-post.
+ *  - Nothing is ever deleted: reversals are compensating transactions.
+ *  - Suspicion flags queue for review — algorithms never auto-punish.
+ *  - Reputation confers NO authority — this module never touches roles,
  *    commissions, or moderation permissions.
  */
 import {
@@ -21,42 +27,199 @@ import {
   type ContributionQuality,
   type ContributionType,
   type CivicContribution,
+  type ReputationFlagType,
 } from '@prisma/client';
 
 type Tx = Prisma.TransactionClient;
 
-/** The priced rulebook version stamped on every row it produces. */
-export const POINTS_RULE_VERSION = 'v1';
+// ---------------------------------------------------------------------------
+// Reward rules — the priced rulebook (P03). Defaults = the prompt's initial
+// configuration; reputation_rules rows override per type / per country.
+// ---------------------------------------------------------------------------
 
-/**
- * v1 base-point schedule. Admin-editable later via the reputation_rules
- * table; the version stamps pin historical rows to the rules that priced
- * them so the ledger stays auditable when the schedule changes.
- */
-export const POINTS_RULES: Record<ContributionType, number> = {
-  REPORT_SUBMITTED: 10,
-  REPORT_VALIDATED: 15,
-  REPORT_CORROBORATED: 5,
-  REPORT_CONFIRMED_USEFUL: 8,
-  VALIDATION_CONFIRMED: 4,
-  CORRECTION_ACCEPTED: 6,
-  COMMUNITY_CONTRIBUTION: 3,
-  CIVIC_MISSION_COMPLETED: 25,
-  COMMUNITY_MILESTONE: 40,
+export interface RewardRule {
+  /** Event type this rule prices. */
+  eventType: ContributionType;
+  baseReward: number;
+  /** Hard ceiling per award — base is clamped to it. */
+  maxReward?: number;
+  /** Max awarded contributions of this type per user per UTC day. */
+  dailyLimitPerUser?: number;
+  /** Max awarded contributions of this type credited against one source. */
+  maxPerSource?: number;
+  /** Eligibility gate — required quality classification. */
+  requiredQuality?: ContributionQuality[];
+  /** Rulebook version stamped on priced rows. */
+  version: string;
+  effectiveFrom?: string; // ISO date
+  effectiveTo?: string;   // ISO date
+  enabled: boolean;
+}
+
+/** Prompt's initial reward configuration — the v2 defaults. */
+export const DEFAULT_REWARD_RULES: Record<ContributionType, RewardRule> = {
+  REPORT_SUBMITTED: {
+    eventType: 'REPORT_SUBMITTED', baseReward: 5,
+    version: 'v2', enabled: true,
+  },
+  REPORT_VALIDATED: {
+    eventType: 'REPORT_VALIDATED', baseReward: 15,
+    requiredQuality: ['VALIDATED', 'HIGH_QUALITY'], version: 'v2', enabled: true,
+  },
+  REPORT_CORROBORATED: {
+    eventType: 'REPORT_CORROBORATED', baseReward: 20,
+    maxPerSource: 1, version: 'v2', enabled: true,
+  },
+  REPORT_CONFIRMED_USEFUL: {
+    eventType: 'REPORT_CONFIRMED_USEFUL', baseReward: 8,
+    version: 'v2', enabled: true,
+  },
+  VALIDATION_CONFIRMED: {
+    eventType: 'VALIDATION_CONFIRMED', baseReward: 8,
+    version: 'v2', enabled: true,
+  },
+  CORRECTION_ACCEPTED: {
+    eventType: 'CORRECTION_ACCEPTED', baseReward: 5,
+    version: 'v2', enabled: true,
+  },
+  COMMUNITY_CONTRIBUTION: {
+    eventType: 'COMMUNITY_CONTRIBUTION', baseReward: 3,
+    dailyLimitPerUser: 50, version: 'v2', enabled: true,
+  },
+  CIVIC_MISSION_COMPLETED: {
+    eventType: 'CIVIC_MISSION_COMPLETED', baseReward: 25, maxReward: 30,
+    version: 'v2', enabled: true,
+  },
+  COMMUNITY_MILESTONE: {
+    eventType: 'COMMUNITY_MILESTONE', baseReward: 40,
+    version: 'v2', enabled: true,
+  },
 };
 
+/** Back-compat export — the priced base values by type. */
+export const POINTS_RULES = Object.fromEntries(
+  Object.entries(DEFAULT_REWARD_RULES).map(([k, r]) => [k, r.baseReward]),
+) as Record<ContributionType, number>;
+
+/** Stamped on rows this code prices when no DB rule overrides. */
+export const POINTS_RULE_VERSION = 'v2';
+
 /**
- * Quality evaluation multiplier — PENDING/REJECTED award nothing.
- * Terminal-state aware: a disputed report keeps half its corroboration
- * value; a rejected one earns nothing.
+ * Quality is an ELIGIBILITY gate, not a price multiplier — rewards are flat
+ * per rule. These classifications may award; PENDING/REJECTED/REVERSED/
+ * DISPUTED may not.
  */
-const QUALITY_MULTIPLIER: Record<ContributionQuality, number> = {
-  PENDING: 0,
-  STANDARD: 1,
-  HIGH_QUALITY: 1.5,
-  DISPUTED: 0.5,
-  REJECTED: 0,
-};
+const REWARDED_QUALITY: ReadonlySet<ContributionQuality> = new Set([
+  'QUALIFIED',
+  'VALIDATED',
+  'CORROBORATED',
+  'CONFIRMED_USEFUL',
+  'STANDARD',
+  'HIGH_QUALITY',
+]);
+
+/** reputation_rules key layout: reward:{type} or reward:{type}:{countryId}. */
+export function ruleKeyFor(type: ContributionType, countryId?: string | null): string {
+  return `reward:${type}${countryId ? `:${countryId}` : ''}`;
+}
+
+/**
+ * Resolve the effective rule: country-scoped override → global override →
+ * code default. Expired/not-yet-effective/disabled rules fall through to the
+ * next layer rather than silently mutating history.
+ */
+export async function resolveRewardRule(
+  tx: Tx,
+  type: ContributionType,
+  countryId?: string | null,
+): Promise<RewardRule> {
+  const keys = [ruleKeyFor(type, countryId), ruleKeyFor(type)];
+  const rows = await tx.reputationRule.findMany({ where: { key: { in: keys } } });
+  const now = new Date();
+  // Effectivity windows select WHICH rule applies; `enabled` then gates the
+  // award — a disabled rule is "off", not "fall back to the default".
+  const within = (r: RewardRule | undefined) =>
+    r &&
+    (!r.effectiveFrom || new Date(r.effectiveFrom) <= now) &&
+    (!r.effectiveTo || new Date(r.effectiveTo) > now);
+  const parsed = rows.map((row) => ({ key: row.key, rule: row.value as unknown as RewardRule }));
+  const scoped = parsed.find((p) => p.key === keys[0]);
+  const global = parsed.find((p) => p.key === keys[1]);
+  const base = DEFAULT_REWARD_RULES[type];
+  if (scoped && within(scoped.rule)) return { ...base, ...scoped.rule, eventType: type };
+  if (global && within(global.rule)) return { ...base, ...global.rule, eventType: type };
+  return base;
+}
+
+// ---------------------------------------------------------------------------
+// Anti-farming signals — flags queue for review, never auto-punish.
+// ---------------------------------------------------------------------------
+
+/** Contributions per rolling hour that trip the velocity flag. */
+const RATE_SPIKE_THRESHOLD = 60;
+
+/**
+ * Upsert an OPEN flag — re-trips refresh details rather than stacking rows.
+ * Flagging NEVER blocks or claws back; a human reviews.
+ */
+export async function flagSuspicious(
+  tx: Tx,
+  input: {
+    userId: string;
+    flagType: ReputationFlagType;
+    dedupeKey: string;
+    details?: Prisma.InputJsonValue;
+  },
+) {
+  return tx.reputationFlag.upsert({
+    where: { dedupeKey: input.dedupeKey },
+    create: {
+      userId: input.userId,
+      flagType: input.flagType,
+      dedupeKey: input.dedupeKey,
+      details: input.details,
+    },
+    update: { details: input.details, status: 'OPEN' },
+  });
+}
+
+/**
+ * Reciprocal-validation ring signal — fired when a validator confirms a
+ * report by an author who has previously confirmed the validator's own
+ * reports. Flags the validator for review; neither party is penalized.
+ */
+export async function signalReciprocalValidation(
+  tx: Tx,
+  opts: { validatorId: string; authorId: string; reportId: string },
+) {
+  if (opts.validatorId === opts.authorId) return;
+  const validations = await tx.civicContribution.findMany({
+    where: { userId: opts.authorId, contributionType: 'VALIDATION_CONFIRMED' },
+    select: { sourceId: true },
+    take: 200,
+  });
+  const sourceIds = validations.map((v) => v.sourceId).filter((s): s is string => !!s);
+  if (!sourceIds.length) return;
+  const reciprocal = await tx.intelReport.findFirst({
+    where: { id: { in: sourceIds }, authorId: opts.validatorId },
+    select: { id: true },
+  });
+  if (!reciprocal) return;
+  await flagSuspicious(tx, {
+    userId: opts.validatorId,
+    flagType: 'RECIPROCAL_VALIDATION',
+    dedupeKey: `recip:${opts.validatorId}:${opts.authorId}`,
+    details: {
+      counterparty: opts.authorId,
+      authorValidatedReport: reciprocal.id,
+      validatorConfirmedReport: opts.reportId,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Contribution write path
+// ---------------------------------------------------------------------------
 
 /** Account counters updated per contribution type. */
 const COUNTER_FOR: Partial<Record<ContributionType, string>> = {
@@ -66,7 +229,7 @@ const COUNTER_FOR: Partial<Record<ContributionType, string>> = {
   CORRECTION_ACCEPTED: 'acceptedCorrections',
 };
 
-/** Deterministic delivery guard — the same logical action can never post twice. */
+/** Deterministic milestone guard — the same logical reward posts once. */
 export function contributionKey(
   type: ContributionType,
   sourceType: string,
@@ -85,7 +248,7 @@ export interface RecordContributionInput {
   countryId?: string | null;
   adminAreaId?: string | null;
   localityId?: string | null;
-  /** Defaults to STANDARD; evaluation prompts classify upward/downward. */
+  /** Defaults to QUALIFIED; downstream evaluation classifies further. */
   quality?: ContributionQuality;
   idempotencyKey: string;
   metadata?: Prisma.InputJsonValue;
@@ -93,16 +256,74 @@ export interface RecordContributionInput {
 
 /**
  * Record + price a confirmed contribution inside the caller's transaction.
- * Idempotent: a replayed idempotencyKey returns the existing row without
- * awarding again — the unique constraint is the delivery guard.
+ *
+ * Evaluation order: resolve rule → quality gate → effectivity →
+ * per-source cap → per-user daily cap → award = min(base, maxReward).
+ * A capped/unqualified action still lands a ledger row with awarded 0 —
+ * the ledger records what happened; the rule decides what it earns.
+ * Idempotent: a replayed idempotencyKey returns the existing row.
  */
 export async function recordContribution(
   tx: Tx,
   input: RecordContributionInput,
 ): Promise<{ contribution: CivicContribution; awarded: boolean }> {
-  const quality = input.quality ?? 'STANDARD';
-  const basePoints = POINTS_RULES[input.contributionType];
-  const awardedPoints = Math.round(basePoints * QUALITY_MULTIPLIER[quality]);
+  const quality = input.quality ?? 'QUALIFIED';
+  const rule = await resolveRewardRule(tx, input.contributionType, input.countryId);
+  let awardedPoints = 0;
+  let capNote: string | undefined;
+
+  const qualityOk =
+    REWARDED_QUALITY.has(quality) &&
+    (!rule.requiredQuality || rule.requiredQuality.includes(quality));
+  if (rule.enabled !== false && qualityOk) {
+    awardedPoints = Math.min(rule.baseReward, rule.maxReward ?? rule.baseReward);
+    if (input.sourceId && rule.maxPerSource) {
+      const onSource = await tx.civicContribution.count({
+        where: {
+          sourceType: input.sourceType,
+          sourceId: input.sourceId,
+          contributionType: input.contributionType,
+          status: 'EVALUATED',
+          awardedPoints: { gt: 0 },
+        },
+      });
+      if (onSource >= rule.maxPerSource) {
+        awardedPoints = 0;
+        capNote = 'source_cap';
+        await flagSuspicious(tx, {
+          userId: input.userId,
+          flagType: 'SOURCE_CAP_TRIP',
+          dedupeKey: `srccap:${input.userId}:${input.sourceType}:${input.sourceId}`,
+          details: { contributionType: input.contributionType, sourceType: input.sourceType, sourceId: input.sourceId },
+        });
+      }
+    }
+    if (awardedPoints > 0 && rule.dailyLimitPerUser) {
+      const dayStart = new Date();
+      dayStart.setUTCHours(0, 0, 0, 0);
+      const today = await tx.civicContribution.count({
+        where: {
+          userId: input.userId,
+          contributionType: input.contributionType,
+          awardedPoints: { gt: 0 },
+          createdAt: { gte: dayStart },
+        },
+      });
+      if (today >= rule.dailyLimitPerUser) {
+        awardedPoints = 0;
+        capNote = 'daily_cap';
+      }
+    }
+  }
+
+  const metaObj: Record<string, unknown> = {
+    ...(typeof input.metadata === 'object' && input.metadata !== null ? input.metadata : {}),
+    ...(capNote ? { capNote } : {}),
+  };
+  const metadata = Object.keys(metaObj).length
+    ? (metaObj as Prisma.InputJsonValue)
+    : undefined;
+
   try {
     const contribution = await tx.civicContribution.create({
       data: {
@@ -115,11 +336,11 @@ export async function recordContribution(
         localityId: input.localityId ?? null,
         status: 'EVALUATED',
         quality,
-        basePoints,
+        basePoints: rule.baseReward,
         awardedPoints,
-        ruleVersion: POINTS_RULE_VERSION,
+        ruleVersion: rule.version,
         idempotencyKey: input.idempotencyKey,
-        metadata: input.metadata,
+        metadata,
         evaluatedAt: new Date(),
       },
     });
@@ -136,7 +357,8 @@ export async function recordContribution(
     await ensureAccount(tx, input.userId);
     await bumpCounter(tx, input.userId, input.contributionType, 1);
     await touchStreak(tx, input.userId, contribution.createdAt);
-    return { contribution, awarded: true };
+    await checkRateSpike(tx, input.userId);
+    return { contribution, awarded: awardedPoints !== 0 };
   } catch (e) {
     if ((e as Prisma.PrismaClientKnownRequestError).code === 'P2002') {
       const existing = await tx.civicContribution.findUnique({
@@ -147,6 +369,26 @@ export async function recordContribution(
     throw e;
   }
 }
+
+/** Velocity signal — contributions in the last hour over threshold → flag. */
+async function checkRateSpike(tx: Tx, userId: string) {
+  const since = new Date(Date.now() - 3_600_000);
+  const recent = await tx.civicContribution.count({
+    where: { userId, createdAt: { gte: since } },
+  });
+  if (recent >= RATE_SPIKE_THRESHOLD) {
+    await flagSuspicious(tx, {
+      userId,
+      flagType: 'RATE_SPIKE',
+      dedupeKey: `ratespike:${userId}:${since.toISOString().slice(0, 13)}`,
+      details: { contributionsLastHour: recent, threshold: RATE_SPIKE_THRESHOLD },
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Point ledger
+// ---------------------------------------------------------------------------
 
 export interface PostTransactionInput {
   userId: string;
@@ -221,7 +463,7 @@ export async function reverseForSource(
     });
     await tx.civicContribution.update({
       where: { id: c.id },
-      data: { status: 'VOIDED' },
+      data: { status: 'VOIDED', quality: 'REVERSED' },
     });
     await bumpCounter(tx, c.userId, c.contributionType, -1);
     if (c.awardedPoints !== 0) {
@@ -240,6 +482,10 @@ export async function reverseForSource(
   }
   return reversed;
 }
+
+// ---------------------------------------------------------------------------
+// Account projection internals
+// ---------------------------------------------------------------------------
 
 /** Materialized projection upsert — exists before any movement lands. */
 async function ensureAccount(tx: Tx, userId: string) {

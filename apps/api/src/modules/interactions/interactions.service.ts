@@ -329,16 +329,17 @@ export class InteractionsService {
       subjectId: reportId,
       note: 'repost',
     });
-    // Corroboration credit is keyed per corroborator — each distinct repost
-    // is one credit to the author; un-repost + re-repost replays the same
-    // key and never double-posts.
+    // Corroboration is a once-per-report milestone (rule: maxPerSource 1 +
+    // a source-scoped idempotency key) — the first independent corroboration
+    // credits the author; later reposts are ledger-no-ops.
     await recordContribution(this.prisma, {
       userId: report.authorId ?? user.id,
       contributionType: 'REPORT_CORROBORATED',
       sourceType: 'intel_report', sourceId: reportId,
       countryId: report.countryId, adminAreaId: report.adminAreaId,
       localityId: report.localityId,
-      idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', reportId, `repost:${user.id}`),
+      quality: 'CORROBORATED',
+      idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', reportId),
       metadata: { via: 'repost', corroboratorId: user.id },
     });
     await this.prisma.outboxEvent.create({

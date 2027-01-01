@@ -33,8 +33,11 @@ describe('VerificationService', () => {
       create: jest.fn(async ({ data }: any) => ({ ...data, id: 'cc-1', createdAt: new Date() })),
       findUnique: jest.fn(),
       findMany: jest.fn(async () => []),
+      count: jest.fn(async () => 0),
       update: jest.fn(),
     },
+    reputationRule: { findMany: jest.fn(async () => []) },
+    reputationFlag: { upsert: jest.fn() },
     intelPointTransaction: {
       create: jest.fn(async ({ data }: any) => ({ ...data, id: 'pt-1' })),
       findFirst: jest.fn(async () => null),
@@ -165,6 +168,33 @@ describe('VerificationService', () => {
       BadRequestException,
     );
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('VERIFIED prices author + validator rewards — but never self-validation', async () => {
+    const tx = txMock();
+    prisma.$transaction.mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx));
+
+    // Validator ≠ author: both rewards land.
+    await service.decide('mod1', 'r1', 'VERIFIED', 'verified');
+    const types = tx.civicContribution.create.mock.calls.map(
+      (c: any) => `${c[0].data.contributionType}@${c[0].data.userId}`,
+    );
+    expect(types).toContain('REPORT_VALIDATED@author-1');
+    expect(types).toContain('VALIDATION_CONFIRMED@mod1');
+    // The validator reward is priced by the confirmed-accurate rule (8 IP).
+    const validator = tx.civicContribution.create.mock.calls.find(
+      (c: any) => c[0].data.contributionType === 'VALIDATION_CONFIRMED',
+    );
+    expect(validator![0].data.basePoints).toBe(8);
+
+    // Self-validation: author validates their own report → no VALIDATION_CONFIRMED.
+    tx.civicContribution.create.mockClear();
+    await service.decide('author-1', 'r1', 'VERIFIED', 'self');
+    const selfTypes = tx.civicContribution.create.mock.calls.map(
+      (c: any) => c[0].data.contributionType,
+    );
+    expect(selfTypes).toContain('REPORT_VALIDATED');
+    expect(selfTypes).not.toContain('VALIDATION_CONFIRMED');
   });
 
   it('explain returns plain-language reasons — never just a bare status', async () => {

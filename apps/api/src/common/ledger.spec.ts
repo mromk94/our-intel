@@ -10,6 +10,8 @@ import {
   postTransaction,
   recordContribution,
   reverseForSource,
+  signalReciprocalValidation,
+  DEFAULT_REWARD_RULES,
   POINTS_RULE_VERSION,
   POINTS_RULES,
 } from './ledger';
@@ -56,12 +58,31 @@ function makeTx() {
           (c) =>
             (!where.sourceType || c.sourceType === where.sourceType) &&
             (!where.sourceId || c.sourceId === where.sourceId) &&
+            (!where.userId || c.userId === where.userId) &&
+            (!where.contributionType || c.contributionType === where.contributionType) &&
             (!where.status || c.status === where.status),
         )),
+      count: jest.fn(async ({ where }: any = {}) =>
+        contributions.filter(
+          (c) =>
+            (!where?.sourceType || c.sourceType === where.sourceType) &&
+            (!where?.sourceId || c.sourceId === where.sourceId) &&
+            (!where?.userId || c.userId === where.userId) &&
+            (!where?.contributionType || c.contributionType === where.contributionType) &&
+            (!where?.status || c.status === where.status) &&
+            (!where?.awardedPoints?.gt || c.awardedPoints > where.awardedPoints.gt) &&
+            (!where?.createdAt?.gte || c.createdAt >= where.createdAt.gte),
+        ).length),
       update: jest.fn(async ({ where, data }: any) =>
         applyIncrements(contributions.find((c) => c.id === where.id), data)),
-      count: () => contributions.length,
       rows: contributions,
+    },
+    reputationRule: { findMany: jest.fn(async () => []) },
+    reputationFlag: {
+      upsert: jest.fn(async ({ where, create }: any) => ({ ...create, id: `flag-${where.dedupeKey}` })),
+    },
+    intelReport: {
+      findFirst: jest.fn(async () => null),
     },
     intelPointTransaction: {
       create: jest.fn(async ({ data }: any) => {
@@ -117,7 +138,7 @@ describe('civic reputation ledger', () => {
     });
     expect(awarded).toBe(true);
     expect(contribution.status).toBe('EVALUATED');
-    expect(contribution.quality).toBe('STANDARD');
+    expect(contribution.quality).toBe('QUALIFIED');
     expect(contribution.basePoints).toBe(POINTS_RULES.REPORT_SUBMITTED);
     expect(contribution.awardedPoints).toBe(POINTS_RULES.REPORT_SUBMITTED);
     expect(contribution.ruleVersion).toBe(POINTS_RULE_VERSION);
@@ -198,10 +219,10 @@ describe('civic reputation ledger', () => {
     const { contribution } = await recordContribution(tx, {
       userId: 'u-1', contributionType: 'REPORT_VALIDATED',
       sourceType: 'intel_report', sourceId: 'r-1',
-      quality: 'HIGH_QUALITY',
+      quality: 'VALIDATED',
       idempotencyKey: contributionKey('REPORT_VALIDATED', 'intel_report', 'r-1'),
     });
-    const expected = Math.round(POINTS_RULES.REPORT_VALIDATED * 1.5);
+    const expected = POINTS_RULES.REPORT_VALIDATED; // flat rule price — 15 IP
     expect(contribution.awardedPoints).toBe(expected);
     const earned = tx.intelPointTransaction.rows[0];
 
@@ -211,9 +232,10 @@ describe('civic reputation ledger', () => {
     });
     expect(reversed).toBe(1);
 
-    // The contribution row survives — VOIDED, not deleted.
+    // The contribution row survives — VOIDED + REVERSED, not deleted.
     const row = tx.civicContribution.rows[0];
     expect(row.status).toBe('VOIDED');
+    expect(row.quality).toBe('REVERSED');
     expect(row.awardedPoints).toBe(expected); // original award preserved
 
     // Compensating entry negates, references the original, names the actor.
@@ -306,5 +328,189 @@ describe('civic reputation ledger', () => {
     });
     const sum = tx.intelPointTransaction.rows.reduce((n: number, t: any) => n + t.amount, 0);
     expect(tx.reputationAccount.get('u-1').availablePoints).toBe(sum);
+  });
+});
+
+describe('reward rules (P03)', () => {
+  const record = (tx: any, over: any = {}) =>
+    recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_SUBMITTED',
+      sourceType: 'intel_report', sourceId: `r-${Math.random()}`,
+      idempotencyKey: `k:${Math.random()}`,
+      ...over,
+    });
+
+  it('prompt defaults price each pathway', () => {
+    expect(POINTS_RULES.REPORT_SUBMITTED).toBe(5);
+    expect(POINTS_RULES.REPORT_VALIDATED).toBe(15);
+    expect(POINTS_RULES.REPORT_CORROBORATED).toBe(20);
+    expect(POINTS_RULES.CORRECTION_ACCEPTED).toBe(5);
+    expect(POINTS_RULES.VALIDATION_CONFIRMED).toBe(8);
+    expect(POINTS_RULES.COMMUNITY_CONTRIBUTION).toBe(3);
+    // Mission is configurable within the 10–30 band.
+    expect(DEFAULT_REWARD_RULES.CIVIC_MISSION_COMPLETED.maxReward).toBe(30);
+  });
+
+  it('DB rule override reprices new rows only — history untouched', async () => {
+    const tx = makeTx();
+    tx.reputationRule.findMany.mockResolvedValueOnce([
+      { key: 'reward:REPORT_SUBMITTED', value: { baseReward: 12, version: 'v2.1', enabled: true } },
+    ]);
+    const { contribution } = await record(tx);
+    expect(contribution.awardedPoints).toBe(12);
+    expect(contribution.ruleVersion).toBe('v2.1');
+  });
+
+  it('country-scoped override beats the global rule', async () => {
+    const tx = makeTx();
+    tx.reputationRule.findMany.mockResolvedValueOnce([
+      { key: 'reward:REPORT_SUBMITTED', value: { baseReward: 12, enabled: true } },
+      { key: 'reward:REPORT_SUBMITTED:country-1', value: { baseReward: 7, version: 'v2.1', enabled: true } },
+    ]);
+    const { contribution } = await record(tx, { countryId: 'country-1' });
+    expect(contribution.awardedPoints).toBe(7);
+  });
+
+  it('a disabled rule records the action but awards nothing', async () => {
+    const tx = makeTx();
+    tx.reputationRule.findMany.mockResolvedValueOnce([
+      { key: 'reward:REPORT_SUBMITTED', value: { enabled: false } },
+    ]);
+    const { contribution } = await record(tx);
+    expect(contribution.awardedPoints).toBe(0);
+    expect(tx.intelPointTransaction.rows).toHaveLength(0);
+  });
+
+  it('an expired rule falls back to the default', async () => {
+    const tx = makeTx();
+    tx.reputationRule.findMany.mockResolvedValueOnce([
+      {
+        key: 'reward:REPORT_SUBMITTED',
+        value: { baseReward: 99, enabled: true, effectiveTo: '2020-01-01T00:00:00Z' },
+      },
+    ]);
+    const { contribution } = await record(tx);
+    expect(contribution.awardedPoints).toBe(POINTS_RULES.REPORT_SUBMITTED);
+  });
+
+  it('requiredQuality gates eligibility — QUALIFIED does not satisfy VALIDATED', async () => {
+    const tx = makeTx();
+    const { contribution } = await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_VALIDATED',
+      sourceType: 'intel_report', sourceId: 'r-1',
+      quality: 'QUALIFIED', // not VALIDATED → rule requires VALIDATED
+      idempotencyKey: 'k1',
+    });
+    expect(contribution.awardedPoints).toBe(0);
+  });
+
+  it('per-source cap stops repeat rewards on one report + flags review', async () => {
+    const tx = makeTx();
+    // REPORT_CORROBORATED has maxPerSource: 1 — first award lands…
+    const first = await recordContribution(tx, {
+      userId: 'author', contributionType: 'REPORT_CORROBORATED',
+      sourceType: 'intel_report', sourceId: 'r-1', quality: 'CORROBORATED',
+      idempotencyKey: 'k1',
+    });
+    expect(first.contribution.awardedPoints).toBe(20);
+    // …but with a DIFFERENT key a second corroboration trip hits the cap.
+    const second = await recordContribution(tx, {
+      userId: 'author', contributionType: 'REPORT_CORROBORATED',
+      sourceType: 'intel_report', sourceId: 'r-1', quality: 'CORROBORATED',
+      idempotencyKey: 'k2-different-key',
+    });
+    expect(second.contribution.awardedPoints).toBe(0);
+    expect((second.contribution.metadata as any).capNote).toBe('source_cap');
+    expect(tx.reputationFlag.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ flagType: 'SOURCE_CAP_TRIP' }) }),
+    );
+  });
+
+  it('daily limit awards nothing past the cap — row still recorded', async () => {
+    const tx = makeTx();
+    // Seed 50 COMMUNITY_CONTRIBUTION awards today (the daily cap).
+    for (let i = 0; i < 50; i++) {
+      tx.civicContribution.rows.push({
+        id: `seed-${i}`, userId: 'u-1', contributionType: 'COMMUNITY_CONTRIBUTION',
+        sourceType: 'intel_evidence', sourceId: `e-${i}`, status: 'EVALUATED',
+        awardedPoints: 3, createdAt: new Date(),
+      });
+    }
+    const { contribution } = await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'COMMUNITY_CONTRIBUTION',
+      sourceType: 'intel_evidence', sourceId: 'e-over',
+      idempotencyKey: 'k-over',
+    });
+    expect(contribution.awardedPoints).toBe(0);
+    expect((contribution.metadata as any).capNote).toBe('daily_cap');
+    // The action itself still counted.
+    expect(tx.reputationAccount.get('u-1')).toBeDefined();
+  });
+
+  it('same-milestone replay never double-awards', async () => {
+    const tx = makeTx();
+    const key = contributionKey('REPORT_CORROBORATED', 'intel_report', 'r-1');
+    await recordContribution(tx, {
+      userId: 'author', contributionType: 'REPORT_CORROBORATED',
+      sourceType: 'intel_report', sourceId: 'r-1', quality: 'CORROBORATED',
+      idempotencyKey: key,
+    });
+    const replay = await recordContribution(tx, {
+      userId: 'author', contributionType: 'REPORT_CORROBORATED',
+      sourceType: 'intel_report', sourceId: 'r-1', quality: 'CORROBORATED',
+      idempotencyKey: key,
+    });
+    expect(replay.awarded).toBe(false);
+    expect(tx.reputationAccount.get('author').availablePoints).toBe(20);
+  });
+
+  it('rate-spike flags review without blocking the award', async () => {
+    const tx = makeTx();
+    for (let i = 0; i < 60; i++) {
+      tx.civicContribution.rows.push({
+        id: `sp-${i}`, userId: 'u-1', contributionType: 'COMMUNITY_CONTRIBUTION',
+        sourceType: 'x', sourceId: `x-${i}`, status: 'EVALUATED',
+        awardedPoints: 3, createdAt: new Date(),
+      });
+    }
+    const { contribution } = await recordContribution(tx, {
+      userId: 'u-1', contributionType: 'REPORT_SUBMITTED',
+      sourceType: 'intel_report', sourceId: 'r-spike',
+      idempotencyKey: 'k-spike',
+    });
+    // Awarded normally — the flag is a review signal, not a penalty.
+    expect(contribution.awardedPoints).toBe(5);
+    expect(tx.reputationFlag.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ flagType: 'RATE_SPIKE' }) }),
+    );
+  });
+
+  it('reciprocal validation flags the pair for review', async () => {
+    const tx = makeTx();
+    // author 'u-author' previously validated a report by 'u-validator'.
+    tx.civicContribution.rows.push({
+      id: 'cc-v', userId: 'u-author', contributionType: 'VALIDATION_CONFIRMED',
+      sourceType: 'intel_report', sourceId: 'r-by-validator', status: 'EVALUATED',
+      awardedPoints: 8, createdAt: new Date(),
+    });
+    tx.intelReport.findFirst.mockResolvedValueOnce({ id: 'r-by-validator' });
+    await signalReciprocalValidation(tx, {
+      validatorId: 'u-validator', authorId: 'u-author', reportId: 'r-now',
+    });
+    expect(tx.reputationFlag.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          flagType: 'RECIPROCAL_VALIDATION', userId: 'u-validator',
+        }),
+      }),
+    );
+  });
+
+  it('self-validation never triggers the reciprocal signal', async () => {
+    const tx = makeTx();
+    await signalReciprocalValidation(tx, {
+      validatorId: 'u-1', authorId: 'u-1', reportId: 'r-1',
+    });
+    expect(tx.reputationFlag.upsert).not.toHaveBeenCalled();
   });
 });
