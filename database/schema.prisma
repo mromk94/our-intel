@@ -464,6 +464,10 @@ model User {
   commissionsSuspended   SheriffCommission[] @relation("commission_suspender")
   sheriffActionsReversed SheriffAction[]     @relation("sheriff_action_reverser")
   announcementsAuthored  CommunityAnnouncement[] @relation("announcement_author")
+  recallPetitionsInitiated RecallPetition[]  @relation("petition_initiator")
+  recallSignatures         RecallSignature[] @relation("petition_signer")
+  complaintsFiled          SheriffComplaint[] @relation("complaint_filer")
+  complaintsReviewed       SheriffComplaint[] @relation("complaint_reviewer")
 
   // Civic Charter — authorship + amendment workflow.
   charterVersionsAuthorized CharterVersion[]   @relation("charter_authorizer")
@@ -2118,6 +2122,55 @@ enum CharterStatus {
   SUPERSEDED
 }
 
+/// Election kind — REGULAR mints commissions; RECALL removes one.
+enum ElectionKind {
+  REGULAR
+  RECALL
+}
+
+/// The two ballot choices in a recall election (confidential, anonymous).
+enum RecallChoice {
+  RECALL
+  RETAIN
+}
+
+enum RecallPetitionStatus {
+  /// Gathering signatures.
+  COLLECTING
+  /// Threshold met — a recall election has been scheduled.
+  QUALIFIED
+  /// Signature window closed below threshold.
+  LAPSED
+  /// The recall election ran and was certified.
+  COMPLETED
+}
+
+/// Published grounds for a sheriff complaint.
+enum SheriffComplaintCategory {
+  ABUSE_OF_AUTHORITY
+  SELECTIVE_MODERATION
+  RETALIATION
+  HARASSMENT
+  CORRUPTION
+  CONFLICT_OF_INTEREST
+  PRIVACY_VIOLATION
+  ELECTION_MISCONDUCT
+  REPEATED_UNJUSTIFIED_ENFORCEMENT
+}
+
+enum ComplaintStatus {
+  FILED
+  UNDER_REVIEW
+  /// Independent reviewer opened the accused's response channel.
+  AWAITING_RESPONSE
+  /// Complaint found — misconduct confirmed.
+  SUBSTANTIATED
+  /// Complaint rejected on review.
+  DISMISSED
+  /// Escalated to platform-tier handling.
+  ESCALATED
+}
+
 enum AmendmentStatus {
   PROPOSED
   APPROVED
@@ -2173,6 +2226,11 @@ model CommunityElection {
   /// Draft → published: the sweep only advances published elections.
   publishedAt        DateTime?            @map("published_at") @db.Timestamptz
   publishedById      String?              @map("published_by_id") @db.Uuid
+  /// REGULAR elections mint commissions; RECALL elections remove one —
+  /// scheduled only by a qualified RecallPetition, never by an admin.
+  kind               ElectionKind         @default(REGULAR)
+  /// The recall petition that qualified this election (RECALL kind only).
+  recallPetitionId   String?              @unique @map("recall_petition_id") @db.Uuid
   createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz
 
   country     Country             @relation(fields: [countryId], references: [id])
@@ -2188,6 +2246,7 @@ model CommunityElection {
   commissions    SheriffCommission[]
   /// Caretaker commissions this election was scheduled to succeed.
   caretakerSuccessions SheriffCommission[] @relation("caretaker_followup")
+  recallPetition RecallPetition? @relation(fields: [recallPetitionId], references: [id], onDelete: SetNull)
 
   @@index([status, votingCloseAt])
   @@index([countryId, adminAreaId, localityId])
@@ -2239,15 +2298,113 @@ model ElectionParticipation {
 model ElectionBallot {
   id          String   @id @default(uuid()) @db.Uuid
   electionId  String   @map("election_id") @db.Uuid
-  candidacyId String   @map("candidacy_id") @db.Uuid
+  /// Regular elections: the chosen candidacy. Recall elections leave this
+  /// null and carry recallChoice instead — exactly one is set per ballot.
+  candidacyId String?  @map("candidacy_id") @db.Uuid
+  /// Recall elections only: the confidential recall/retain choice.
+  recallChoice RecallChoice? @map("recall_choice")
   receiptHash String   @unique @map("receipt_hash")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   election  CommunityElection @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  candidacy ElectionCandidacy @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
+  candidacy ElectionCandidacy? @relation(fields: [candidacyId], references: [id], onDelete: Cascade)
 
   @@index([electionId, candidacyId])
   @@map("election_ballots")
+}
+
+/// Community recall petition — the gate before a recall election. An
+/// eligible member opens it against an ACTIVE non-caretaker commission;
+/// signatures are validated per-signer against election voter rules; on
+/// threshold the service schedules the RECALL election itself (admins
+/// cannot schedule recall elections directly).
+model RecallPetition {
+  id            String               @id @default(uuid()) @db.Uuid
+  /// Official petition reference — OI-P-{8hex}.
+  petitionRef   String               @unique @map("petition_ref")
+  commissionId  String               @map("commission_id") @db.Uuid
+  initiatorId   String               @map("initiator_id") @db.Uuid
+  /// Jurisdiction snapshot — copied from the commission at creation so the
+  /// electorate is fixed even if the commission's geo record changes.
+  level         JurisdictionLevel
+  countryId     String               @map("country_id") @db.Uuid
+  adminAreaId   String?              @map("admin_area_id") @db.Uuid
+  localityId    String?              @map("locality_id") @db.Uuid
+  reason        String               @db.VarChar(2000)
+  /// Charter/election-policy threshold resolved at creation — later
+  /// config changes never retcon an open petition.
+  threshold     Int
+  status        RecallPetitionStatus @default(COLLECTING)
+  opensAt       DateTime             @default(now()) @map("opens_at") @db.Timestamptz
+  closesAt      DateTime             @map("closes_at") @db.Timestamptz
+  qualifiedAt   DateTime?            @map("qualified_at") @db.Timestamptz
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  commission SheriffCommission   @relation(fields: [commissionId], references: [id])
+  initiator  User                @relation("petition_initiator", fields: [initiatorId], references: [id])
+  signatures RecallSignature[]
+  election   CommunityElection?
+
+  @@index([commissionId, status])
+  @@index([status, closesAt])
+  @@map("recall_petitions")
+}
+
+/// A validated petition signature — one per member per petition. Eligibility
+/// is checked server-side at signing (same floor as election voters).
+model RecallSignature {
+  id         String   @id @default(uuid()) @db.Uuid
+  petitionId String   @map("petition_id") @db.Uuid
+  signerId   String   @map("signer_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  petition RecallPetition @relation(fields: [petitionId], references: [id], onDelete: Cascade)
+  signer   User           @relation("petition_signer", fields: [signerId], references: [id])
+
+  @@unique([petitionId, signerId])
+  @@index([signerId])
+  @@map("recall_signatures")
+}
+
+/// A formal complaint against a sheriff commission — the accountability
+/// intake (Article accountability): any member may file; an independent
+/// authorized reviewer (ELECTORAL tier) investigates; the accused never
+/// sees confidential complainant material or evidence and can never
+/// review or decide their own complaint.
+model SheriffComplaint {
+  id            String                   @id @default(uuid()) @db.Uuid
+  /// Official complaint reference — OI-K-{8hex}.
+  complaintRef  String                   @unique @map("complaint_ref")
+  complainantId String                   @map("complainant_id") @db.Uuid
+  commissionId  String                   @map("commission_id") @db.Uuid
+  /// Jurisdiction snapshot from the commission at filing.
+  level         JurisdictionLevel
+  countryId     String                   @map("country_id") @db.Uuid
+  adminAreaId   String?                  @map("admin_area_id") @db.Uuid
+  localityId    String?                  @map("locality_id") @db.Uuid
+  category      SheriffComplaintCategory
+  description   String                   @db.VarChar(4000)
+  /// Complainant's confidential evidence — never shown to the accused.
+  evidence      String?                  @db.VarChar(4000)
+  status        ComplaintStatus          @default(FILED)
+  reviewerId    String?                  @map("reviewer_id") @db.Uuid
+  /// The accused's response channel — opened by the reviewer when the
+  /// investigation wants the sheriff's account (AWAITING_RESPONSE).
+  accusedResponse String?                @map("accused_response") @db.VarChar(4000)
+  respondedAt     DateTime?              @map("responded_at") @db.Timestamptz
+  decision      String?                  @db.VarChar(2000)
+  decisionNote  String?                  @map("decision_note") @db.VarChar(2000)
+  decidedAt     DateTime?                @map("decided_at") @db.Timestamptz
+  createdAt     DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+
+  complainant User              @relation("complaint_filer", fields: [complainantId], references: [id])
+  commission  SheriffCommission @relation(fields: [commissionId], references: [id])
+  reviewer    User?             @relation("complaint_reviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([commissionId, status])
+  @@index([complainantId, createdAt])
+  @@index([status])
+  @@map("sheriff_complaints")
 }
 
 /// The elected office — a jurisdiction-bound community moderator on an
@@ -2300,6 +2457,8 @@ model SheriffCommission {
   actions     SheriffAction[]
   announcements CommunityAnnouncement[]
   restrictions CommunityRestriction[]
+  complaints  SheriffComplaint[]
+  recallPetitions RecallPetition[]
 
   @@index([userId, status])
   @@index([countryId, adminAreaId, localityId, status])

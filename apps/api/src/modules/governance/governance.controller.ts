@@ -1,10 +1,16 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
-import type { ContentReportReason, ModerationCaseSource, ModerationCaseStatus, RestrictionKind, TargetType, User } from '@prisma/client';
+import {
+  IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min,
+} from 'class-validator';
+import type {
+  ContentReportReason, ModerationCaseSource, ModerationCaseStatus, RecallPetitionStatus,
+  RestrictionKind, SheriffComplaintCategory, TargetType, User,
+} from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
+import { AccountabilityService } from './accountability.service';
 import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
 import { GovernanceService } from './governance.service';
@@ -61,6 +67,34 @@ class OversightQuery {
   @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
 }
 
+const COMPLAINT_CATEGORIES = [
+  'ABUSE_OF_AUTHORITY', 'SELECTIVE_MODERATION', 'RETALIATION', 'HARASSMENT',
+  'CORRUPTION', 'CONFLICT_OF_INTEREST', 'PRIVACY_VIOLATION',
+  'ELECTION_MISCONDUCT', 'REPEATED_UNJUSTIFIED_ENFORCEMENT',
+] as const;
+
+class FileComplaintDto {
+  @IsString() commissionId!: string;
+  @IsIn([...COMPLAINT_CATEGORIES]) category!: SheriffComplaintCategory;
+  @IsString() @IsNotEmpty() @MaxLength(4000) description!: string;
+  @IsOptional() @IsString() @MaxLength(4000) evidence?: string;
+}
+
+class RespondComplaintDto {
+  @IsString() @IsNotEmpty() @MaxLength(4000) response!: string;
+}
+
+class OpenPetitionDto {
+  @IsString() commissionId!: string;
+  @IsString() @IsNotEmpty() @MaxLength(2000) reason!: string;
+}
+
+class PetitionsQuery {
+  @IsOptional() @IsIn(['COLLECTING', 'QUALIFIED', 'LAPSED', 'COMPLETED'])
+  status?: RecallPetitionStatus;
+  @IsOptional() @IsString() commissionId?: string;
+}
+
 @ApiTags('governance')
 @Controller({ path: 'governance', version: '1' })
 export class GovernanceController {
@@ -69,6 +103,7 @@ export class GovernanceController {
     private readonly elections: ElectionsService,
     private readonly sheriff: SheriffService,
     private readonly commissions: CommissionsService,
+    private readonly accountabilitySvc: AccountabilityService,
   ) {}
 
   @Get('sheriff/mine')
@@ -178,6 +213,64 @@ export class GovernanceController {
   @ApiOperation({ summary: 'A member’s public sheriff record — commissions held or held historically' })
   record(@Param('userId') userId: string) {
     return this.sheriff.record(userId);
+  }
+
+  // --------------------------------------------- accountability (P16)
+
+  @Post('complaints')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'File a complaint against a sheriff commission — published categories only' })
+  fileComplaint(@CurrentUser() user: User, @Body() dto: FileComplaintDto) {
+    return this.accountabilitySvc.fileComplaint(user.id, dto);
+  }
+
+  @Get('complaints/mine')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'The caller’s complaint trail — status, reviewer handle, decision' })
+  myComplaints(@CurrentUser() user: User) {
+    return this.accountabilitySvc.myComplaints(user.id);
+  }
+
+  @Get('sheriff/complaints')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Complaints against the caller’s commissions — confidential material withheld' })
+  complaintsAgainstMe(@CurrentUser() user: User) {
+    return this.accountabilitySvc.complaintsAgainstMe(user.id);
+  }
+
+  @Post('sheriff/complaints/:id/respond')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Respond to a complaint — only while the reviewer has opened the channel' })
+  respondComplaint(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: RespondComplaintDto) {
+    return this.accountabilitySvc.respondToComplaint(user.id, id, dto.response);
+  }
+
+  @Post('recall/petitions')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Open a recall petition — initiator must clear the voter floor in the jurisdiction' })
+  openPetition(@CurrentUser() user: User, @Body() dto: OpenPetitionDto) {
+    return this.accountabilitySvc.openPetition(user.id, dto);
+  }
+
+  @Get('recall/petitions')
+  @Public()
+  @ApiOperation({ summary: 'Public recall petition register — counts only, never signer identities' })
+  petitions(@Query() q: PetitionsQuery) {
+    return this.accountabilitySvc.listPetitions(q);
+  }
+
+  @Get('recall/petitions/:id')
+  @Public()
+  @ApiOperation({ summary: 'Petition detail — signature count, election link, caller-signed flag' })
+  petition(@Param('id') id: string, @CurrentUser() user?: User) {
+    return this.accountabilitySvc.getPetition(id, user?.id);
+  }
+
+  @Post('recall/petitions/:id/sign')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Sign a recall petition — per-signer eligibility validation, one signature per member' })
+  signPetition(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.accountabilitySvc.signPetition(user.id, id);
   }
 
   @Get('jurisdictions')

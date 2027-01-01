@@ -15,6 +15,7 @@ interface Candidacy {
 
 interface Election {
   id: string; level: string; status: string; seats: number;
+  kind?: 'REGULAR' | 'RECALL';
   name: string | null; description: string | null;
   country: string | null; countryIso: string | null;
   adminArea: string | null; locality: string | null;
@@ -27,6 +28,10 @@ interface Election {
   voterRules: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean } | null;
   candidateRules: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean } | null;
   candidacies: Candidacy[];
+  recall?: {
+    petitionRef: string; commissionRef: string | null; sheriffHandle: string;
+    choices: { RECALL: number; RETAIN: number } | null;
+  } | null;
   totalBallots: number | null;
   viewer: { hasVoted: boolean; candidacyId: string | null } | null;
 }
@@ -69,6 +74,7 @@ export default function ElectionDetailPage() {
   const [chKind, setChKind] = useState('TALLY_DISCREPANCY');
   const [chEvidence, setChEvidence] = useState('');
   const [confirm, setConfirm] = useState<Candidacy | null>(null);
+  const [confirmRecall, setConfirmRecall] = useState<'RECALL' | 'RETAIN' | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [verifyCode, setVerifyCode] = useState('');
@@ -97,6 +103,17 @@ export default function ElectionDetailPage() {
     if (!r.ok || !r.data) return toast(r.error ?? 'Ballot rejected', 'error');
     setReceipt(r.data.receipt);
     setConfirm(null); setPick(null);
+    toast('Ballot cast', 'success');
+    load();
+  };
+
+  const castRecall = async (choice: 'RECALL' | 'RETAIN') => {
+    if (!e) return;
+    const r = await api.post<{ cast: boolean; receipt: string }>(
+      `/v1/governance/elections/${e.id}/vote`, { recallChoice: choice });
+    if (!r.ok || !r.data) return toast(r.error ?? 'Ballot rejected', 'error');
+    setReceipt(r.data.receipt);
+    setConfirmRecall(null);
     toast('Ballot cast', 'success');
     load();
   };
@@ -160,8 +177,30 @@ export default function ElectionDetailPage() {
             </div>
           </section>
 
+          {/* ---- recall context ---- */}
+          {e.kind === 'RECALL' && e.recall ? (
+            <section className="oi-card" style={{ borderLeft: '3px solid var(--oi-danger)' }}>
+              <div className="oi-caption" style={{ color: 'var(--oi-danger)', marginBottom: 6 }}>RECALL VOTE</div>
+              <p className="oi-body" style={{ margin: 0, fontSize: 14 }}>
+                Should <strong>@{e.recall.sheriffHandle}</strong> be recalled as community sheriff?
+              </p>
+              <div className="oi-meta" style={{ marginTop: 6 }}>
+                Petition {e.recall.petitionRef}
+                {e.recall.commissionRef ? ` · commission ${e.recall.commissionRef}` : ''}
+              </div>
+              {e.recall.choices ? (
+                <div className="oi-meta" style={{ marginTop: 8, fontVariantNumeric: 'tabular-nums' }}>
+                  {e.recall.choices.RECALL} recall · {e.recall.choices.RETAIN} retain
+                  {e.status === 'CERTIFIED'
+                    ? ` — ${e.recall.choices.RECALL > e.recall.choices.RETAIN ? 'sheriff removed' : 'sheriff retained'}`
+                    : ''}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {/* ---- viewer actions ---- */}
-          {signedIn && (
+          {signedIn && e.kind !== 'RECALL' && (
             <section className="oi-card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               {nominating && !e.viewer?.candidacyId ? (
                 <Button size="sm" onClick={() => setNomOpen(true)}>Stand as a candidate</Button>
@@ -184,11 +223,28 @@ export default function ElectionDetailPage() {
               {!signedIn ? null : null}
             </section>
           )}
+          {signedIn && e.kind === 'RECALL' && voting && (
+            <section className="oi-card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              {!e.viewer?.hasVoted ? (
+                <>
+                  <span className="oi-meta">Your recall ballot is secret — the choice never attaches to your account.</span>
+                  <Button size="sm" variant="danger" onClick={() => setConfirmRecall('RECALL')}>Vote to recall</Button>
+                  <Button size="sm" variant="secondary" onClick={() => setConfirmRecall('RETAIN')}>Vote to retain</Button>
+                </>
+              ) : (
+                <span className="oi-meta">Your ballot is in — the outcome publishes after close.</span>
+              )}
+              {challengeable && e.viewer?.hasVoted ? (
+                <Button size="sm" variant="secondary" onClick={() => setChOpen(true)}>Challenge this tally</Button>
+              ) : null}
+            </section>
+          )}
           {!signedIn ? (
             <p className="oi-meta">Sign in to stand, vote, or challenge.</p>
           ) : null}
 
           {/* ---- candidates ---- */}
+          {e.kind !== 'RECALL' && (
           <section style={{ display: 'grid', gap: 'var(--oi-space-4)' }}>
             <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>
               CANDIDATES{e.candidacies.length ? ` (${e.candidacies.length})` : ''}
@@ -249,6 +305,7 @@ export default function ElectionDetailPage() {
               </div>
             ) : null}
           </section>
+          )}
         </div>
       )}
 
@@ -294,6 +351,30 @@ export default function ElectionDetailPage() {
         <p className="oi-meta" style={{ marginTop: 10 }}>
           This is final — ballots cannot be changed or withdrawn. Your choice is stored
           anonymously; you will receive a one-time receipt to verify it was counted.
+        </p>
+      </Modal>
+
+      {/* ---- recall ballot confirmation ---- */}
+      <Modal
+        open={!!confirmRecall} onClose={() => setConfirmRecall(null)}
+        title={confirmRecall === 'RECALL' ? 'Confirm recall vote' : 'Confirm retain vote'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmRecall(null)}>Go back</Button>
+            <Button variant={confirmRecall === 'RECALL' ? 'danger' : 'primary'} onClick={() => void castRecall(confirmRecall!)}>
+              Cast my ballot
+            </Button>
+          </>
+        }
+      >
+        <p className="oi-body" style={{ fontSize: 15 }}>
+          {confirmRecall === 'RECALL'
+            ? <>You are voting to <strong>remove</strong> this community sheriff from office.</>
+            : <>You are voting to <strong>retain</strong> this community sheriff.</>}
+        </p>
+        <p className="oi-meta" style={{ marginTop: 10 }}>
+          Final and anonymous — your choice is never attached to your account. You will
+          receive a one-time receipt to verify the ballot was counted.
         </p>
       </Modal>
 

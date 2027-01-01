@@ -4,10 +4,12 @@ import {
   IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString,
   Max, MaxLength, Min,
 } from 'class-validator';
-import { AmendmentStatus, CommissionStatus, JurisdictionLevel, type User } from '@prisma/client';
+import { AmendmentStatus, CommissionStatus, JurisdictionLevel, type ComplaintStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { ELECTORAL, PLATFORM } from '../../common/auth/staff-roles';
+import { SHERIFF_OVERSIGHT } from './governance.policy';
+import { AccountabilityService } from './accountability.service';
 import { CharterService, type CharterArticle } from './charter.service';
 import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
@@ -137,6 +139,23 @@ class CommissionsQuery {
   @IsOptional() @IsString() cursor?: string;
 }
 
+class ComplaintsQuery {
+  @IsOptional() @IsIn(['FILED', 'UNDER_REVIEW', 'AWAITING_RESPONSE', 'SUBSTANTIATED', 'DISMISSED', 'ESCALATED'])
+  status?: ComplaintStatus;
+  @IsOptional() @IsString() commissionId?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
+}
+
+class DecideComplaintDto {
+  @IsIn(['SUBSTANTIATED', 'DISMISSED', 'ESCALATED']) outcome!: 'SUBSTANTIATED' | 'DISMISSED' | 'ESCALATED';
+  @IsString() @IsNotEmpty() @MaxLength(2000) note!: string;
+}
+
+class ReviewSuspensionDto {
+  @IsIn(['REINSTATED', 'UPHELD']) outcome!: 'REINSTATED' | 'UPHELD';
+  @IsOptional() @IsString() @MaxLength(1000) note?: string;
+}
+
 /**
  * Electoral administration — every route is ELECTORAL-gated. This is the
  * ONLY write path to elections and commissions; sheriffs never reach it.
@@ -149,6 +168,7 @@ export class GovernanceAdminController {
     private readonly elections: ElectionsService,
     private readonly charter: CharterService,
     private readonly commissionSvc: CommissionsService,
+    private readonly accountability: AccountabilityService,
   ) {}
 
   @Post('elections')
@@ -260,6 +280,47 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Revoke a commission — permanent, reason required' })
   revoke(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReasonDto) {
     return this.elections.setCommissionStatus({ id: user.id, role: user.role }, id, 'REVOKED', dto.reason, dto.reviewerId);
+  }
+
+  // --------------------------- accountability — complaints, recall, review
+
+  @Get('complaints')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Complaint queue — full case files incl. evidence (reviewer-side only)' })
+  complaints(@Query() q: ComplaintsQuery) {
+    return this.accountability.listComplaints(q);
+  }
+
+  @Post('complaints/:id/claim')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Claim a complaint for review — complainant and accused are structurally barred' })
+  claimComplaint(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.accountability.claimComplaint({ id: user.id, role: user.role }, id);
+  }
+
+  @Post('complaints/:id/request-response')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Open the accused’s response channel — an investigative step, not a verdict' })
+  requestResponse(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.accountability.requestResponse({ id: user.id, role: user.role }, id);
+  }
+
+  @Post('complaints/:id/decide')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Decide a complaint — substantiated/dismissed/escalated; independence re-verified' })
+  decideComplaint(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: DecideComplaintDto) {
+    return this.accountability.decideComplaint({ id: user.id, role: user.role }, id, {
+      outcome: dto.outcome, note: dto.note,
+    });
+  }
+
+  @Post('commissions/:id/review-suspension')
+  @Roles(...SHERIFF_OVERSIGHT)
+  @ApiOperation({ summary: 'Review a suspension — the suspender never reviews their own intervention' })
+  reviewSuspension(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: ReviewSuspensionDto) {
+    return this.accountability.reviewSuspension({ id: user.id, role: user.role }, id, {
+      outcome: dto.outcome, note: dto.note,
+    });
   }
 
   @Post('commissions/caretaker')

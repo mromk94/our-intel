@@ -19,6 +19,7 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
   challengesCloseAt: null, voterRules: null, candidateRules: null,
   publishedAt: null, publishedById: null,
+  kind: 'REGULAR' as const, recallPetitionId: null,
   createdAt: new Date(NOW - 20 * DAY),
   ...over,
 });
@@ -64,6 +65,7 @@ const makePrisma = () => {
   sheriffAction: { findMany: jest.fn().mockResolvedValue([]) },
   moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
   communityAnnouncement: { findMany: jest.fn().mockResolvedValue([]) },
+  recallPetition: { findUnique: jest.fn().mockResolvedValue(null), update: jest.fn() },
   auditLog: { create: jest.fn() },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(Object.fromEntries(
@@ -189,7 +191,7 @@ describe('ElectionsService — lifecycle', () => {
     it('casts an anonymous ballot + returns a one-time receipt', async () => {
       const { s, prisma } = svc();
       setupVote(prisma);
-      const out = await s.vote('u1', 'e1', 'cand-1');
+      const out = await s.vote('u1', 'e1', { candidacyId: 'cand-1' });
       expect(out.cast).toBe(true);
       expect(typeof out.receipt).toBe('string');
       expect(out.receipt.length).toBeGreaterThan(20);
@@ -217,13 +219,13 @@ describe('ElectionsService — lifecycle', () => {
     it('rejects votes outside the voting window', async () => {
       const { s, prisma } = svc();
       prisma.communityElection.findUnique.mockResolvedValue(election({ status: 'NOMINATIONS' }));
-      await expect(s.vote('u1', 'e1', 'cand-1')).rejects.toThrow(ConflictException);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-1' })).rejects.toThrow(ConflictException);
     });
 
     it('rejects a stale VOTING status past the window', async () => {
       const { s, prisma } = svc();
       setupVote(prisma, { votingCloseAt: new Date(NOW - 1000) });
-      await expect(s.vote('u1', 'e1', 'cand-1')).rejects.toThrow(ConflictException);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-1' })).rejects.toThrow(ConflictException);
       expect(prisma.electionBallot.create).not.toHaveBeenCalled();
     });
 
@@ -231,7 +233,7 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma } = svc();
       prisma.communityElection.findUnique.mockResolvedValue(election());
       prisma.electionCandidacy.findFirst.mockResolvedValue(null);
-      await expect(s.vote('u1', 'e1', 'cand-x')).rejects.toThrow(BadRequestException);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-x' })).rejects.toThrow(BadRequestException);
     });
 
     it('enforces one ballot per voter — concurrent casts collapse on the unique index', async () => {
@@ -244,7 +246,7 @@ describe('ElectionsService — lifecycle', () => {
           meta: { target: ['election_id', 'voter_id'] },
         }));
       const [a, b] = await Promise.allSettled([
-        s.vote('u1', 'e1', 'cand-1'), s.vote('u1', 'e1', 'cand-1'),
+        s.vote('u1', 'e1', { candidacyId: 'cand-1' }), s.vote('u1', 'e1', { candidacyId: 'cand-1' }),
       ]);
       expect(a.status).toBe('fulfilled');
       expect(b.status).toBe('rejected');
@@ -257,32 +259,32 @@ describe('ElectionsService — lifecycle', () => {
       const { s, prisma, gov } = svc();
       setupVote(prisma);
       gov.nodeCovers.mockResolvedValue(false);
-      await expect(s.vote('u1', 'e1', 'cand-1')).rejects.toThrow(ForbiddenException);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-1' })).rejects.toThrow(ForbiddenException);
     });
 
     it('recuses the administering electoral admin', async () => {
       const { s, prisma } = svc();
       setupVote(prisma, { createdById: 'u1' });
-      await expect(s.vote('u1', 'e1', 'cand-1')).rejects.toThrow(/recused/i);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-1' })).rejects.toThrow(/recused/i);
     });
 
     it('lets the admin vote only when the published rules allow it', async () => {
       const { s, prisma } = svc();
       setupVote(prisma, { createdById: 'u1', voterRules: { allowCreatorVote: true } });
-      expect((await s.vote('u1', 'e1', 'cand-1')).cast).toBe(true);
+      expect((await s.vote('u1', 'e1', { candidacyId: 'cand-1' })).cast).toBe(true);
     });
 
     it('blocks self-voting by candidates unless policy permits', async () => {
       const { s, prisma } = svc();
       setupVote(prisma);
       prisma.electionCandidacy.findFirst.mockResolvedValue({ id: 'cand-1', userId: 'u1' });
-      await expect(s.vote('u1', 'e1', 'cand-1')).rejects.toThrow(/themselves/i);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'cand-1' })).rejects.toThrow(/themselves/i);
 
       // Explicit election policy lifts the recusal.
       const { s: s2, prisma: p2 } = svc();
       setupVote(p2, { candidateRules: { allowSelfVote: true } });
       p2.electionCandidacy.findFirst.mockResolvedValue({ id: 'cand-1', userId: 'u1' });
-      expect((await s2.vote('u1', 'e1', 'cand-1')).cast).toBe(true);
+      expect((await s2.vote('u1', 'e1', { candidacyId: 'cand-1' })).cast).toBe(true);
     });
   });
 
@@ -825,7 +827,7 @@ describe('ElectionsService — lifecycle', () => {
         election({ status: 'VOTING', voterRules: { minAccountAgeDays: 365 } }));
       prisma.electionCandidacy.findFirst.mockResolvedValue({ id: 'c1' });
       prisma.user.findUnique.mockResolvedValue({ status: 'ACTIVE', createdAt: new Date(NOW - 100 * DAY) });
-      await expect(s.vote('u1', 'e1', 'c1')).rejects.toThrow(/at least 365 days/);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'c1' })).rejects.toThrow(/at least 365 days/);
     });
   });
 
@@ -857,7 +859,7 @@ describe('ElectionsService — lifecycle', () => {
       tallyReady(s, prisma);
       prisma.user.findUnique.mockResolvedValue({ id: 'winner-1', status: 'SUSPENDED', role: 'USER' });
       txShell();
-      const out = await s.certify(admin, 'e1');
+      const out = await s.certify(admin, 'e1') as { certified: boolean; skipped: { userId: string; reason: string }[]; commissions: unknown[] };
       expect(out.certified).toBe(true);
       expect((prismaTx.sheriffCommission as { create: jest.Mock }).create).not.toHaveBeenCalled();
       expect(out.skipped).toEqual([{ userId: 'winner-1', reason: 'no longer eligible' }]);
@@ -874,7 +876,7 @@ describe('ElectionsService — lifecycle', () => {
         level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
       }]);
       txShell();
-      const out = await s.certify(admin, 'e1');
+      const out = await s.certify(admin, 'e1') as { commissions: unknown[] };
       expect(prisma.sheriffCommission.update).toHaveBeenCalledWith({
         where: { id: 'comm-old' }, data: { status: 'SUPERSEDED' },
       });
@@ -892,7 +894,7 @@ describe('ElectionsService — lifecycle', () => {
         level: 'COUNTRY', countryId: 'ng', adminAreaId: null, localityId: null,
       }]);
       txShell();
-      const out = await s.certify(admin, 'e1');
+      const out = await s.certify(admin, 'e1') as { skipped: { reason: string }[] };
       expect((prismaTx.sheriffCommission as { create: jest.Mock }).create).not.toHaveBeenCalled();
       expect(out.skipped[0].reason).toMatch(/another jurisdiction/);
     });
@@ -965,6 +967,107 @@ describe('ElectionsService — lifecycle', () => {
       expect(actions).toEqual(expect.arrayContaining(['governance.commission_ended', 'governance.succession_required']));
       expect(dispatch.notify).toHaveBeenCalledWith(expect.objectContaining({
         userId: 'ea-1', title: expect.stringMatching(/vacant/i) }));
+    });
+  });
+
+  describe('recall elections (PROMPT 16)', () => {
+    const recallElection = (over: Partial<CommunityElection> = {}) =>
+      election({ kind: 'RECALL', recallPetitionId: 'p1', ...over });
+    const petitionerCommission = (over: Record<string, unknown> = {}) => ({
+      id: 'comm-1', userId: 'sheriff-1', status: 'ACTIVE', isCaretaker: false,
+      level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
+      commissionRef: 'OI-C-RECALL01',
+      termStartAt: new Date(NOW - 30 * DAY), termEndsAt: new Date(NOW + 60 * DAY),
+      ...over,
+    });
+    const recallTallyReady = (s: ElectionsService, prisma: ReturnType<typeof makePrisma>, counts: Record<string, number>) => {
+      const e = recallElection({ status: 'TALLYING' });
+      prisma.communityElection.findUnique.mockResolvedValue(
+        recallElection({ status: 'TALLYING', tallySnapshot: snap(s, e, counts) }));
+      prisma.electionBallot.groupBy.mockResolvedValue(
+        Object.entries(counts).map(([recallChoice, n]) => ({ recallChoice, _count: { _all: n } })));
+      prisma.recallPetition.findUnique.mockResolvedValue({
+        id: 'p1', petitionRef: 'OI-P-REC12345', commissionId: 'comm-1',
+      });
+      prisma.sheriffCommission.findUnique.mockResolvedValue(petitionerCommission());
+      prismaTx = { communityElection: { update: jest.fn() }, recallPetition: { update: jest.fn() },
+        sheriffCommission: { update: jest.fn().mockResolvedValue({}) } };
+    };
+
+    it('a recall ballot carries a choice, never a candidacy', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(recallElection());
+      eligibleUser(prisma);
+      const out = await s.vote('u1', 'e1', { recallChoice: 'RECALL' });
+      expect(out.cast).toBe(true);
+      const ballot = prisma.electionBallot.create.mock.calls[0][0].data;
+      expect(ballot.recallChoice).toBe('RECALL');
+      expect(ballot.candidacyId).toBeNull();
+      // no candidacy validation happens on a recall
+      expect(prisma.electionCandidacy.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects mismatched ballot shapes on both election kinds', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(recallElection());
+      eligibleUser(prisma);
+      await expect(s.vote('u1', 'e1', { candidacyId: 'c1' })).rejects.toThrow(BadRequestException);
+      const { s: s2, prisma: p2 } = svc();
+      p2.communityElection.findUnique.mockResolvedValue(election());
+      await expect(s2.vote('u1', 'e1', { recallChoice: 'RECALL' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('nominations are refused on a recall election', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(recallElection({ status: 'NOMINATIONS' }));
+      await expect(s.nominate('u1', 'e1')).rejects.toThrow(/no candidacies/i);
+    });
+
+    it('the recount keys on recall choice, not candidacy', async () => {
+      const { s, prisma } = svc();
+      prisma.communityElection.findUnique.mockResolvedValue(recallElection());
+      prisma.electionBallot.groupBy.mockResolvedValue([
+        { recallChoice: 'RECALL', _count: { _all: 7 } },
+        { recallChoice: 'RETAIN', _count: { _all: 3 } },
+      ]);
+      const counts = await s.recount('e1');
+      expect(counts).toEqual({ RECALL: 7, RETAIN: 3 });
+      expect(prisma.electionBallot.groupBy.mock.calls[0][0].by).toEqual(['recallChoice']);
+    });
+
+    it('certifying a passing recall revokes the commission and closes the petition', async () => {
+      const { s, prisma } = svc();
+      recallTallyReady(s, prisma, { RECALL: 7, RETAIN: 3 });
+      const out = await s.certify(admin, 'e1') as { recalled: boolean; resultRef: string };
+      expect(out.recalled).toBe(true);
+      expect(out.resultRef).toMatch(/^OI-R-/);
+      const tx = prismaTx as { sheriffCommission: { update: jest.Mock }; recallPetition: { update: jest.Mock } };
+      expect(tx.sheriffCommission.update.mock.calls[0][0].data.status).toBe('REVOKED');
+      expect(tx.sheriffCommission.update.mock.calls[0][0].data.revokeReason).toMatch(/recall/i);
+      expect(tx.recallPetition.update.mock.calls[0][0].data.status).toBe('COMPLETED');
+      const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
+      expect(actions).toContain('governance.recall_certified');
+      // the end ritual runs — successor election needed
+      expect(actions).toContain('governance.commission_ended');
+    });
+
+    it('a failed recall retains the sheriff — no commission write, petition still completes', async () => {
+      const { s, prisma } = svc();
+      recallTallyReady(s, prisma, { RECALL: 3, RETAIN: 7 });
+      const out = await s.certify(admin, 'e1') as { recalled: boolean };
+      expect(out.recalled).toBe(false);
+      const tx = prismaTx as { sheriffCommission: { update: jest.Mock } };
+      expect(tx.sheriffCommission.update).not.toHaveBeenCalled();
+      const audits = prisma.auditLog.create.mock.calls.map((c) => c[0].data);
+      const cert = audits.find((a) => a.action === 'governance.recall_certified');
+      expect(cert.metadata.recalled).toBe(false);
+    });
+
+    it('exactly at the approval bar the incumbent is retained — strict majority by default', async () => {
+      const { s, prisma } = svc();
+      recallTallyReady(s, prisma, { RECALL: 5, RETAIN: 5 });
+      const out = await s.certify(admin, 'e1') as { recalled: boolean };
+      expect(out.recalled).toBe(false);
     });
   });
 });

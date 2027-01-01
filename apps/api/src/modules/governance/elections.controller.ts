@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
-  IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min,
+  IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min,
 } from 'class-validator';
 import { ChallengeKind, ElectionStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -13,7 +13,9 @@ class NominateDto {
 }
 
 class VoteDto {
-  @IsString() candidacyId!: string;
+  @IsOptional() @IsString() candidacyId?: string;
+  /** Recall elections only — the confidential recall/retain choice. */
+  @IsOptional() @IsIn(['RECALL', 'RETAIN']) recallChoice?: 'RECALL' | 'RETAIN';
 }
 
 class ChallengeDto {
@@ -70,9 +72,9 @@ export class ElectionsController {
 
   @Post(':id/vote')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Cast a ballot — one per voter, enforced by DB unique index' })
+  @ApiOperation({ summary: 'Cast a ballot — candidacy for regular elections, recall choice for recalls; one per voter' })
   vote(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: VoteDto) {
-    return this.elections.vote(user.id, id, dto.candidacyId);
+    return this.elections.vote(user.id, id, { candidacyId: dto.candidacyId, recallChoice: dto.recallChoice });
   }
 
   @Get(':id/receipt')

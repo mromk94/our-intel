@@ -2,18 +2,27 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, FilterChip, useToast } from '@our-intel/ui';
+import { Button, EmptyState, FilterChip, Input, Modal, Select, useToast } from '@our-intel/ui';
 import { api, getToken } from '../../../lib/api';
 import { ScreenStub } from '../../../components/screen-stub';
 
 interface Election {
   id: string; level: string; status: string; seats: number;
+  kind?: 'REGULAR' | 'RECALL';
   name: string | null; description: string | null;
   country: string | null; countryIso: string | null;
   adminArea: string | null; locality: string | null;
   nominationsOpenAt: string; nominationsCloseAt: string;
   votingOpenAt: string; votingCloseAt: string;
   publishedAt: string | null;
+}
+
+interface Petition {
+  id: string; petitionRef: string; level: string; status: string;
+  reason: string; threshold: number; signatureCount: number;
+  opensAt: string; closesAt: string; qualifiedAt: string | null;
+  commission: { commissionRef: string | null; level: string; user: { handle: string } };
+  election: { id: string; status: string } | null;
 }
 
 interface JurisdictionComm {
@@ -39,6 +48,12 @@ const PHASE_LABEL: Record<string, string> = {
 };
 const FILTERS = ['', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CERTIFIED'];
 
+const COMPLAINT_CATEGORIES = [
+  'ABUSE_OF_AUTHORITY', 'SELECTIVE_MODERATION', 'RETALIATION', 'HARASSMENT',
+  'CORRUPTION', 'CONFLICT_OF_INTEREST', 'PRIVACY_VIOLATION',
+  'ELECTION_MISCONDUCT', 'REPEATED_UNJUSTIFIED_ENFORCEMENT',
+] as const;
+
 const fmtD = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—';
 const nodeOf = (e: Election) => e.locality ?? e.adminArea ?? e.country ?? '—';
@@ -52,11 +67,16 @@ export default function ElectionsPage() {
   const { toast } = useToast();
   const [status, setStatus] = useState('VOTING');
   const [items, setItems] = useState<Election[] | null>(null);
+  const [petitions, setPetitions] = useState<Petition[] | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [home, setHome] = useState<{
     commissions: JurisdictionComm[]; elections: Election[]; announcements?: SheriffNotice[];
   } | null>(null);
   const [sheriff, setSheriff] = useState(false);
+  const [complaintFor, setComplaintFor] = useState<JurisdictionComm | null>(null);
+  const [complaintForm, setComplaintForm] = useState({ category: 'ABUSE_OF_AUTHORITY', description: '', evidence: '' });
+  const [recallFor, setRecallFor] = useState<JurisdictionComm | null>(null);
+  const [recallReason, setRecallReason] = useState('');
 
   useEffect(() => setSignedIn(!!getToken()), []);
 
@@ -64,6 +84,9 @@ export default function ElectionsPage() {
     void api.get<{ items: Election[] }>(`/v1/governance/elections${status ? `?status=${status}` : ''}`).then((r) => {
       if (r.ok && r.data) setItems(r.data.items);
       else { setItems([]); if (r.error) toast(r.error, 'error'); }
+    });
+    void api.get<{ items: Petition[] }>('/v1/governance/recall/petitions').then((r) => {
+      if (r.ok && r.data) setPetitions(r.data.items);
     });
   }, [status, toast]);
 
@@ -85,6 +108,44 @@ export default function ElectionsPage() {
       if (r.ok && r.data) setSheriff(r.data.isSheriff);
     });
   }, [signedIn]);
+
+  const loadPetitions = () => {
+    void api.get<{ items: Petition[] }>('/v1/governance/recall/petitions').then((r) => {
+      if (r.ok && r.data) setPetitions(r.data.items);
+    });
+  };
+
+  const fileComplaint = async () => {
+    if (!complaintFor) return;
+    const r = await api.post<{ complaintRef: string }>('/v1/governance/complaints', {
+      commissionId: complaintFor.id,
+      category: complaintForm.category,
+      description: complaintForm.description.trim(),
+      evidence: complaintForm.evidence.trim() || undefined,
+    });
+    if (!r.ok) return toast(r.error ?? 'Complaint refused', 'error');
+    toast(`Complaint filed — an independent reviewer will take it from here`, 'success');
+    setComplaintFor(null);
+    setComplaintForm({ category: 'ABUSE_OF_AUTHORITY', description: '', evidence: '' });
+  };
+
+  const openRecall = async () => {
+    if (!recallFor) return;
+    const r = await api.post<{ petitionRef: string }>('/v1/governance/recall/petitions', {
+      commissionId: recallFor.id, reason: recallReason.trim(),
+    });
+    if (!r.ok) return toast(r.error ?? 'Petition refused', 'error');
+    toast('Recall petition opened — your signature is already counted', 'success');
+    setRecallFor(null); setRecallReason('');
+    loadPetitions();
+  };
+
+  const signPetition = async (id: string) => {
+    const r = await api.post(`/v1/governance/recall/petitions/${id}/sign`, {});
+    if (!r.ok) return toast(r.error ?? 'Signature refused', 'error');
+    toast('Signature recorded', 'success');
+    loadPetitions();
+  };
 
   return (
     <ScreenStub
@@ -113,12 +174,18 @@ export default function ElectionsPage() {
             </div>
           ))}
           {home.commissions.map((c) => (
-            <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0' }}>
+            <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 14 }}>
                 <strong>@{c.holder.handle}</strong> — community sheriff · {c.level.toLowerCase()}
                 {c.isCaretaker ? <span className="oi-badge" style={{ marginLeft: 8 }}>caretaker</span> : null}
               </span>
               <span className="oi-meta" style={{ marginLeft: 'auto' }}>term ends {fmtD(c.termEndsAt)}</span>
+              {signedIn ? (
+                <span style={{ display: 'flex', gap: 6 }}>
+                  <Button size="sm" variant="ghost" onClick={() => setComplaintFor(c)}>Complaint</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRecallFor(c)}>Recall</Button>
+                </span>
+              ) : null}
             </div>
           ))}
           {home.elections.map((e) => (
@@ -128,6 +195,39 @@ export default function ElectionsPage() {
               </Link>
             </div>
           ))}
+        </section>
+      )}
+
+      {(petitions?.length ?? 0) > 0 && (
+        <section className="oi-card" style={{ marginBottom: 'var(--oi-space-6)' }}>
+          <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)', marginBottom: 8 }}>
+            RECALL PETITIONS
+          </div>
+          <div style={{ display: 'grid', gap: 10 }}>
+            {petitions!.map((p) => (
+              <div key={p.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <span className="oi-badge" style={{
+                  color: p.status === 'COLLECTING' ? 'var(--oi-accent)' : 'var(--oi-text-tertiary)',
+                  borderColor: 'currentColor',
+                }}>{p.status.toLowerCase()}</span>
+                <span style={{ fontSize: 14 }}>
+                  Recall @{p.commission.user.handle}
+                  <span className="oi-meta"> — {p.signatureCount}/{p.threshold} signatures</span>
+                </span>
+                <span className="oi-meta" style={{ marginLeft: 'auto', fontFamily: 'monospace', fontSize: 11 }}>
+                  {p.petitionRef}
+                </span>
+                {p.election ? (
+                  <Link href={`/elections/${p.election.id}`} className="oi-meta" style={{ color: 'var(--oi-accent)' }}>
+                    recall vote →
+                  </Link>
+                ) : null}
+                {signedIn && p.status === 'COLLECTING' ? (
+                  <Button size="sm" variant="ghost" onClick={() => void signPetition(p.id)}>Sign</Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
         </section>
       )}
 
@@ -154,6 +254,9 @@ export default function ElectionsPage() {
                 <h2 className="oi-title" style={{ fontSize: 17, margin: 0 }}>
                   {e.name ?? 'Community sheriff election'}
                 </h2>
+                {e.kind === 'RECALL' ? (
+                  <span className="oi-badge" style={{ color: 'var(--oi-danger)', borderColor: 'currentColor' }}>recall</span>
+                ) : null}
                 <span className="oi-badge" style={{ color: STATUS_TONE[e.status], borderColor: 'currentColor' }}>
                   {PHASE_LABEL[e.status] ?? e.status}
                 </span>
@@ -173,6 +276,65 @@ export default function ElectionsPage() {
           </Link>
         ))}
       </div>
+
+      {/* ============================ sheriff complaint ============================ */}
+      <Modal
+        open={!!complaintFor} onClose={() => setComplaintFor(null)}
+        title={complaintFor ? `Complaint about @${complaintFor.holder.handle}` : 'File a complaint'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setComplaintFor(null)}>Cancel</Button>
+            <Button disabled={!complaintForm.description.trim()} onClick={() => void fileComplaint()}>File complaint</Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <p className="oi-meta">
+            Complaints are investigated by an independent reviewer — never the accused
+            sheriff. Your identity stays confidential to the reviewer.
+          </p>
+          <Select
+            value={complaintForm.category}
+            onChange={(e) => setComplaintForm({ ...complaintForm, category: e.target.value })}
+            options={COMPLAINT_CATEGORIES.map((c) => ({ value: c, label: c.toLowerCase().replace(/_/g, ' ') }))}
+          />
+          <Input
+            placeholder="Describe what happened"
+            value={complaintForm.description}
+            onChange={(e) => setComplaintForm({ ...complaintForm, description: e.target.value })}
+          />
+          <Input
+            placeholder="Evidence — links, refs, dates (optional)"
+            value={complaintForm.evidence}
+            onChange={(e) => setComplaintForm({ ...complaintForm, evidence: e.target.value })}
+          />
+        </div>
+      </Modal>
+
+      {/* ============================= recall petition ============================= */}
+      <Modal
+        open={!!recallFor} onClose={() => setRecallFor(null)}
+        title={recallFor ? `Recall @${recallFor.holder.handle}?` : 'Open a recall petition'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRecallFor(null)}>Cancel</Button>
+            <Button variant="secondary" disabled={!recallReason.trim()} onClick={() => void openRecall()}>Open petition</Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <p className="oi-meta">
+            A recall petition opens a signature window. If enough eligible members of
+            the community sign, a recall election is scheduled and the community votes
+            — recall or retain. Removal is never automatic; the ballot decides.
+          </p>
+          <Input
+            placeholder="Grounds for recall — why should the community revisit this election?"
+            value={recallReason}
+            onChange={(e) => setRecallReason(e.target.value)}
+          />
+        </div>
+      </Modal>
     </ScreenStub>
   );
 }

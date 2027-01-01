@@ -83,6 +83,14 @@ interface Stats {
 
 // ---------------------------------------------------------------- constants
 
+interface AgainstComplaint {
+  id: string; complaintRef: string; commissionId: string; level: string;
+  category: string; description: string; status: string;
+  accusedResponse: string | null; respondedAt: string | null;
+  decision: string | null; decisionNote: string | null; decidedAt: string | null;
+  createdAt: string;
+}
+
 const TABS = ['Overview', 'Queue', 'Appeals', 'Announcements', 'Activity', 'Commission'] as const;
 type Tab = (typeof TABS)[number];
 
@@ -193,6 +201,9 @@ export default function SheriffCommandPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [resign, setResign] = useState<CommissionInfo | null>(null);
   const [resignReason, setResignReason] = useState('');
+  const [complaints, setComplaints] = useState<AgainstComplaint[] | null>(null);
+  const [respondTo, setRespondTo] = useState<AgainstComplaint | null>(null);
+  const [respondBody, setRespondBody] = useState('');
 
   useEffect(() => setSignedIn(!!getToken()), []);
 
@@ -239,16 +250,23 @@ export default function SheriffCommandPage() {
   useEffect(() => { if (signedIn && tab === 'Queue') loadQueue(); }, [signedIn, tab, loadQueue]);
   useEffect(() => { if (signedIn && tab === 'Appeals') loadAppeals(); }, [signedIn, tab, loadAppeals]);
   useEffect(() => { if (signedIn && tab === 'Announcements') loadNotices(); }, [signedIn, tab, loadNotices]);
+  const loadComplaints = useCallback(() => {
+    void api.get<{ items: AgainstComplaint[] }>('/v1/governance/sheriff/complaints').then((r) => {
+      if (r.ok && r.data) setComplaints(r.data.items);
+    });
+  }, []);
+
   useEffect(() => {
     if (!signedIn || (tab !== 'Activity' && tab !== 'Commission')) return;
     loadActivity();
+    loadComplaints();
     const first = overview?.commissions[0];
     if (first) {
       void api.get<Stats>(`/v1/governance/sheriff/commissions/${first.id}/accountability`).then((s) => {
         if (s.ok && s.data) setStats(s.data);
       });
     }
-  }, [signedIn, tab, loadActivity, overview]);
+  }, [signedIn, tab, loadActivity, loadComplaints, overview]);
 
   // ------------------------------------------------------------ actions
 
@@ -316,6 +334,15 @@ export default function SheriffCommandPage() {
     toast('Commission resigned — electoral administration has been notified', 'success');
     setResign(null); setResignReason('');
     setOverview(null); loadOverview();
+  };
+
+  const doRespond = async () => {
+    if (!respondTo) return;
+    const r = await api.post(`/v1/governance/sheriff/complaints/${respondTo.id}/respond`, { response: respondBody });
+    if (!r.ok) return toast(r.error ?? 'Response refused', 'error');
+    toast('Response filed — the independent reviewer will see it', 'success');
+    setRespondTo(null); setRespondBody('');
+    loadComplaints();
   };
 
   // ------------------------------------------------------------- gates
@@ -628,6 +655,40 @@ export default function SheriffCommandPage() {
               ) : null}
             </section>
           ) : null}
+
+          <section className="oi-card" style={{ display: 'grid', gap: 10 }}>
+            <div className="oi-caption" style={{ color: 'var(--oi-text-tertiary)' }}>COMPLAINTS AGAINST YOUR COMMISSION</div>
+            <p className="oi-meta">
+              Complaints are decided by an independent reviewer — you cannot see complainant identities or investigation material. Where the reviewer has requested it, you may file one response.
+            </p>
+            {!complaints || complaints.length === 0 ? (
+              <p className="oi-meta">No complaints on record.</p>
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }}>
+                {complaints.map((c) => (
+                  <div key={c.id} style={{
+                    display: 'grid', gap: 4, padding: '10px 12px',
+                    borderRadius: 'var(--oi-radius-md)', border: '1px solid var(--oi-border-subtle)',
+                  }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span className="oi-meta" style={{ fontFamily: 'monospace' }}>{c.complaintRef}</span>
+                      <span className="oi-badge">{c.category.toLowerCase().replace(/_/g, ' ')}</span>
+                      <span className="oi-badge" style={{ color: 'var(--oi-text-tertiary)' }}>{c.status.toLowerCase().replace(/_/g, ' ')}</span>
+                      {c.status === 'AWAITING_RESPONSE' && !c.accusedResponse ? (
+                        <span style={{ marginLeft: 'auto' }}>
+                          <Button size="sm" variant="ghost" onClick={() => { setRespondTo(c); setRespondBody(''); }}>Respond</Button>
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="oi-meta" style={{ fontSize: 13 }}>{c.description}</div>
+                    {c.accusedResponse ? <div className="oi-meta" style={{ fontSize: 13 }}>your response: {c.accusedResponse}</div> : null}
+                    {c.decision ? <div className="oi-meta" style={{ fontSize: 13 }}>decision: {c.decision.toLowerCase()}{c.decisionNote ? ` — ${c.decisionNote}` : ''}</div> : null}
+                    <div className="oi-meta">filed {fmt(c.createdAt)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -839,6 +900,32 @@ export default function SheriffCommandPage() {
           <Input
             placeholder="Reason (optional)"
             value={resignReason} onChange={(e) => setResignReason(e.target.value)}
+          />
+        </div>
+      </Modal>
+
+      {/* ============================ complaint response ============================ */}
+      <Modal
+        open={!!respondTo} onClose={() => setRespondTo(null)}
+        title={respondTo ? `Respond to ${respondTo.complaintRef}` : 'Respond'}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRespondTo(null)}>Cancel</Button>
+            <Button disabled={!respondBody.trim()} onClick={() => void doRespond()}>File response</Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <p className="oi-meta">
+            {respondTo?.description}
+          </p>
+          <p className="oi-meta">
+            Your response goes to the independent reviewer handling this complaint. You
+            may respond once — it cannot be edited after filing.
+          </p>
+          <Input
+            placeholder="Your response to the allegation"
+            value={respondBody} onChange={(e) => setRespondBody(e.target.value)}
           />
         </div>
       </Modal>

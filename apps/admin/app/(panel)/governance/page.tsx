@@ -51,16 +51,31 @@ interface SheriffAction {
   commission?: { id: string; level: string; user?: { handle: string } | null } | null;
 }
 
+interface Complaint {
+  id: string; complaintRef: string; category: string; status: string;
+  description: string; evidence: string | null; createdAt: string;
+  accusedResponse: string | null; decisionNote: string | null;
+  complainant?: { handle: string } | null;
+  reviewer?: { handle: string } | null;
+  commission?: {
+    commissionRef: string | null; status: string; level: string;
+    user?: { handle: string } | null;
+  } | null;
+}
+
 const TONE: Record<string, 'ok' | 'warn' | 'danger' | 'info'> = {
   SCHEDULED: 'info', NOMINATIONS: 'warn', VOTING: 'warn', TALLYING: 'warn',
   CHALLENGED: 'danger', CERTIFIED: 'ok', CANCELLED: 'danger',
   OPEN: 'warn', UPHELD: 'danger', REJECTED: 'ok',
   ACTIVE: 'ok', SUSPENDED: 'warn', REVOKED: 'danger', EXPIRED: 'info', RESIGNED: 'info',
   ACCEPTED: 'ok', NOMINATED: 'info', WITHDRAWN: 'warn', DISQUALIFIED: 'danger',
+  FILED: 'warn', UNDER_REVIEW: 'info', AWAITING_RESPONSE: 'info',
+  SUBSTANTIATED: 'danger', DISMISSED: 'ok', ESCALATED: 'danger',
 };
 
 const E_STATUS = ['', 'SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED', 'CERTIFIED', 'CANCELLED'];
 const C_STATUS = ['', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED', 'RESIGNED'];
+const K_STATUS = ['', 'FILED', 'UNDER_REVIEW', 'AWAITING_RESPONSE', 'SUBSTANTIATED', 'DISMISSED', 'ESCALATED'];
 
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—');
 const fmtD = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString() : '—');
@@ -94,6 +109,13 @@ export default function GovernancePage() {
   const [commissions, setCommissions] = useState<Commission[] | null>(null);
   const [cStatus, setCStatus] = useState('ACTIVE');
   const [ledger, setLedger] = useState<SheriffAction[] | null>(null);
+  const [complaints, setComplaints] = useState<Complaint[] | null>(null);
+  const [kStatus, setKStatus] = useState('FILED');
+  const [complaintT, setComplaintT] = useState<Complaint | null>(null);
+  const [decideK, setDecideK] = useState<Complaint | null>(null);
+  const [decideKForm, setDecideKForm] = useState({ outcome: 'SUBSTANTIATED', note: '' });
+  const [reviewT, setReviewT] = useState<Commission | null>(null);
+  const [reviewForm, setReviewForm] = useState({ outcome: 'REINSTATED', note: '' });
   const [cands, setCands] = useState<Record<string, Candidacy[]>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -146,11 +168,17 @@ export default function GovernancePage() {
       if (r.ok && Array.isArray(r.data)) setLedger(r.data); else setLedger([]);
     });
   }, []);
+  const loadComplaints = useCallback(() => {
+    api.get<Complaint[]>(`/v1/governance/admin/complaints${kStatus ? `?status=${kStatus}` : ''}`).then((r) => {
+      if (r.ok && Array.isArray(r.data)) setComplaints(r.data); else setComplaints([]);
+    });
+  }, [kStatus]);
 
   useEffect(loadElections, [loadElections]);
   useEffect(loadChallenges, [loadChallenges]);
   useEffect(loadCommissions, [loadCommissions]);
   useEffect(loadLedger, [loadLedger]);
+  useEffect(loadComplaints, [loadComplaints]);
 
   const loadCands = async (e: Election) => {
     if (expanded === e.id) { setExpanded(null); return; }
@@ -267,6 +295,39 @@ export default function GovernancePage() {
     const r = await api.post(`/v1/governance/sheriff/actions/${reverseT.id}/reverse`, { reason });
     if (!r.ok) return fail(r.error);
     setReverseT(null); setReason(''); setMsg('Action reversed — case reopened, holder notified'); loadLedger();
+  };
+
+  const claimComplaint = async (c: Complaint) => {
+    const r = await api.post(`/v1/governance/admin/complaints/${c.id}/claim`, {});
+    if (!r.ok) return fail(r.error);
+    setMsg(`${c.complaintRef} claimed for review`); loadComplaints();
+  };
+
+  const requestResponse = async (c: Complaint) => {
+    const r = await api.post(`/v1/governance/admin/complaints/${c.id}/request-response`, {});
+    if (!r.ok) return fail(r.error);
+    setMsg(`Response channel opened — the accused has been notified`); loadComplaints();
+  };
+
+  const doDecideK = async () => {
+    if (!decideK) return;
+    const r = await api.post(`/v1/governance/admin/complaints/${decideK.id}/decide`, {
+      outcome: decideKForm.outcome, note: decideKForm.note,
+    });
+    if (!r.ok) return fail(r.error);
+    setDecideK(null); setDecideKForm({ outcome: 'SUBSTANTIATED', note: '' });
+    setMsg(`Complaint ${decideKForm.outcome.toLowerCase()}`); loadComplaints(); loadCommissions();
+  };
+
+  const doReviewSuspension = async () => {
+    if (!reviewT) return;
+    const r = await api.post(`/v1/governance/admin/commissions/${reviewT.id}/review-suspension`, {
+      outcome: reviewForm.outcome, note: reviewForm.note || undefined,
+    });
+    if (!r.ok) return fail(r.error);
+    setReviewT(null); setReviewForm({ outcome: 'REINSTATED', note: '' });
+    setMsg(`Suspension ${reviewForm.outcome === 'REINSTATED' ? 'lifted — commission reinstated' : 'upheld'}`);
+    loadCommissions();
   };
 
   return (
@@ -412,8 +473,50 @@ export default function GovernancePage() {
                     <Btn sm kind="ghost" onClick={() => { setStatusT({ c, to: 'REVOKED' }); setReason(''); setReviewer(''); }}>Revoke</Btn>
                   </span>
                 ) : c.status === 'SUSPENDED' && allowed ? (
-                  <Btn sm kind="ghost" onClick={() => { setStatusT({ c, to: 'REVOKED' }); setReason(''); setReviewer(''); }}>Revoke</Btn>
+                  <span style={{ display: 'flex', gap: 6 }}>
+                    <Btn sm onClick={() => { setReviewT(c); setReviewForm({ outcome: 'REINSTATED', note: '' }); }}>Review</Btn>
+                    <Btn sm kind="ghost" onClick={() => { setStatusT({ c, to: 'REVOKED' }); setReason(''); setReviewer(''); }}>Revoke</Btn>
+                  </span>
                 ) : null}</Td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+
+      {/* ============================== sheriff complaints ============================== */}
+      <Card title="Sheriff complaints — independent review">
+        <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+          {K_STATUS.map((s) => (
+            <Btn key={s || 'all'} sm kind={kStatus === s ? 'primary' : 'ghost'} onClick={() => setKStatus(s)}>{s || 'All'}</Btn>
+          ))}
+        </div>
+        {!complaints ? <span className="oi-spin" /> : complaints.length === 0 ? <Empty>No complaints in this state.</Empty> : (
+          <Table head={['Ref', 'Accused', 'Commission', 'Category', 'Filed', 'Reviewer', 'Status', 'Actions']}>
+            {complaints.map((c) => (
+              <tr key={c.id}>
+                <Td mono style={{ fontSize: 11 }}>{c.complaintRef}</Td>
+                <Td>@{c.commission?.user?.handle ?? '—'}</Td>
+                <Td><Badge tone="info">{c.commission?.level ?? '—'}</Badge>
+                  <div className="oi-text-tertiary" style={{ fontSize: 10 }}>{c.commission?.commissionRef ?? ''}</div></Td>
+                <Td><Badge tone="info">{c.category.replaceAll('_', ' ')}</Badge></Td>
+                <Td mono>{fmtD(c.createdAt)}</Td>
+                <Td>@{c.reviewer?.handle ?? '—'}</Td>
+                <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
+                <Td>
+                  <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <Btn sm kind="ghost" onClick={() => setComplaintT(c)}>File</Btn>
+                    {allowed && c.status === 'FILED' && !c.reviewer ? (
+                      <Btn sm onClick={() => void claimComplaint(c)}>Claim</Btn>
+                    ) : null}
+                    {allowed && c.status === 'UNDER_REVIEW' && !c.accusedResponse ? (
+                      <Btn sm kind="ghost" onClick={() => void requestResponse(c)}>Request response</Btn>
+                    ) : null}
+                    {allowed && ['UNDER_REVIEW', 'AWAITING_RESPONSE'].includes(c.status) ? (
+                      <Btn sm kind="primary" onClick={() => { setDecideK(c); setDecideKForm({ outcome: 'SUBSTANTIATED', note: '' }); }}>Decide</Btn>
+                    ) : null}
+                  </span>
+                </Td>
               </tr>
             ))}
           </Table>
@@ -620,6 +723,86 @@ export default function GovernancePage() {
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
           <Btn onClick={() => setReverseT(null)}>Back</Btn>
           <Btn kind="primary" onClick={() => void doReverse()}>Reverse</Btn>
+        </div>
+      </Modal>
+
+      <Modal open={!!complaintT} onClose={() => setComplaintT(null)} title={`Case file — ${complaintT?.complaintRef}`}>
+        {complaintT ? (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <Badge tone="info">{complaintT.category.replaceAll('_', ' ')}</Badge>
+              <Badge tone={TONE[complaintT.status]}>{complaintT.status}</Badge>
+              <span className="oi-text-tertiary" style={{ fontSize: 12 }}>
+                accused @{complaintT.commission?.user?.handle ?? '—'} · {complaintT.commission?.commissionRef ?? ''} ·
+                complainant @{complaintT.complainant?.handle ?? '—'} · reviewer @{complaintT.reviewer?.handle ?? 'unassigned'}
+              </span>
+            </div>
+            <div>
+              <div className="oi-caption oi-text-tertiary">DESCRIPTION</div>
+              <p style={{ fontSize: 13, margin: '4px 0 0' }}>{complaintT.description}</p>
+            </div>
+            {complaintT.evidence ? (
+              <div>
+                <div className="oi-caption oi-text-tertiary">EVIDENCE (confidential — never shown to the accused)</div>
+                <p style={{ fontSize: 13, margin: '4px 0 0' }}>{complaintT.evidence}</p>
+              </div>
+            ) : null}
+            {complaintT.accusedResponse ? (
+              <div>
+                <div className="oi-caption oi-text-tertiary">ACCUSED RESPONSE</div>
+                <p style={{ fontSize: 13, margin: '4px 0 0' }}>{complaintT.accusedResponse}</p>
+              </div>
+            ) : null}
+            {complaintT.decisionNote ? (
+              <div>
+                <div className="oi-caption oi-text-tertiary">DECISION</div>
+                <p style={{ fontSize: 13, margin: '4px 0 0' }}>{complaintT.decisionNote}</p>
+              </div>
+            ) : null}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <Btn onClick={() => setComplaintT(null)}>Close</Btn>
+              {allowed && complaintT.status === 'FILED' && !complaintT.reviewer ? (
+                <Btn kind="primary" onClick={() => { setComplaintT(null); void claimComplaint(complaintT); }}>Claim for review</Btn>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal open={!!decideK} onClose={() => setDecideK(null)} title={`Decide — ${decideK?.complaintRef}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          The decision is final on this record — the complaint, response, and evidence
+          stay intact in the audit history.
+        </p>
+        <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+          <Select value={decideKForm.outcome} onChange={(e) => setDecideKForm({ ...decideKForm, outcome: e.target.value })}>
+            <option value="SUBSTANTIATED">Substantiated — complaint upheld</option>
+            <option value="DISMISSED">Dismissed — no finding</option>
+            <option value="ESCALATED">Escalated — refer to platform administration</option>
+          </Select>
+          <textarea placeholder="Decision note (required)" style={textarea} value={decideKForm.note} onChange={(e) => setDecideKForm({ ...decideKForm, note: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setDecideK(null)}>Back</Btn>
+            <Btn kind="primary" onClick={() => void doDecideK()}>Confirm decision</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!reviewT} onClose={() => setReviewT(null)} title={`Suspension review — @${reviewT?.user?.handle}`}>
+        <p style={{ fontSize: 13, color: 'var(--oi-text-secondary)' }}>
+          An independent reviewer decides whether the suspension stands. The original
+          suspender is barred from reviewing their own intervention.
+        </p>
+        <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+          <Select value={reviewForm.outcome} onChange={(e) => setReviewForm({ ...reviewForm, outcome: e.target.value })}>
+            <option value="REINSTATED">Reinstate — commission returns to ACTIVE</option>
+            <option value="UPHELD">Uphold — suspension stands</option>
+          </Select>
+          <Input placeholder="Review note (optional)" value={reviewForm.note} onChange={(e) => setReviewForm({ ...reviewForm, note: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Btn onClick={() => setReviewT(null)}>Back</Btn>
+            <Btn kind="primary" onClick={() => void doReviewSuspension()}>Confirm review</Btn>
+          </div>
         </div>
       </Modal>
     </div>

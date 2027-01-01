@@ -935,6 +935,51 @@ active commission (read-only). Mobile follows.
     (bodies stay confidential). Web `/appeals` is the member-facing
     file-and-track surface, linked from Settings.
 
+**Phase 3g — accountability, misconduct and recall (PROMPT 16)** ✅ landed
+13a. Complaints — `SheriffComplaint` (ref OI-K-XXXXXXXX, complainant,
+    commission + jurisdiction snapshot, nine published categories,
+    description, confidential evidence, status, reviewer, decision).
+    Members file via `POST governance/complaints` (never against
+    their own commission); `GET complaints/mine` tracks their trail.
+13b. Investigation — the accused sees the allegation + their response
+    channel only (`GET sheriff/complaints`): complainant identity and
+    evidence stay reviewer-side. `POST admin/complaints/:id/claim`
+    is structurally barred for both parties; `request-response`
+    opens a one-shot accused reply (`sheriff/complaints/:id/respond`);
+    `decide` lands SUBSTANTIATED / DISMISSED / ESCALATED with note,
+    notification, and electoral-admin escalation on non-dismissals.
+13c. Recall — `RecallPetition` (ref OI-P-XXXXXXXX) opens against an
+    ACTIVE, non-caretaker, other-holder commission; threshold +
+    window freeze at creation from charter config
+    (`governance.recallPetitionThreshold|Days`, default 25 / 21d).
+    Initiator auto-signs; each signer clears the shared voter floor
+    (`GovernanceService.assertVoterFloor`); the accused can't sign.
+    At threshold the petition self-schedules the ONLY source of
+    `ElectionKind.RECALL` elections — born published, voting opens
+    after `recallVotingOpenDelayHours`; under threshold at window
+    close the sweep lapses it. `voterRules.allowCreatorVote` is set
+    so the community initiator isn't admin-recused.
+13d. Recall voting reuses the confidential ballot rail verbatim —
+    `ElectionBallot.choice` RECALL/RETAIN, receipts + recount count
+    choices; `certify` on a passing recall runs `finishCommissionEnd`
+    on the petition's commission (case handback, audit, succession
+    alarm) and mints nothing; RETAIN leaves the commission standing
+    and the petition COMPLETES either way. Removal is never
+    administrative — the ballot decides.
+13e. Suspension review — `POST admin/commissions/:id/review-suspension`:
+    an oversight-tier reviewer other than the suspender decides
+    REINSTATED (authority restored, term permitting) or UPHELD;
+    the suspension itself (reason + audit + instant permission
+    revocation + notification) rides the existing suspend rail.
+13f. Surfaces — web `/elections` carries the petition register
+    (sign buttons), complaint + recall modals on community-sheriff
+    rows, RECALL badges and the RECALL/RETAIN ballot on the election
+    page; the sheriff console Commission tab shows complaints
+    against the holder with the respond channel; the admin
+    governance panel gained the complaint queue (claim / request
+    response / five-field case file / decide) and the suspension
+    review modal on SUSPENDED rows.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

@@ -1,4 +1,5 @@
 import type { CommunityElection } from '@prisma/client';
+import { AccountabilityService } from './accountability.service';
 import { ElectionsService } from './elections.service';
 import { GovernanceService } from './governance.service';
 import { GovernanceSweepService } from './sweep.service';
@@ -17,6 +18,7 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
   tieBreak: 'EARLIEST_CANDIDACY' as const, termDays: null, challengeWindowHours: 48,
   challengesCloseAt: null, voterRules: null, candidateRules: null,
   publishedAt: null, publishedById: null,
+  kind: 'REGULAR' as const, recallPetitionId: null,
   createdAt: new Date(NOW - 30 * DAY),
   ...over,
 });
@@ -25,6 +27,7 @@ const makePrisma = () => ({
   communityElection: {
     findMany: jest.fn().mockResolvedValue([]),
     findFirst: jest.fn().mockResolvedValue(null),
+    findUnique: jest.fn().mockResolvedValue({ kind: 'REGULAR' }),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
   electionCandidacy: { count: jest.fn().mockResolvedValue(2) },
@@ -46,8 +49,12 @@ const svc = () => {
   const prisma = makePrisma();
   const electionsDispatch = { notify: jest.fn().mockResolvedValue(null) };
   const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService, electionsDispatch as never);
+  const accountability = { lapseDuePetitions: jest.fn().mockResolvedValue(0) };
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
-  return { s: new GovernanceSweepService(prisma as never, elections, dispatch as never), prisma, dispatch, electionsDispatch };
+  return {
+    s: new GovernanceSweepService(prisma as never, elections, accountability as unknown as AccountabilityService, dispatch as never),
+    prisma, dispatch, electionsDispatch, accountability,
+  };
 };
 
 describe('GovernanceSweepService — phase transitions', () => {

@@ -204,6 +204,36 @@ export class ElectionsService {
       viewer = { hasVoted: !!participation, candidacyId: candidacy?.id ?? null };
     }
 
+    // Recall elections carry petition context + choice tallies instead of
+    // a candidate field — the "candidacies" list stays empty by design.
+    let recall: {
+      petitionRef: string; commissionRef: string | null; sheriffHandle: string;
+      choices: { RECALL: number; RETAIN: number } | null;
+    } | null = null;
+    if (election.kind === 'RECALL' && election.recallPetitionId) {
+      const petition = await this.prisma.recallPetition.findUnique({
+        where: { id: election.recallPetitionId },
+        include: {
+          commission: {
+            select: {
+              commissionRef: true,
+              user: { select: { handle: true, profile: { select: { displayName: true } } } },
+            },
+          },
+        },
+      });
+      if (petition) {
+        recall = {
+          petitionRef: petition.petitionRef,
+          commissionRef: petition.commission.commissionRef,
+          sheriffHandle: petition.commission.user.handle,
+          choices: tallied
+            ? { RECALL: counts['RECALL'] ?? 0, RETAIN: counts['RETAIN'] ?? 0 }
+            : null,
+        };
+      }
+    }
+
     return {
       ...this.publicElection(election),
       candidacies: election.candidacies.map((c) => ({
@@ -212,6 +242,7 @@ export class ElectionsService {
         ballots: tallied ? (counts[c.id] ?? 0) : null,
       })),
       totalBallots: tallied ? Object.values(counts).reduce((a, b) => a + b, 0) : null,
+      recall,
       viewer,
     };
   }
@@ -305,6 +336,9 @@ export class ElectionsService {
   /** Self-nomination during NOMINATIONS — candidacy is ACCEPTED by default. */
   async nominate(userId: string, electionId: string, statement?: string) {
     const election = await this.mustElection(electionId);
+    if (election.kind === 'RECALL') {
+      throw new BadRequestException('A recall election has no candidacies');
+    }
     if (election.status !== 'NOMINATIONS') {
       throw new ConflictException('Nominations are not open for this election');
     }
@@ -355,7 +389,10 @@ export class ElectionsService {
    * SHA-256 lands on the ballot row, so the voter can later verify
    * inclusion via `verifyReceipt` without any identity link.
    */
-  async vote(userId: string, electionId: string, candidacyId: string) {
+  async vote(
+    userId: string, electionId: string,
+    input: { candidacyId?: string; recallChoice?: 'RECALL' | 'RETAIN' },
+  ) {
     const election = await this.mustElection(electionId);
     if (election.status !== 'VOTING') {
       throw new ConflictException('Voting is not open for this election');
@@ -365,13 +402,25 @@ export class ElectionsService {
     if (now < election.votingOpenAt.getTime() || now >= election.votingCloseAt.getTime()) {
       throw new ConflictException('Outside the voting window');
     }
-    // Candidate impersonation: the selection must be an ACCEPTED candidacy
-    // of THIS election — a foreign or fabricated id never lands.
-    const candidacy = await this.prisma.electionCandidacy.findFirst({
-      where: { id: candidacyId, electionId, status: 'ACCEPTED' },
-      select: { id: true, userId: true },
-    });
-    if (!candidacy) throw new BadRequestException('Not an accepted candidacy in this election');
+    const isRecall = election.kind === 'RECALL';
+    let candidacy: { id: string; userId: string } | null = null;
+    if (isRecall) {
+      // A recall ballot is a choice, never a candidacy.
+      if (!input.recallChoice || input.candidacyId) {
+        throw new BadRequestException('A recall ballot carries a recall choice, not a candidacy');
+      }
+    } else {
+      if (!input.candidacyId || input.recallChoice) {
+        throw new BadRequestException('This election requires a candidacy selection');
+      }
+      // Candidate impersonation: the selection must be an ACCEPTED candidacy
+      // of THIS election — a foreign or fabricated id never lands.
+      candidacy = await this.prisma.electionCandidacy.findFirst({
+        where: { id: input.candidacyId, electionId, status: 'ACCEPTED' },
+        select: { id: true, userId: true },
+      });
+      if (!candidacy) throw new BadRequestException('Not an accepted candidacy in this election');
+    }
     await this.assertVoterEligible(userId, election);
 
     // Recusal — published rules:
@@ -383,10 +432,15 @@ export class ElectionsService {
     if (election.createdById === userId && !vRules.allowCreatorVote) {
       throw new ForbiddenException('The administrator of this election is recused from voting');
     }
-    if (candidacy.userId === userId && !cRules.allowSelfVote) {
+    if (!isRecall && candidacy!.userId === userId && !cRules.allowSelfVote) {
       throw new ForbiddenException('Candidates may not vote for themselves in this election');
     }
 
+    const ballot = {
+      electionId,
+      candidacyId: candidacy?.id ?? null,
+      recallChoice: isRecall ? input.recallChoice! : null,
+    };
     const receipt = randomBytes(24).toString('base64url');
     const receiptHash = createHash('sha256').update(receipt).digest('hex');
     try {
@@ -394,7 +448,7 @@ export class ElectionsService {
         // Participation first — the unique index rejects a duplicate before
         // any anonymous ballot is written, so a failed vote leaves nothing.
         await tx.electionParticipation.create({ data: { electionId, voterId: userId } });
-        await tx.electionBallot.create({ data: { electionId, candidacyId, receiptHash } });
+        await tx.electionBallot.create({ data: { ...ballot, receiptHash } });
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
@@ -403,7 +457,7 @@ export class ElectionsService {
           throw new ConflictException('Ballot already cast in this election');
         }
         // receipt_hash collision — cryptographically negligible; regenerate once.
-        return this.retryReceipt(userId, electionId, candidacyId);
+        return this.retryReceipt(userId, electionId, ballot);
       }
       throw e;
     }
@@ -413,10 +467,13 @@ export class ElectionsService {
   }
 
   /** Second attempt on a (negligible) receipt-hash collision. */
-  private async retryReceipt(userId: string, electionId: string, candidacyId: string) {
+  private async retryReceipt(
+    userId: string, electionId: string,
+    ballot: { candidacyId: string | null; recallChoice: 'RECALL' | 'RETAIN' | null },
+  ) {
     const receipt = randomBytes(24).toString('base64url');
     const receiptHash = createHash('sha256').update(receipt).digest('hex');
-    await this.prisma.electionBallot.create({ data: { electionId, candidacyId, receiptHash } });
+    await this.prisma.electionBallot.create({ data: { electionId, ...ballot, receiptHash } });
     await this.audit(userId, 'governance.ballot_cast', electionId, {});
     return { cast: true, receipt };
   }
@@ -431,12 +488,15 @@ export class ElectionsService {
     const receiptHash = createHash('sha256').update(code).digest('hex');
     const ballot = await this.prisma.electionBallot.findUnique({
       where: { receiptHash },
-      select: { electionId: true, candidacyId: true, createdAt: true },
+      select: { electionId: true, candidacyId: true, recallChoice: true, createdAt: true },
     });
     if (!ballot || ballot.electionId !== electionId) {
       throw new NotFoundException('No ballot matches that receipt');
     }
-    return { counted: true, candidacyId: ballot.candidacyId, castAt: ballot.createdAt };
+    return {
+      counted: true, candidacyId: ballot.candidacyId,
+      recallChoice: ballot.recallChoice, castAt: ballot.createdAt,
+    };
   }
 
   /**
@@ -696,6 +756,9 @@ export class ElectionsService {
     if (election.status !== 'TALLYING') {
       throw new ConflictException('Only a tallied election can be certified');
     }
+    if (election.kind === 'RECALL') {
+      return this.certifyRecall(actor, election, reviewerId);
+    }
 
     // The full pre-certification checklist — any failed gate refuses the
     // certification and the complete report lands in the audit trail.
@@ -800,6 +863,101 @@ export class ElectionsService {
       `The ${label} election is certified and sheriff commission${commissions.rows.length > 1 ? 's are' : ' is'} active.`,
       `gov:certified:${electionId}`);
     return { certified: true, resultRef, commissions: commissions.rows, skipped: commissions.skipped };
+  }
+
+  /**
+   * Recall certification (PROMPT 16) — a RECALL election terminates the
+   * commission it was called against when RECALL ballots clear the
+   * charter-configured approval share (default simple majority of votes
+   * cast). No commissions are minted; a retained sheriff serves on.
+   * "Not arbitrary removal": the margin comes from election policy
+   * (`governance.recallApprovalPct`), and the same integrity checklist,
+   * challenge window and countersignature rules apply as any election.
+   */
+  private async certifyRecall(
+    actor: ElectoralActor, election: CommunityElection, reviewerId?: string,
+  ) {
+    const adminId = actor.id;
+    const verification = await this.verificationReport(election);
+    if (!verification.ok) {
+      await this.audit(adminId, 'governance.certify_blocked', election.id, {
+        failed: verification.checks.filter((c) => !c.ok).map((c) => c.key),
+        report: verification, kind: 'RECALL',
+      });
+      const reasons = verification.checks.filter((c) => !c.ok).map((c) => c.detail).join('; ');
+      throw new ConflictException(`Certification refused — ${reasons}`);
+    }
+    await this.assertSecondReviewer(actor, reviewerId, [election.createdById]);
+
+    const snapshot = (election.tallySnapshot ?? {}) as unknown as TallySnapshot;
+    const counts = snapshot.counts ?? {};
+    const recall = counts['RECALL'] ?? 0;
+    const retain = counts['RETAIN'] ?? 0;
+    const turnout = recall + retain;
+    const approvalPct = await this.configInt('governance.recallApprovalPct', 50);
+    // The recall bar: approvalPct% of ballots cast must say RECALL.
+    // Strict comparison — at exactly 50% the incumbent is retained.
+    const recalled = turnout > 0 && recall * 100 > approvalPct * turnout;
+    const now = new Date();
+    const resultRef = `OI-R-${election.id.slice(0, 8)}-${(snapshot.digest ?? '').slice(0, 8)}`.toUpperCase();
+
+    const petition = election.recallPetitionId
+      ? await this.prisma.recallPetition.findUnique({ where: { id: election.recallPetitionId } })
+      : null;
+    const commission = petition
+      ? await this.prisma.sheriffCommission.findUnique({ where: { id: petition.commissionId } })
+      : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      if (recalled && commission && ['ACTIVE', 'SUSPENDED'].includes(commission.status)) {
+        await tx.sheriffCommission.update({
+          where: { id: commission.id },
+          data: {
+            status: 'REVOKED', revokedById: adminId, revokedAt: now,
+            revokeReason: `Community recall — certified ${resultRef}`,
+          },
+        });
+      }
+      if (petition) {
+        await tx.recallPetition.update({
+          where: { id: petition.id }, data: { status: 'COMPLETED' },
+        });
+      }
+      await tx.communityElection.update({
+        where: { id: election.id },
+        data: {
+          status: 'CERTIFIED', certifiedById: adminId, certifiedAt: now,
+          certifiedReviewerId: reviewerId ?? null, resultRef,
+        },
+      });
+    });
+
+    await this.audit(adminId, 'governance.recall_certified', election.id, {
+      petitionRef: petition?.petitionRef ?? null, commissionId: commission?.id ?? null,
+      recall, retain, turnout, approvalPct, recalled, resultRef,
+      reviewerId: reviewerId ?? null, tallyDigest: snapshot.digest ?? null,
+    });
+    if (recalled && commission) {
+      await this.finishCommissionEnd(adminId, commission, 'REVOKED', {
+        reason: `Community recall — certified ${resultRef}`, reviewerId,
+      });
+    }
+    const label = await this.nodeLabel(election);
+    if (commission) {
+      await this.dispatch.notify({
+        userId: commission.userId, kind: 'GOVERNANCE',
+        title: recalled ? 'Recalled by your community' : 'Recall vote did not pass',
+        body: recalled
+          ? `The ${label} recall vote is certified — your commission is revoked (${resultRef}).`
+          : `The ${label} recall vote is certified — ${recall} recall / ${retain} retain. Your commission stands.`,
+        targetType: 'ELECTION', targetId: election.id,
+        dedupeKey: `gov:recall-outcome:${election.id}`,
+      });
+    }
+    await this.notifyFollowers(election, recalled ? 'Sheriff recalled' : 'Recall vote concluded',
+      `The ${label} recall vote is certified: ${recall} recall / ${retain} retain — the sheriff ${recalled ? 'is removed' : 'is retained'}.`,
+      `gov:recall-certified:${election.id}`);
+    return { certified: true, resultRef, recalled, recall, retain };
   }
 
   /**
@@ -1143,6 +1301,7 @@ export class ElectionsService {
   }) {
     return {
       id: e.id, level: e.level, status: e.status, seats: e.seats,
+      kind: e.kind,
       name: e.name, description: e.description,
       countryId: e.countryId, adminAreaId: e.adminAreaId, localityId: e.localityId,
       country: e.country?.name ?? null, countryIso: e.country?.iso2 ?? null,
@@ -1173,10 +1332,25 @@ export class ElectionsService {
 
   /** Live recount — the independent count verification compares against. */
   async recount(electionId: string): Promise<Record<string, number>> {
+    const election = await this.prisma.communityElection.findUnique({
+      where: { id: electionId }, select: { kind: true },
+    });
+    if (election?.kind === 'RECALL') {
+      // Recall ballots key on the choice — 'RECALL'/'RETAIN' — there is
+      // no candidacy dimension.
+      const grouped = await this.prisma.electionBallot.groupBy({
+        by: ['recallChoice'], where: { electionId }, _count: { _all: true },
+      });
+      return Object.fromEntries(
+        grouped.filter((g) => g.recallChoice).map((g) => [g.recallChoice!, g._count._all]),
+      );
+    }
     const grouped = await this.prisma.electionBallot.groupBy({
       by: ['candidacyId'], where: { electionId }, _count: { _all: true },
     });
-    return Object.fromEntries(grouped.map((g) => [g.candidacyId, g._count._all]));
+    return Object.fromEntries(
+      grouped.filter((g) => g.candidacyId).map((g) => [g.candidacyId!, g._count._all]),
+    );
   }
 
   /**

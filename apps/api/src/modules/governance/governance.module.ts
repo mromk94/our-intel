@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ModerationModule } from '../moderation/moderation.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { AccountabilityService } from './accountability.service';
 import { CharterController } from './charter.controller';
 import { CharterService } from './charter.service';
 import { CommissionsService } from './commissions.service';
@@ -20,8 +21,11 @@ import { SheriffService } from './sheriff.service';
   ],
   providers: [
     GovernanceService, ElectionsService, GovernanceSweepService, CharterService,
-    JurisdictionService, SheriffService, CommissionsService,
+    JurisdictionService, SheriffService, CommissionsService, AccountabilityService,
   ],
-  exports: [GovernanceService, ElectionsService, CharterService, JurisdictionService, SheriffService, CommissionsService],
+  exports: [
+    GovernanceService, ElectionsService, CharterService, JurisdictionService,
+    SheriffService, CommissionsService, AccountabilityService,
+  ],
 })
 export class GovernanceModule {}

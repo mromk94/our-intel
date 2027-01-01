@@ -262,6 +262,43 @@ export class GovernanceService {
     return null;
   }
 
+  /**
+   * The universal voter floor — ACTIVE account, minimum account age, no
+   * live ALL_WRITE restriction, residency inside the node. Shared by
+   * elections (per-election rules tighten it further) and recall
+   * petitions (the floor is the whole test — signatures are votes).
+   */
+  async assertVoterFloor(
+    userId: string,
+    node: { level: JurisdictionLevel; countryId: string; adminAreaId?: string | null; localityId?: string | null },
+    minAccountAgeDays = 0,
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { status: true, createdAt: true },
+    });
+    if (!user || user.status !== 'ACTIVE') {
+      throw new ForbiddenException('Account is not eligible to participate');
+    }
+    if (Date.now() - user.createdAt.getTime() < minAccountAgeDays * 864e5) {
+      throw new ForbiddenException(`Accounts must be at least ${minAccountAgeDays} days old to participate`);
+    }
+    const restriction = await this.prisma.userRestriction.findFirst({
+      where: {
+        userId, kind: 'ALL_WRITE', liftedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      select: { id: true },
+    });
+    if (restriction) {
+      throw new ForbiddenException('Account restrictions prevent participation');
+    }
+    const jurisdiction = await this.resolveUserJurisdiction(userId);
+    if (!jurisdiction || !(await this.nodeCovers(node, jurisdiction))) {
+      throw new ForbiddenException('Your residency is outside this jurisdiction');
+    }
+  }
+
   /** Caller's resolved governance permissions — the catalog in `governance.policy`. */
   permissionsFor(role: UserRole, activeCommissionCount = 0): Set<GovernancePermission> {
     return governancePermissionsFor(role, activeCommissionCount);

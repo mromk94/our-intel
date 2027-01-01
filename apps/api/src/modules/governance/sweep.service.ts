@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import type { CommunityElection, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
+import { AccountabilityService } from './accountability.service';
 import { ElectionsService } from './elections.service';
 
 /**
@@ -23,6 +24,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     private readonly elections: ElectionsService,
+    private readonly accountability: AccountabilityService,
     private readonly dispatch: NotificationDispatchService,
   ) {}
 
@@ -42,6 +44,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
       await this.advanceElections(now);
       await this.expireCommissions(now);
       await this.warnCaretakerFollowUps(now);
+      await this.accountability.lapseDuePetitions(now);
     } catch (e) {
       this.log.error(`sweep tick failed: ${(e as Error).message}`);
     } finally {
@@ -61,10 +64,11 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     }
 
     // NOMINATIONS → VOTING at votingOpenAt — requires ≥1 ACCEPTED
-    // candidacy, otherwise the election auto-cancels.
+    // candidacy, otherwise the election auto-cancels. Recall elections
+    // have no candidacies by design — they always advance to voting.
     const toVote = await this.dueElections('NOMINATIONS', { votingOpenAt: { lte: now } });
     for (const e of toVote) {
-      const accepted = await this.prisma.electionCandidacy.count({
+      const accepted = e.kind === 'RECALL' ? 1 : await this.prisma.electionCandidacy.count({
         where: { electionId: e.id, status: 'ACCEPTED' },
       });
       if (accepted === 0) {
