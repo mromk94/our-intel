@@ -1,0 +1,2 @@
+ALTER TYPE "TargetType" ADD VALUE 'BRIEFING';
+ALTER TYPE "NotificationKind" ADD VALUE 'BRIEFING';

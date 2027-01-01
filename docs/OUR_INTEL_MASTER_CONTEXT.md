@@ -1363,3 +1363,56 @@ same draft/media pipeline, friendlier surface.
   link → outbox → INCIDENT notification to INSTANT follower, PATCH
   frequency, self-comment skip. 170/170 API tests, api/web tsc,
   flutter analyze. Screenshots docs/design/after/p16-*.png.
+
+## OUR INTEL 2.0 — PROMPT 17: DAILY BRIEFING (+ comment UX fix)
+
+Personalized editorial digest generated strictly from real platform
+data — followed geo/topic/incident scope, verified kept apart from
+unverified community submissions, source links on every item.
+
+- **Schema** — `NotificationKind.BRIEFING` + `TargetType.BRIEFING`
+  (enum-value migration `20270101100000_briefing_enums_p17`). Prefs
+  live in `user_preferences.personalization.briefing` (JSONB merge —
+  no table).
+- **API** — `modules/briefing/`: `GET /v1/briefing?kind=` (MORNING/
+  EVENING/WEEKLY/MANUAL windows 14h/14h/168h/24h), `GET/PUT
+  /v1/briefing/preferences` (enabled windows, local times, weeklyDay,
+  tz, include{country,adminArea,locality,category}Ids), `POST
+  /v1/briefing/generate` (manual + `briefing.ready` outbox). Scope =
+  geoFollows ∪ prefs.include ∪ homeLocality fallback → global
+  (personalized:false). Sections: developments{verified,unverified}
+  (corroboration-ranked), incidents (followed rooms with new linked
+  reports + staff updates in window), community (ANNOUNCEMENT),
+  resolved, trending (category×area volume), mapPoints (ST_X/ST_Y).
+- **Scheduler** — `BriefingScheduler` 60s tick scans prefs docs,
+  computes local-time windows via Intl tz parts, emits
+  `briefing.ready`; `lastSent{kind}:{at,bucket}` jsonb bookkeeping =
+  at-most-once per local-date window, restart-safe. Relay handler →
+  BRIEFING notification (targetType BRIEFING → /briefing) + realtime.
+- **Web** — `/briefing` editorial page: masthead (weekday date, scope,
+  window, generated-at, honest "not personalized" note), kind
+  segment, Generate now, Schedule panel (window toggles + time/day
+  pickers + tz + include pickers: geography search chips + category
+  FilterChips), maplibre map snippet, section headers (rule glyph),
+  compact intel cards (category color, VerificationBadge, place,
+  reltime, counts, "community submission" flag, Source ref link),
+  incident-change cards (status tone, new reports/updates, update
+  excerpt), resolved cards, trending chips. Rail entry "Your
+  Briefing" + prefs shortcut pin. `.oi-brief-*` CSS.
+- **Notifications fix** — INCIDENT target now routes to
+  `/incidents/:id` (was /intel), BRIEFING → `/briefing`.
+- **Mobile** — `screens/briefing.dart`: masthead, kind ChoiceChips +
+  Generate, verified/community-separated tiles → /intel, incident
+  cards → /incidents, resolved, trending, schedule bottom sheet
+  (SwitchListTiles + showTimePicker). Route /briefing, Profile entry.
+- **Comment UX fix** — CommentItem redesigned: each comment owns an
+  inline reply composer (input + post, no scroll-up) and all 4
+  reaction kinds always visible; web intel + incident-room pages +
+  design-system updated (`onReply`→`onPostReply`). Mobile
+  `_CommentTile` is now stateful: reaction chips (UPVOTE/SUPPORT/
+  INSIGHTFUL/URGENT toggle via PUT/DELETE /v1/comments/:id/reactions/
+  :kind), inline reply field nested into the loaded tree.
+- **Verified** — live: GET briefing sections populated (9-report
+  incident, 8 map points), PUT prefs, POST generate → outbox →
+  BRIEFING notification. 170/170 API tests, api/web tsc,
+  flutter analyze. Screenshots p17-briefing{,-m}.png.

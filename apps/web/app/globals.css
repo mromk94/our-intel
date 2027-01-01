@@ -1528,3 +1528,116 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
   .oi-room-hero__top > div { margin-left: 0 !important; width: 100%; }
   .oi-room-hero__title { font-size: 20px; }
 }
+
+/* ============================ PROMPT 17 — Briefing ==================== */
+
+.oi-brief-hero {
+  padding: var(--oi-space-6) 0 var(--oi-space-5);
+  border-bottom: 1px solid var(--oi-border-subtle);
+  margin-bottom: var(--oi-space-6);
+}
+.oi-brief-hero__title {
+  margin: var(--oi-space-1) 0 var(--oi-space-2);
+  font-size: clamp(26px, 4vw, 38px);
+  font-weight: 750; letter-spacing: -0.02em; line-height: 1.1;
+}
+.oi-brief-hero__sub {
+  margin: 0 0 var(--oi-space-4);
+  color: var(--oi-text-secondary); font-size: 14px; max-width: 62ch;
+}
+.oi-brief-hero__controls {
+  display: flex; flex-wrap: wrap; gap: var(--oi-space-3);
+  align-items: center; justify-content: space-between;
+}
+
+.oi-brief-section { margin-bottom: var(--oi-space-7); }
+.oi-brief-h {
+  display: flex; align-items: center; gap: var(--oi-space-3);
+  font-size: 17px; font-weight: 700; letter-spacing: -0.01em;
+  margin: 0 0 var(--oi-space-4);
+}
+.oi-brief-h__rule {
+  display: inline-block; width: 22px; height: 3px; border-radius: 2px;
+  background: var(--oi-accent-primary);
+}
+
+.oi-brief-grid {
+  display: grid; gap: var(--oi-space-3);
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.oi-brief-card {
+  display: flex; flex-direction: column; gap: var(--oi-space-2);
+  padding: var(--oi-space-4);
+  border-radius: var(--oi-radius-lg);
+  background: var(--oi-glass-solid-primary);
+  border: 1px solid var(--oi-glass-border);
+  color: var(--oi-text-primary);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.oi-brief-card:hover { border-color: var(--oi-border-strong); transform: translateY(-1px); }
+.oi-brief-card__cat {
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em;
+}
+.oi-brief-card__title { font-size: 15px; font-weight: 650; line-height: 1.35; }
+.oi-brief-card__meta {
+  display: flex; flex-wrap: wrap; gap: var(--oi-space-2) var(--oi-space-3);
+  align-items: center; font-size: 12px; color: var(--oi-text-tertiary);
+}
+.oi-brief-card__counts {
+  display: flex; flex-wrap: wrap; gap: var(--oi-space-3);
+  font-size: 12px; color: var(--oi-text-secondary);
+}
+.oi-brief-card__flag {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--oi-text-tertiary);
+}
+.oi-brief-card__src {
+  margin-top: auto; font-size: 11.5px; color: var(--oi-accent-primary);
+}
+.oi-brief-status {
+  font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em;
+}
+
+.oi-brief-mapwrap { margin-bottom: var(--oi-space-6); }
+.oi-brief-map {
+  height: 220px; border-radius: var(--oi-radius-lg); overflow: hidden;
+  border: 1px solid var(--oi-border-subtle);
+}
+
+.oi-brief-prefs {
+  padding: var(--oi-space-4) var(--oi-space-5);
+  border-radius: var(--oi-radius-lg);
+  background: var(--oi-glass-solid-primary);
+  border: 1px solid var(--oi-glass-border);
+  margin-bottom: var(--oi-space-6);
+}
+.oi-brief-prefs__grid { display: flex; flex-direction: column; gap: var(--oi-space-3); }
+.oi-brief-prefs__row {
+  display: flex; align-items: center; gap: var(--oi-space-3);
+  font-size: 13.5px;
+}
+.oi-brief-prefs__row .oi-input { width: auto; padding: 6px 10px; font-size: 13px; }
+.oi-brief-prefs__name { min-width: 130px; font-weight: 600; }
+.oi-brief-prefs__search {
+  display: flex; align-items: center; gap: var(--oi-space-2);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+  padding: 0 var(--oi-space-3); background: var(--oi-bg-secondary);
+}
+.oi-brief-prefs__search .oi-input { border: none; background: transparent; width: 100%; }
+.oi-brief-prefs__hits {
+  display: flex; flex-direction: column; margin-top: 4px;
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
+  overflow: hidden;
+}
+.oi-brief-prefs__hit {
+  text-align: left; padding: var(--oi-space-2) var(--oi-space-3);
+  background: none; border: none; color: var(--oi-text-primary);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.oi-brief-prefs__hit:hover { background: var(--oi-bg-secondary); }
+
+@media (max-width: 640px) {
+  .oi-brief-grid { grid-template-columns: 1fr; }
+  .oi-brief-hero__controls { align-items: stretch; flex-direction: column; }
+  .oi-brief-map { height: 170px; }
+}

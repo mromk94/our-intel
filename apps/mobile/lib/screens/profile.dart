@@ -276,6 +276,14 @@ class _CommunitySectionState extends State<_CommunitySection> {
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.newspaper_rounded),
+          title: const Text('Your Briefing'),
+          subtitle: const Text('A personal daily digest of what you follow'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push(AppRoutes.briefing),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.emoji_flags_outlined),
           title: const Text('Community missions'),
           subtitle: const Text('Report what\u2019s needed where you are'),

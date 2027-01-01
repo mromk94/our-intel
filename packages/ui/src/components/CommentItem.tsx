@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Avatar } from './ProfileCard';
 import { IBulb, IExclaimCircle, IHeart, IUpvote } from './icons';
 
@@ -19,7 +19,9 @@ export interface CommentData {
 export interface CommentItemProps {
   comment: CommentData;
   depth?: number;
-  onReply?: (id: string) => void;
+  /** Post a reply under this comment — shows an inline composer in-place
+   *  (the user never scrolls back to the top-level box). */
+  onPostReply?: (commentId: string, body: string) => Promise<boolean> | boolean;
   /** kind = ReactionKind; toggles the viewer's reaction of that kind. */
   onReact?: (id: string, kind: string) => void;
   /** Load the remaining replies for a comment. */
@@ -28,19 +30,72 @@ export interface CommentItemProps {
   isReplyLoading?: (id: string) => boolean;
 }
 
-const REACTION_ICON: Record<string, (size: number) => ReactNode> = {
-  UPVOTE: (s) => <IUpvote size={s} />,
-  SUPPORT: (s) => <IHeart size={s} />,
-  INSIGHTFUL: (s) => <IBulb size={s} />,
-  URGENT: (s) => <IExclaimCircle size={s} />,
+const REACTION_META: Record<string, { label: string; icon: (s: number) => ReactNode }> = {
+  UPVOTE: { label: 'Upvote', icon: (s) => <IUpvote size={s} /> },
+  SUPPORT: { label: 'Support', icon: (s) => <IHeart size={s} /> },
+  INSIGHTFUL: { label: 'Insightful', icon: (s) => <IBulb size={s} /> },
+  URGENT: { label: 'Urgent', icon: (s) => <IExclaimCircle size={s} /> },
 };
 
 const REACTION_ORDER = ['UPVOTE', 'SUPPORT', 'INSIGHTFUL', 'URGENT'];
 
+/** Inline reply box — lives inside the comment being answered. */
+function InlineReply({
+  id, onPostReply, onCancel,
+}: {
+  id: string;
+  onPostReply: (commentId: string, body: string) => Promise<boolean> | boolean;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    const body = draft.trim();
+    if (!body || busy) return;
+    setBusy(true);
+    try {
+      const ok = await onPostReply(id, body);
+      if (ok) { setDraft(''); onCancel(); }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="oi-comment__replybox">
+      <textarea
+        autoFocus
+        rows={2}
+        maxLength={1000}
+        placeholder="Write a reply…"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+          if (e.key === 'Escape') onCancel();
+        }}
+      />
+      <div className="oi-comment__replybox-actions">
+        <button type="button" className="oi-comment__action" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="oi-comment__action oi-comment__action--on"
+          onClick={() => void submit()}
+          disabled={busy || !draft.trim()}
+        >
+          {busy ? 'Posting…' : 'Reply'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Threaded comment row (recursive, one level of visual indent). */
 export function CommentItem({
-  comment, depth = 0, onReply, onReact, onLoadReplies, isReplyLoading,
+  comment, depth = 0, onPostReply, onReact, onLoadReplies, isReplyLoading,
 }: CommentItemProps) {
+  const [replyOpen, setReplyOpen] = useState(false);
   const counts = comment.reactionCounts ?? {};
   const mine = new Set(comment.viewerReactions ?? []);
   const totalReactions = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -59,19 +114,20 @@ export function CommentItem({
         </div>
         <p className="oi-comment__text">{comment.text}</p>
         <div className="oi-comment__actions">
-          {onReact && REACTION_ORDER.filter((k) => counts[k] || k === 'UPVOTE').slice(0, 4).map((kind) => {
+          {onReact && REACTION_ORDER.map((kind) => {
             const n = counts[kind] ?? 0;
             const active = mine.has(kind);
+            const meta = REACTION_META[kind];
             return (
               <button
                 key={kind}
                 type="button"
                 className={`oi-comment__action${active ? ' oi-comment__action--on' : ''}`}
                 aria-pressed={active}
-                title={kind.charAt(0) + kind.slice(1).toLowerCase()}
+                title={meta.label}
                 onClick={() => onReact(comment.id, kind)}
               >
-                {REACTION_ICON[kind]?.(14)} {n > 0 ? n : ''}
+                {meta.icon(14)}{n > 0 ? ` ${n}` : ''}
               </button>
             );
           })}
@@ -79,13 +135,18 @@ export function CommentItem({
             <span className="oi-comment__time">
               {REACTION_ORDER.filter((k) => counts[k]).map((k) => (
                 <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginRight: 10 }}>
-                  {REACTION_ICON[k]?.(12)}{counts[k]}
+                  {REACTION_META[k].icon(12)}{counts[k]}
                 </span>
               ))}
             </span>
           )}
-          {onReply && (
-            <button type="button" className="oi-comment__action" onClick={() => onReply(comment.id)}>
+          {onPostReply && (
+            <button
+              type="button"
+              className="oi-comment__action"
+              aria-expanded={replyOpen}
+              onClick={() => setReplyOpen((v) => !v)}
+            >
               Reply
             </button>
           )}
@@ -100,12 +161,15 @@ export function CommentItem({
             </button>
           )}
         </div>
+        {replyOpen && onPostReply && (
+          <InlineReply id={comment.id} onPostReply={onPostReply} onCancel={() => setReplyOpen(false)} />
+        )}
         {comment.replies?.map((reply) => (
           <CommentItem
             key={reply.id}
             comment={reply}
             depth={depth + 1}
-            onReply={onReply}
+            onPostReply={onPostReply}
             onReact={onReact}
             onLoadReplies={onLoadReplies}
             isReplyLoading={isReplyLoading}

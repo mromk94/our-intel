@@ -107,6 +107,99 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
     }
   }
 
+  /// Inline reply — nests under its parent in the loaded tree.
+  Future<bool> _postReply(String parentId, String body) async {
+    final r = await AuthState.instance.call('POST', '/v1/intel/${widget.intelId}/comments',
+        body: {'body': body, 'parentId': parentId});
+    if (!mounted) return false;
+    if (!r.ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(r.error ?? 'Reply failed')));
+      return false;
+    }
+    setState(() {
+      Map<String, dynamic> attach(Map<String, dynamic> c) {
+        if (c['id'] == parentId) {
+          final replies = ((c['replies'] as List?) ?? const [])
+              .cast<Map<String, dynamic>>();
+          return {
+            ...c,
+            'replies': [...replies, r.data],
+            'replyCount': ((c['replyCount'] as int?) ??
+                    ((c['_count'] as Map?)?['replies'] as int?) ??
+                    0) +
+                1,
+          };
+        }
+        final kids = ((c['replies'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        return {...c, 'replies': kids.map(attach).toList()};
+      }
+
+      for (var i = 0; i < _comments.length; i++) {
+        _comments[i] = attach(_comments[i]);
+      }
+    });
+    return true;
+  }
+
+  /// Optimistic comment-reaction toggle — PUT sets, DELETE removes.
+  Future<void> _reactComment(String commentId, String kind) async {
+    Map<String, dynamic>? find(Map<String, dynamic> c) {
+      if (c['id'] == commentId) return c;
+      for (final k in ((c['replies'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>()) {
+        final f = find(k);
+        if (f != null) return f;
+      }
+      return null;
+    }
+
+    Map<String, dynamic>? target;
+    for (final c in _comments) {
+      target = find(c);
+      if (target != null) break;
+    }
+    final active = (((target)?['viewerReactions'] as List?) ?? const [])
+        .contains(kind);
+    final r = await AuthState.instance.call(
+      active ? 'DELETE' : 'PUT',
+      '/v1/comments/$commentId/reactions/$kind',
+    );
+    if (!r.ok || !mounted) return;
+    setState(() {
+      Map<String, dynamic> apply(Map<String, dynamic> c) {
+        if (c['id'] == commentId) {
+          final mine = ((c['viewerReactions'] as List?) ?? const [])
+              .cast<String>()
+              .toSet();
+          final counts = Map<String, int>.from(
+              ((c['reactionCounts'] as Map?) ?? const {})
+                  .map((k, v) => MapEntry(k as String, (v as num).toInt())));
+          if (active) {
+            mine.remove(kind);
+            counts[kind] = (counts[kind] ?? 1) - 1;
+          } else {
+            mine.add(kind);
+            counts[kind] = (counts[kind] ?? 0) + 1;
+          }
+          return {
+            ...c,
+            'viewerReactions': mine.toList(),
+            'reactionCounts': counts,
+          };
+        }
+        final kids = ((c['replies'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>();
+        return {...c, 'replies': kids.map(apply).toList()};
+      }
+
+      for (var i = 0; i < _comments.length; i++) {
+        _comments[i] = apply(_comments[i]);
+      }
+    });
+  }
+
   Future<void> _share() async {
     final ref = _report?['publicRef'] ?? widget.intelId;
     await Clipboard.setData(ClipboardData(text: '/intel/$ref'));
@@ -289,7 +382,14 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
           else
             Text('Sign in to confirm, react or discuss.', style: AppTypography.meta),
           const SizedBox(height: AppSpacing.s4),
-          for (final c in _comments) _CommentTile(comment: c, rel: _rel),
+          for (final c in _comments)
+            _CommentTile(
+              comment: c,
+              rel: _rel,
+              signedIn: signedIn,
+              onPostReply: (parentId, body) => _postReply(parentId, body),
+              onReact: _reactComment,
+            ),
           if (_comments.isEmpty)
             Text('No comments yet — share what you saw or know.', style: AppTypography.meta),
           if (_commentCursor != null)
@@ -453,33 +553,208 @@ class _WhyStatusState extends State<_WhyStatus> {
   }
 }
 
-class _CommentTile extends StatelessWidget {
-  const _CommentTile({required this.comment, required this.rel});
+class _CommentTile extends StatefulWidget {
+  const _CommentTile({
+    required this.comment,
+    required this.rel,
+    required this.signedIn,
+    this.onPostReply,
+    this.onReact,
+    this.depth = 0,
+  });
 
   final Map<String, dynamic> comment;
   final String Function(String?) rel;
+  final bool signedIn;
+  final Future<bool> Function(String parentId, String body)? onPostReply;
+  final Future<void> Function(String commentId, String kind)? onReact;
+  final int depth;
+
+  @override
+  State<_CommentTile> createState() => _CommentTileState();
+}
+
+class _CommentTileState extends State<_CommentTile> {
+  static const _kinds = [
+    ('UPVOTE', Icons.arrow_upward_rounded, 'Upvote'),
+    ('SUPPORT', Icons.favorite_border_rounded, 'Support'),
+    ('INSIGHTFUL', Icons.lightbulb_outline_rounded, 'Insightful'),
+    ('URGENT', Icons.priority_high_rounded, 'Urgent'),
+  ];
+
+  bool _replyOpen = false;
+  bool _busy = false;
+  final _replyCtl = TextEditingController();
+
+  @override
+  void dispose() {
+    _replyCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendReply() async {
+    final body = _replyCtl.text.trim();
+    if (body.isEmpty || _busy || widget.onPostReply == null) return;
+    setState(() => _busy = true);
+    final ok = await widget.onPostReply!(widget.comment['id'] as String, body);
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        if (ok) {
+          _replyOpen = false;
+          _replyCtl.clear();
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final author = comment['author'] as Map? ?? {};
+    final c = widget.comment;
+    final author = c['author'] as Map? ?? {};
     final name = (author['profile'] as Map?)?['displayName'] ?? '@${author['handle']}';
-    final replies = (comment['replies'] as List?) ?? [];
+    final counts = (c['reactionCounts'] as Map?) ?? const {};
+    final mine = ((c['viewerReactions'] as List?) ?? const []).cast<String>().toSet();
+    final replies = ((c['replies'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final replyCount = (c['replyCount'] as num?)?.toInt() ??
+        ((c['_count'] as Map?)?['replies'] as num?)?.toInt() ??
+        replies.length;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.s3),
+      padding: EdgeInsets.only(
+        left: widget.depth > 0 ? AppSpacing.s5 : 0,
+        top: AppSpacing.s3,
+        bottom: AppSpacing.s1,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$name · ${rel(comment['createdAt'] as String?)}', style: AppTypography.meta),
-          Text((comment['body'] ?? '') as String, style: AppTypography.bodySmall),
-          for (final rep in replies)
+          Text('$name · ${widget.rel(c['createdAt'] as String?)}',
+              style: AppTypography.meta),
+          Text((c['body'] ?? '') as String, style: AppTypography.bodySmall),
+          const SizedBox(height: AppSpacing.s2),
+          Wrap(
+            spacing: AppSpacing.s2,
+            runSpacing: AppSpacing.s2,
+            children: [
+              for (final (kind, icon, label) in _kinds)
+                _ReactionChip(
+                  icon: icon,
+                  label: label,
+                  count: (counts[kind] as num?)?.toInt() ?? 0,
+                  active: mine.contains(kind),
+                  enabled: widget.signedIn,
+                  onTap: widget.onReact == null
+                      ? null
+                      : () => widget.onReact!(c['id'] as String, kind),
+                ),
+              if (widget.onPostReply != null)
+                _ReactionChip(
+                  icon: Icons.reply_rounded,
+                  label: replyCount > 0 ? 'Reply · $replyCount' : 'Reply',
+                  count: 0,
+                  active: _replyOpen,
+                  enabled: true,
+                  onTap: () => setState(() => _replyOpen = !_replyOpen),
+                ),
+            ],
+          ),
+          if (_replyOpen)
             Padding(
-              padding: const EdgeInsets.only(left: AppSpacing.s5, top: AppSpacing.s2),
-              child: Text(
-                '${((rep['author'] as Map?)?['profile'] as Map?)?['displayName'] ?? '@${rep['author']?['handle']}'}: ${rep['body']}',
-                style: AppTypography.bodySmall,
+              padding: const EdgeInsets.only(top: AppSpacing.s3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _replyCtl,
+                      minLines: 1,
+                      maxLines: 4,
+                      autofocus: true,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _sendReply(),
+                      decoration: const InputDecoration(
+                        hintText: 'Write a reply…',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.send, size: 18),
+                    onPressed: _busy ? null : _sendReply,
+                  ),
+                ],
               ),
             ),
+          for (final k in replies)
+            _CommentTile(
+              comment: k,
+              rel: widget.rel,
+              signedIn: widget.signedIn,
+              onPostReply: widget.onPostReply,
+              onReact: widget.onReact,
+              depth: widget.depth + 1,
+            ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReactionChip extends StatelessWidget {
+  const _ReactionChip({
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.active,
+    required this.enabled,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final bool active;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = active ? scheme.primary : scheme.onSurfaceVariant;
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(999),
+      child: Opacity(
+        opacity: enabled ? 1 : 0.45,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.s2, vertical: 4),
+          decoration: BoxDecoration(
+            color: active
+                ? scheme.primary.withValues(alpha: 0.14)
+                : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active
+                  ? scheme.primary.withValues(alpha: 0.45)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: fg),
+              const SizedBox(width: 4),
+              Text(count > 0 ? '$label $count' : label,
+                  style: AppTypography.caption.copyWith(color: fg)),
+            ],
+          ),
+        ),
       ),
     );
   }

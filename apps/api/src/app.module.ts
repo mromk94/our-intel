@@ -42,6 +42,7 @@ import { MediaModule } from './modules/media/media.module';
 import { InteractionsModule } from './modules/interactions/interactions.module';
 import { CommunityModule } from './modules/community/community.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
+import { BriefingModule } from './modules/briefing/briefing.module';
 
 @Module({
   imports: [
@@ -119,6 +120,7 @@ import { TelemetryModule } from './modules/telemetry/telemetry.module';
     InteractionsModule,
     CommunityModule,
     TelemetryModule,
+    BriefingModule,
   ],
   controllers: [AppController],
   providers: [

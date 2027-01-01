@@ -118,7 +118,8 @@ export default function NotificationsPage() {
     await markRead(n);
     if (n.targetType === 'REPORT' && n.targetId) router.push(`/intel/${n.targetId}`);
     else if (n.targetType === 'USER' && n.targetId) router.push(`/u/${n.targetId}`);
-    else if (n.targetType === 'INCIDENT' && n.targetId) router.push(`/intel/${n.targetId}`);
+    else if (n.targetType === 'INCIDENT' && n.targetId) router.push(`/incidents/${n.targetId}`);
+    else if (n.targetType === 'BRIEFING') router.push('/briefing');
   };
 
   const visible = filter === 'unread' ? items.filter((i) => !i.readAt) : items;

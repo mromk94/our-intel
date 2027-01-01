@@ -116,7 +116,6 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
   const [comments, setComments] = useState<ApiComment[]>([]);
   const [commentCursor, setCommentCursor] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [replyTo, setReplyTo] = useState<string | null>(null);
   const [loadingReplies, setLoadingReplies] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -193,20 +192,25 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
   const postComment = async () => {
     const body = draft.trim();
     if (!body) return;
-    const r = await api.post<ApiComment>(`/v1/incidents/${id}/comments`, { body, parentId: replyTo ?? undefined });
+    const r = await api.post<ApiComment>(`/v1/incidents/${id}/comments`, { body });
     if (r.ok && r.data) {
-      if (replyTo) {
-        patchComment(replyTo, (c) => ({
-          ...c,
-          replies: [...(c.replies ?? []), r.data!],
-          replyCount: (c.replyCount ?? c._count?.replies ?? 0) + 1,
-        }));
-      } else {
-        setComments((prev) => [r.data!, ...prev]);
-      }
+      setComments((prev) => [r.data!, ...prev]);
       setDraft('');
-      setReplyTo(null);
     }
+  };
+
+  /** Inline reply from inside the comment row — never scrolls the user up. */
+  const postReply = async (parentId: string, body: string): Promise<boolean> => {
+    const r = await api.post<ApiComment>(`/v1/incidents/${id}/comments`, { body, parentId });
+    if (r.ok && r.data) {
+      patchComment(parentId, (c) => ({
+        ...c,
+        replies: [...(c.replies ?? []), r.data!],
+        replyCount: (c.replyCount ?? c._count?.replies ?? 0) + 1,
+      }));
+      return true;
+    }
+    return false;
   };
 
   const loadMoreComments = async () => {
@@ -505,11 +509,6 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
         <h2 className="oi-room-sec__h"><IMessages size={15} /> Discussion</h2>
         {signedIn ? (
           <div className="oi-room-composer">
-            {replyTo && (
-              <button type="button" className="oi-comment__action" onClick={() => setReplyTo(null)}>
-                Replying — cancel
-              </button>
-            )}
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -531,7 +530,7 @@ export default function IncidentRoomPage({ params }: { params: Promise<{ id: str
             <CommentItem
               key={c.id}
               comment={toCommentData(c)}
-              onReply={signedIn ? (cid) => setReplyTo(cid) : undefined}
+              onPostReply={signedIn ? postReply : undefined}
               onReact={signedIn ? reactComment : undefined}
               onLoadReplies={loadReplies}
               isReplyLoading={(cid) => loadingReplies.has(cid)}

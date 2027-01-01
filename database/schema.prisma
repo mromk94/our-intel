@@ -202,6 +202,7 @@ enum TargetType {
   USER
   MEDIA
   BROADCAST
+  BRIEFING
 }
 
 enum BroadcastStatus {
@@ -285,6 +286,7 @@ enum NotificationKind {
   INCIDENT_RESOLVED
   EMERGENCY
   AI_TRIAGE
+  BRIEFING
 }
 
 /// Per-follow delivery preference — INSTANT pushes immediately, DIGEST is

@@ -54,6 +54,7 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'incident.comment.added': (e) => this.onIncidentComment(e),
       'moderation.content_reported': (e) => this.onContentReported(e),
       'ai.triage.requested': (e) => this.onAiTriageRequested(e),
+      'briefing.ready': (e) => this.onBriefingReady(e),
     };
   }
 
@@ -557,6 +558,25 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
         dedupeKey: `aitriage:${resultId}:${requestedBy}`,
       });
     }
+  }
+
+  /** Briefing window fired — notify the owner their briefing is ready. */
+  private async onBriefingReady(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const userId = p.userId as string;
+    const kind = String(p.kind ?? 'MANUAL').toLowerCase();
+    const label = kind === 'weekly' ? 'weekly digest' : `${kind} briefing`;
+    await this.dispatch.notify({
+      userId, kind: 'BRIEFING',
+      title: `Your ${label} is ready`,
+      body: 'Developments, followed incidents and trending subjects — all sourced.',
+      targetType: 'BRIEFING', targetId: (p.briefingId as string) ?? evt.id,
+      dedupeKey: `briefing:${evt.id}:${userId}`,
+    });
+    this.realtime.emitToRoom('live', `user:${userId}`, {
+      id: randomUUID(), type: 'briefing.ready', at: new Date().toISOString(),
+      payload: { kind: p.kind },
+    });
   }
 
   // ------------------------------------------------------------------

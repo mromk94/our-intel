@@ -333,8 +333,8 @@ export default function DesignSystemPage() {
                   },
                 ],
               }}
-              onReply={(id) => toast(`Reply to ${id}`)}
-              onReact={(id) => toast(`Reacted ${id}`)}
+              onPostReply={async (id, body) => { toast(`Reply to ${id}: ${body}`); return true; }}
+              onReact={(id, kind) => toast(`Reacted ${kind} on ${id}`)}
             />
           </div>
         </div>

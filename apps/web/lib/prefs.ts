@@ -44,6 +44,7 @@ export const DEFAULT_PREFS: Prefs = {
   shortcuts: [
     { label: 'Around You', href: '/around' },
     { label: 'Incident Rooms', href: '/incidents' },
+    { label: 'Your Briefing', href: '/briefing' },
     { label: 'My Area', href: '/map' },
     { label: 'Saved Intel', href: '/collections' },
   ],

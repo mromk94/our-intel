@@ -45,6 +45,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
   const secondary = [
     { href: '/around', label: 'Around You', icon: <IAround /> },
     { href: '/incidents', label: 'Incident Rooms', icon: <IAlert /> },
+    { href: '/briefing', label: 'Your Briefing', icon: <IDigest /> },
     { href: '/search', label: 'Search', icon: <ISearch /> },
     { href: '/trends', label: 'Trends', icon: <ITrends /> },
     { href: '/missions', label: 'Missions', icon: <IMissions /> },

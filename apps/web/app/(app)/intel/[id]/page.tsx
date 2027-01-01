@@ -146,7 +146,6 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [comments, setComments] = useState<ApiComment[]>([]);
   const [commentCursor, setCommentCursor] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [replyTo, setReplyTo] = useState<string | null>(null);
   const [loadingReplies, setLoadingReplies] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -236,21 +235,25 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const postComment = async () => {
     const body = draft.trim();
     if (!body) return;
-    const r = await api.post<ApiComment>(`/v1/intel/${id}/comments`, { body, parentId: replyTo ?? undefined });
+    const r = await api.post<ApiComment>(`/v1/intel/${id}/comments`, { body });
     if (r.ok && r.data) {
-      if (replyTo) {
-        // reply — append under its parent anywhere in the loaded tree
-        patchComment(replyTo, (c) => ({
-          ...c,
-          replies: [...(c.replies ?? []), r.data!],
-          replyCount: (c.replyCount ?? c._count?.replies ?? 0) + 1,
-        }));
-      } else {
-        setComments((prev) => [r.data!, ...prev]);
-      }
+      setComments((prev) => [r.data!, ...prev]);
       setDraft('');
-      setReplyTo(null);
     }
+  };
+
+  /** Inline reply from inside the comment row — never scrolls the user up. */
+  const postReply = async (parentId: string, body: string): Promise<boolean> => {
+    const r = await api.post<ApiComment>(`/v1/intel/${id}/comments`, { body, parentId });
+    if (r.ok && r.data) {
+      patchComment(parentId, (c) => ({
+        ...c,
+        replies: [...(c.replies ?? []), r.data!],
+        replyCount: (c.replyCount ?? c._count?.replies ?? 0) + 1,
+      }));
+      return true;
+    }
+    return false;
   };
 
   const loadMoreComments = async () => {
@@ -476,12 +479,6 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
       <div style={{ marginTop: 'var(--oi-space-5)' }}>
         {signedIn && (
           <div style={{ marginBottom: 'var(--oi-space-4)' }}>
-            {replyTo && (
-              <p className="oi-caption">
-                Replying to a comment{' '}
-                <button className="oi-comment__action" onClick={() => setReplyTo(null)}>cancel</button>
-              </p>
-            )}
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -495,7 +492,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
             />
             <div style={{ textAlign: 'right', marginTop: 'var(--oi-space-2)' }}>
               <Button variant="secondary" onClick={postComment} disabled={!draft.trim()}>
-                {replyTo ? 'Reply' : 'Comment'}
+                Comment
               </Button>
             </div>
           </div>
@@ -505,7 +502,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
           <CommentItem
             key={c.id}
             comment={toCommentData(c)}
-            onReply={signedIn ? (cid) => setReplyTo(cid) : undefined}
+            onPostReply={signedIn ? postReply : undefined}
             onReact={signedIn ? reactComment : undefined}
             onLoadReplies={loadReplies}
             isReplyLoading={(cid) => loadingReplies.has(cid)}

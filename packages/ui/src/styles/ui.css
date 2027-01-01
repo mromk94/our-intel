@@ -349,6 +349,21 @@
 .oi-comment__action { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .oi-comment__action:hover { color: var(--oi-accent-primary); }
 .oi-comment__action--on { color: var(--oi-accent-primary); font-weight: 600; }
+.oi-comment__replybox {
+  margin-top: 8px; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px; border-radius: var(--oi-radius-md);
+  border: 1px solid var(--oi-border-subtle);
+  background: var(--oi-bg-elevated);
+}
+.oi-comment__replybox textarea {
+  width: 100%; resize: vertical; min-height: 44px;
+  font: inherit; font-size: 13px; color: inherit;
+  padding: 8px 10px; border-radius: var(--oi-radius-sm);
+  border: 1px solid var(--oi-border-default);
+  background: var(--oi-bg-primary);
+}
+.oi-comment__replybox textarea:focus-visible { outline: 2px solid var(--oi-accent-primary); outline-offset: 1px; }
+.oi-comment__replybox-actions { display: flex; justify-content: flex-end; gap: 12px; }
 .oi-comment__action:disabled { opacity: 0.55; cursor: default; }
 
 /* ================= Navigation ================= */
