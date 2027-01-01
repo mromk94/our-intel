@@ -7,7 +7,8 @@ const BASE: MarkerQuery = { minLng: '3.0', minLat: '6.0', maxLng: '4.0', maxLat:
 function makeSvc() {
   const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
   const diplomatic = { restrictedCountryIds: jest.fn().mockResolvedValue(['c-rival']) };
-  return { svc: new MapService(prisma as never, diplomatic as never), prisma, diplomatic };
+  const redis = { getClient: () => ({ get: async () => null, set: async () => 'OK' }) };
+  return { svc: new MapService(prisma as never, diplomatic as never, redis as never), prisma, diplomatic };
 }
 
 /**

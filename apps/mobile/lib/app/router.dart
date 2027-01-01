@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../design_system/motion.dart';
 import '../design_system/showcase.dart';
 import '../design_system/tokens.dart';
+import '../screens/around.dart';
 import '../screens/auth.dart';
 import '../screens/composer.dart';
 import '../screens/home.dart';
@@ -30,6 +31,7 @@ abstract final class AppRoutes {
   static String intel(String id) => '/intel/$id';
   static String intelTimeline(String id) => '/intel/$id/timeline';
 
+  static const around = '/around';
   static const search = '/search';
   static String searchResults(String q) => '/search/results?q=${Uri.encodeQueryComponent(q)}';
   static const trends = '/trends';
@@ -114,6 +116,7 @@ final appRouter = GoRouter(
     ),
 
     // ---- Secondary destinations ----
+    GoRoute(path: AppRoutes.around, pageBuilder: (_, __) => _oiPage(const AroundScreen())),
     GoRoute(path: AppRoutes.search, pageBuilder: (_, __) => _oiPage(const SearchScreen())),
     GoRoute(
       path: '/search/results',

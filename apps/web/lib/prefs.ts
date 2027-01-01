@@ -42,6 +42,7 @@ export const DEFAULT_PREFS: Prefs = {
   interface: { motion: 'full', guidance: true },
   map: {},
   shortcuts: [
+    { label: 'Around You', href: '/around' },
     { label: 'My Area', href: '/map' },
     { label: 'Saved Intel', href: '/collections' },
   ],

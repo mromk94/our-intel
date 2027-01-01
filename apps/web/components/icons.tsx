@@ -11,6 +11,7 @@ export {
   IAlert, ISort, IInbox, IShare, IFlag, IHeart, IBulb, IExclaimCircle,
   IX, IEvidence, IClock, ICamera, IMic, IPlay, IPause, IVolume,
   IVolumeOff, IChevronDown, IChevronLeft, IChevronRight, ICircleOpen, ICircleHalf,
+  IAround, ILocate,
 } from '@our-intel/ui';
 export { inlineIcon } from '@our-intel/ui';
 export type { IconProps } from '@our-intel/ui';

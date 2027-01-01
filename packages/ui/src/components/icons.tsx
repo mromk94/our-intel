@@ -108,6 +108,26 @@ export const IMissions = make(
   </>,
 );
 
+/** Around You — radar sweep rings + center dot (echoes the brand mark). */
+export const IAround = make(
+  <>
+    <circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none" />
+    <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
+    <path d="M12 7.7a4.3 4.3 0 0 1 4.3 4.3" opacity="0.6" />
+    <path d="M12 20.5a8.5 8.5 0 0 1-8.5-8.5" opacity="0.35" />
+    <path d="M12 16.3a4.3 4.3 0 0 1-4.3-4.3" opacity="0.55" />
+  </>,
+);
+
+/** Locate me — crosshair with tick marks (explicit geolocation action). */
+export const ILocate = make(
+  <>
+    <circle cx="12" cy="12" r="6.5" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3" />
+  </>,
+);
+
 export const IDigest = make(
   <>
     <path d="M4 6.5h13.5A2.5 2.5 0 0 1 20 9v8.5H6.5A2.5 2.5 0 0 1 4 15z" />

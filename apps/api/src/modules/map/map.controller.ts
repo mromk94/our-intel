@@ -27,6 +27,25 @@ class HotspotQueryDto extends MapQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit?: number;
 }
 
+enum AroundMode {
+  AROUND = 'AROUND',
+  NEIGHBOURHOOD = 'NEIGHBOURHOOD',
+  CITY = 'CITY',
+  REGION = 'REGION',
+  CUSTOM = 'CUSTOM',
+}
+
+class AroundQueryDto {
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-90) @Max(90) lat?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-180) @Max(180) lng?: number;
+  @IsOptional() @IsUUID() localityId?: string;
+  @IsOptional() @IsUUID() adminAreaId?: string;
+  @IsOptional() @IsEnum(AroundMode) mode?: AroundMode;
+  /** Custom ring in km — only honoured when mode=CUSTOM. */
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(2) @Max(500) radius?: number;
+  @IsOptional() @IsUUID() categoryId?: string;
+}
+
 @ApiTags('map')
 @Controller({ path: 'map', version: '1' })
 export class MapController {
@@ -56,5 +75,17 @@ export class MapController {
   })
   hotspots(@Query() q: HotspotQueryDto, @CurrentUser() user?: User) {
     return this.map.hotspots(q, user);
+  }
+
+  @Get('around')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Around You — location-aware discovery: anchor + radius scope, tiered sections ' +
+      '(incidents / developing / community), activity timeline, nearby-area + category ' +
+      'suggestions. Browsable without precise location (entity anchors or home locality).',
+  })
+  around(@Query() q: AroundQueryDto, @CurrentUser() user?: User) {
+    return this.map.around(q, user);
   }
 }

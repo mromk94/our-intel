@@ -1290,3 +1290,33 @@ same draft/media pipeline, friendlier surface.
 - **Doc** — docs/design/P14-QA-REPORT.md: issue table, endpoint sweep,
   a11y + viewport + network matrix, known issues, remediation list.
   Screenshots in docs/design/after/p14-*.png.
+
+## OUR INTEL 2.0 — PROMPT 15: AROUND YOU (local discovery)
+
+- **API** — `MapService.around()` + `GET /v1/map/around` (`AroundQueryDto`:
+  lat/lng, localityId/adminAreaId, mode, radius, categoryId). Anchor
+  precedence: explicit coords/entity > popular locality (Redis-cached,
+  ~8s cold→ms) > viewer homeLocality. Mode radii: 6/15/45/160km +
+  CUSTOM 2–500. Returns sections {incidents, developing, community},
+  72h timeline, suggestions {nearest localities by `ST_Distance`,
+  in-scope categories}, stats, `restricted` flag, and follow target
+  (`POST /v1/social/geo/:type/:id/follow`). Diplomatic filter applied;
+  anonymous Lagos scope correctly returns `restricted: true`.
+- **Web** — `/around` (apps/web/app/(app)/around/page.tsx): floating
+  selector (geolocate + geography/search picker), mode seg
+  Around/Neighbourhood/City/Region/Custom, distance-labelled cards,
+  category chips, mini-map, activity timeline, nearby-areas strip,
+  follow shortcut; browsable anonymously. Request-sequence guard stops
+  the slow popular-anchor call overwriting an explicit anchor.
+  `.oi-seg` scrolls horizontally on narrow widths. Rail + prefs pins +
+  `IAround`/`ILocate` icons.
+- **Mobile** — `screens/around.dart` (722 lines, flutter_map mini-map,
+  `RichAttributionWidget`), `/around` route + Profile entry row;
+  `geolocator ^14.0.2` + iOS `NSLocationWhenInUse` + Android
+  FINE/COARSE location perms; anchor persisted to SharedPreferences.
+  Mobile `VerificationBadge` needs lowercase status keys — mapping in
+  around.dart.
+- **Verified** — 4/4 map specs (Redis mock added to makeSvc), api/web
+  tsc, flutter analyze, live NYC anchor returns 19 scoped reports +
+  suggestions; Lagos anon → restricted flag. Screenshots
+  docs/design/after/p15-*.png.

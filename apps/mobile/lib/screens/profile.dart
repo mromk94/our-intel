@@ -260,6 +260,14 @@ class _CommunitySectionState extends State<_CommunitySection> {
         ],
         ListTile(
           contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.radar),
+          title: const Text('Around You'),
+          subtitle: const Text('Local reports near the places you care about'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => context.push(AppRoutes.around),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.emoji_flags_outlined),
           title: const Text('Community missions'),
           subtitle: const Text('Report what\u2019s needed where you are'),
