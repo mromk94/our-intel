@@ -11,6 +11,7 @@ import '../app/api.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/motion.dart';
+import '../design_system/plain.dart';
 import '../design_system/theme.dart';
 import '../design_system/tokens.dart';
 
@@ -538,7 +539,9 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       setState(() => _step = _steps.length - 1);
     } else {
       final msg = res.error ?? 'Publication failed';
-      setState(() => _publishFailures = [msg]);
+      setState(() => _publishFailures = [
+        Plain.friendlyError(msg, fallback: "Couldn't publish — your draft is safe. Try again."),
+      ]);
     }
   }
 

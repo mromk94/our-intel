@@ -8,6 +8,7 @@ import { FilterChip } from '@our-intel/ui';
 import { categoryColor } from '@our-intel/design-tokens';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import { ScreenStub } from '../../../components/screen-stub';
+import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
 
 /**
@@ -378,7 +379,8 @@ export default function MapPage() {
     + (developingOnly ? 1 : 0) + (timeframe !== 'all' ? 1 : 0) + (densityOn ? 1 : 0);
 
   return (
-    <ScreenStub title="Map" purpose="Geographic discovery — clustered intel markers, density and hotspots.">
+    <ScreenStub title="Map" purpose="What's happening across the map — tap a marker to peek.">
+      <Hint id="map-tap">Tap a marker to see what&rsquo;s happening there. Use the search to explore any place — no GPS needed.</Hint>
       <div className="map-stage">
         <div ref={mapRef} className="map-canvas" />
         {!lite && <div className="map-vignette" aria-hidden="true" />}

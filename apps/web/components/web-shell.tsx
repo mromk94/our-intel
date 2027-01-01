@@ -113,7 +113,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
               {item.label}
             </Link>
           ))}
-          <div style={{ padding: '12px' }}>
+          <div style={{ padding: '12px' }} data-tour="nav-report">
             <Link href="/report" style={{ textDecoration: 'none' }}>
               <Button block iconLeft="＋">
                 Report

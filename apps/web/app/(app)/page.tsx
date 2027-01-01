@@ -7,7 +7,9 @@ import type { IntelCardVariant } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../components/screen-stub';
+import { Hint, Tour } from '../../components/plain-ux';
 import { api, getToken } from '../../lib/api';
+import { friendlyError } from '../../lib/plain';
 import { onEvent } from '../../lib/realtime';
 
 interface FeedCard {
@@ -145,7 +147,7 @@ export default function HomePage() {
     setLoading(false);
     setRefreshing(false);
     if (!res.ok) {
-      setError(res.error ?? 'Feed failed to load');
+      setError(friendlyError(res.error, "Couldn't refresh the feed. Your saved content is still here."));
       return;
     }
     const next = res.data?.items ?? [];
@@ -257,7 +259,7 @@ export default function HomePage() {
   return (
     <ScreenStub
       title="Our Intel"
-      purpose="Your intelligence feed."
+      purpose="Reports from people and places you follow."
       head={
         <div className="oi-feed-top">
           <span className="oi-feed-brand">OUR INTEL</span>
@@ -283,8 +285,11 @@ export default function HomePage() {
       }
     >
       {/* Animated segment selector */}
+      <Hint id="feed-segments">
+        Pick a feed — For you, Following, or Global. Choose a location on the map to see reports from a specific area.
+      </Hint>
       <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-        <div className="oi-seg" role="tablist" aria-label="Feed mode">
+        <div className="oi-seg" role="tablist" aria-label="Feed mode" data-tour="feed-segments">
           <span className="oi-seg__thumb" style={{ width: thumb.w, transform: `translateX(${thumb.x - 3}px)` }} aria-hidden="true" />
           {SEGMENTS.map((s, i) => (
             <button
@@ -310,7 +315,7 @@ export default function HomePage() {
 
       {/* Discovery strip — trending topics + active regions (compact, optional) */}
       {(trends.length > 0 || areas.length > 0) && (
-        <div className="oi-strip" aria-label="Discovery">
+        <div className="oi-strip" aria-label="Discovery" data-tour="feed-discover">
           <span className="oi-strip__label">Discover</span>
           {areas.map((a) => (
             <button
@@ -323,9 +328,9 @@ export default function HomePage() {
               <span className="oi-strip__meta">{a.reports} reports · 24h</span>
             </button>
           ))}
-          {trends.slice(0, 8).map((t) => (
+          {trends.slice(0, 8).map((t, i) => (
             <button
-              key={t.topic}
+              key={`${t.topic}-${i}`}
               className="oi-strip__card oi-strip__card--accent"
               onClick={() => router.push(`/search/results?q=${encodeURIComponent(t.topic)}`)}
             >
@@ -384,7 +389,7 @@ export default function HomePage() {
         />
       )}
 
-      <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }}>
+      <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
         {items.map((c) => {
           const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
           const gallery = images.length > 0 ? (
@@ -468,6 +473,32 @@ export default function HomePage() {
           </Button>
         </div>
       )}
+
+      <Tour
+        id="home"
+        steps={[
+          {
+            target: '[data-tour="feed-segments"]',
+            title: 'Your feeds',
+            body: 'For you learns from what you follow. Following shows people and places you picked. Global is everything.',
+          },
+          {
+            target: '[data-tour="feed-discover"]',
+            title: 'Discover what\'s active',
+            body: 'Trending areas and topics people are reporting on right now — tap one to explore.',
+          },
+          {
+            target: '[data-tour="feed-cards"]',
+            title: 'Reports',
+            body: 'Each card shows where, what, and how much it\'s been confirmed. Tap one for the full report — and only confirm things you personally saw.',
+          },
+          {
+            target: '[data-tour="nav-report"]',
+            title: 'Share what you see',
+            body: 'Saw something happen? Tap Report and describe it — it takes less than a minute.',
+          },
+        ]}
+      />
     </ScreenStub>
   );
 }

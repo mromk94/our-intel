@@ -23,6 +23,14 @@ class SettingsScreen extends StatelessWidget {
               AppRoutes.settingsNotifications),
           _tile(context, Icons.block, 'Blocked accounts', AppRoutes.settingsBlocked),
           const Divider(height: AppSpacing.s8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.help_outline, color: Theme.of(context).colorScheme.primary),
+            title: const Text('Help'),
+            subtitle: const Text('Replay the quick tour of the app'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push('/onboarding'),
+          ),
           _tile(context, Icons.dns_outlined, 'Backend status', AppRoutes.settingsStatus),
           ListTile(
             contentPadding: EdgeInsets.zero,

@@ -1,4 +1,5 @@
 import { ScreenStub } from '../../../components/screen-stub';
+import { TourRestartLink } from '../../../components/plain-ux';
 
 /** Settings hub — account, privacy, notifications, blocked accounts. */
 export default function SettingsPage() {
@@ -7,6 +8,7 @@ export default function SettingsPage() {
     ['Privacy', 'Anonymity defaults, location precision, profile visibility'],
     ['Notifications', 'Report updates, followed areas, messages'],
     ['Blocked accounts', 'Manage blocked users'],
+    ['Help', 'Replay the quick tour of the app'],
   ] as const;
 
   return (
@@ -25,6 +27,7 @@ export default function SettingsPage() {
             <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
               <span className="oi-card-title">{name}</span>
               <span className="oi-caption">{meta}</span>
+              {name === 'Help' && <TourRestartLink />}
             </div>
             <span aria-hidden="true" style={{ color: 'var(--oi-text-tertiary)' }}>→</span>
           </div>

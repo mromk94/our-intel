@@ -6,7 +6,9 @@ import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/motion.dart';
+import '../design_system/plain.dart';
 import '../design_system/tokens.dart';
+import 'onboarding.dart';
 
 /// Home feed — For You (ranked) / Following / Local / Global with
 /// pull-to-refresh, cursor pagination and optimistic interactions.
@@ -29,6 +31,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    // First-run onboarding — pushed once, skippable, restartable.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) OnboardingScreen.showIfNeeded(context);
+    });
     // Discovery strip — public pulse regions + trending topics.
     AuthState.instance.call('GET', '/v1/pulse', auth: false).then((r) {
       if (!mounted || !r.ok) return;
@@ -129,6 +135,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     style: const TextStyle(fontSize: 12)),
               ),
             ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.s5),
+            child: OiHint(
+              id: 'feed-segments',
+              text: 'Pick a feed — For you, Following, or Global. Choose a place on the map to see reports from a specific area.',
+            ),
           ),
           if (_areas.isNotEmpty || _topics.isNotEmpty)
             _DiscoveryStrip(areas: _areas, topics: _topics),
@@ -287,7 +300,8 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
     setState(() => _refreshing = false);
     _loading = false;
     if (!res.ok) {
-      _error = res.error;
+      _error = Plain.friendlyError(res.error,
+          fallback: "Couldn't refresh the feed. Your saved content is still here.");
       return;
     }
     _error = null;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'motion.dart';
 import 'theme.dart';
@@ -553,6 +554,76 @@ class OiSkeleton extends StatelessWidget {
         color: scheme.surfaceContainerHighest,
         borderRadius: circle ? null : BorderRadius.circular(AppRadius.sm.toDouble()),
         shape: circle ? BoxShape.circle : BoxShape.rectangle,
+      ),
+    );
+  }
+}
+
+/// Contextual hint — a small dismissible tip that appears once per
+/// install. Dismissal persists in SharedPreferences (`oi_hint_<id>`),
+/// so tips never nag.
+class OiHint extends StatefulWidget {
+  const OiHint({super.key, required this.id, required this.text});
+
+  final String id;
+  final String text;
+
+  @override
+  State<OiHint> createState() => _OiHintState();
+}
+
+class _OiHintState extends State<OiHint> {
+  bool _hidden = true; // don't flash before prefs resolve
+  SharedPreferences? _prefs;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      _prefs = p;
+      if (mounted) setState(() => _hidden = p.getBool('oi_hint_${widget.id}') == true);
+    }).catchError((_) {
+      if (mounted) setState(() => _hidden = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hidden) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      label: 'Tip: ${widget.text}',
+      child: Container(
+        margin: const EdgeInsets.only(bottom: AppSpacing.s3),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s4, vertical: AppSpacing.s3),
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.lightbulb_outline, size: 16, color: scheme.primary),
+            const SizedBox(width: AppSpacing.s3),
+            Expanded(
+              child: Text(
+                widget.text,
+                style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant, height: 1.4),
+              ),
+            ),
+            InkWell(
+              onTap: () {
+                setState(() => _hidden = true);
+                _prefs?.setBool('oi_hint_${widget.id}', true);
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(Icons.close, size: 14, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

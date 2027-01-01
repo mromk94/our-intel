@@ -106,9 +106,13 @@ class _NavItem extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = active ? scheme.primary : scheme.onSurfaceVariant;
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: '$label tab',
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             // Active indicator — a small accent pill that springs in.
@@ -146,6 +150,7 @@ class _NavItem extends StatelessWidget {
               ),
             ),
           ],
+          ),
         ),
       ),
     );

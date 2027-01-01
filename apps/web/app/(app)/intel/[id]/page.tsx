@@ -6,7 +6,9 @@ import { Button, CommentItem, EmptyState, LocationHeader, StatusIndicator, Verif
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../../components/screen-stub';
+import { Hint } from '../../../../components/plain-ux';
 import { api, getToken } from '../../../../lib/api';
+import { friendlyError } from '../../../../lib/plain';
 
 interface ReportDetail {
   id: string;
@@ -143,7 +145,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         api.get<{ items: ApiComment[]; meta?: { nextCursor?: string | null } }>(`/v1/intel/${id}/comments`),
       ]);
       if (r.ok && r.data) setReport(r.data);
-      else setError(r.error ?? 'Report not found');
+      else setError(friendlyError(r.error, "We couldn't find that report — it may have been removed."));
       if (c.ok && c.data) {
         setComments(c.data.items);
         setCommentCursor(c.data.meta?.nextCursor ?? null);
@@ -287,13 +289,16 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         </div>
       )}
 
+      <Hint id="intel-confirm">
+        Only confirm something you personally observed or can genuinely support — confirmations are not likes.
+      </Hint>
       <div className="oi-row" style={{ margin: 'var(--oi-space-5) 0', flexWrap: 'wrap' }}>
         <Button
           onClick={() => doAct('confirm')}
           disabled={!signedIn || viewer?.confirmed}
-          title={signedIn ? 'Evidence-weighted confirmation — not a like' : 'Sign in to confirm'}
+          title={signedIn ? 'Confirms carry more weight with evidence — this is not a like' : 'Sign in to confirm'}
         >
-          {viewer?.confirmed ? '✓ Confirmed' : 'Confirm observation'}
+          {viewer?.confirmed ? '✓ Confirmed' : 'Confirm what you saw'}
         </Button>
         <Button variant="secondary" onClick={() => doAct('react')} disabled={!signedIn}>
           {viewer?.reactions.includes('UPVOTE') ? '▲ Upvoted' : '▲ Upvote'}
@@ -326,7 +331,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Add context, corroboration or a correction…"
+              placeholder="Add what you saw, know, or a correction…"
               rows={3}
               style={{
                 width: '100%', background: 'var(--oi-bg-secondary)', color: 'var(--oi-text-primary)',
@@ -349,7 +354,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
             onReply={signedIn ? (cid) => setReplyTo(cid) : undefined}
           />
         ))}
-        {comments.length === 0 && <p className="oi-caption">No comments yet — add corroboration or context.</p>}
+        {comments.length === 0 && <p className="oi-caption">No comments yet — share what you saw or know.</p>}
         {commentCursor && (
           <div style={{ textAlign: 'center', padding: 'var(--oi-space-4)' }}>
             <Button variant="ghost" onClick={loadMoreComments}>Load more comments</Button>

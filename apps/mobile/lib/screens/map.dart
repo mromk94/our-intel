@@ -295,6 +295,13 @@ class _MapScreenState extends State<MapScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                SizedBox(
+                  width: MediaQuery.of(context).size.width - 32,
+                  child: const OiHint(
+                    id: 'map-tap',
+                    text: "Tap a marker to see what's happening there. Search any place — no GPS needed.",
+                  ),
+                ),
                 if (_panelOpen)
                   SizedBox(
                     width: MediaQuery.of(context).size.width - 32,

@@ -999,3 +999,40 @@ same draft/media pipeline, friendlier surface.
 - Verified: api tsc+build+170/170 tests, web tsc+next build (28 routes),
   flutter analyze clean, endpoint verified live, screenshot
   docs/design/after/composer.png.
+
+## OUR INTEL 2.0 — PROMPT 06: Everyday UX — Simplification & Plain Language
+
+- **Language contract**: docs/design/LANGUAGE-STANDARDS.md — vocabulary
+  table (don't-say→say), six rules, error-message pattern
+  (what went wrong + reassurance + next step). Staff surfaces keep
+  technical terms; consumer surfaces go plain.
+- **plain.ts / plain.dart**: shared glossary (7 concepts: intel,
+  verification, corroboration, evidence, developing incident, following
+  a place, anonymous reporting) + friendlyError() mapper — regexes
+  transport/HTTP errors → reassuring plain messages with retry hints.
+  Applied to feed, intel detail, composer publish, auth sign-in/register.
+- **Onboarding**: 4-slide first-run flow (what OI does → discover/follow
+  → publish + why location → verification + notifications), skippable,
+  persisted (oi-onboarded / SharedPreferences), restart from Settings →
+  Help. Web: glass overlay in app shell. Mobile: /onboarding route pushed
+  once from Home.
+- **Guided tour**: spotlight Tour component — dimmed backdrop + accent
+  focus ring over live data-tour anchors + floating step card; 4 steps
+  on the home feed; gated on onboarding completion, completed tours
+  never reshow (oi-tour-<id>), restartable via Settings → "Take the
+  tour again" (oi-start-tour CustomEvent).
+- **Contextual hints**: dismissible persisted Hint/OiHint (oi-hint-<id>)
+  on feed (segments), map (tap a marker), intel detail (confirmations
+  aren't likes — both platforms).
+- **Language fixes applied**: "Confirm observation"→"Confirm what you
+  saw", "add corroboration or context"→"share what you saw or know",
+  "corroborate your report"→"support your report", feed purpose →
+  "Reports from people and places you follow", map purpose → "tap a
+  marker to peek".
+- **A11y**: global :focus-visible ring, .sr-only, tour/onboarding
+  role=dialog + aria-modal, seg already role=tablist, mobile nav items
+  get Semantics(button,selected,label), OiHint carries Semantics label.
+- **Bug found**: dev overlay "1 Issue" = duplicate React keys on
+  discovery topic cards (two "General" topics) → keyed topic+index.
+- Verified: web tsc + next build clean, flutter analyze clean,
+  screenshot after/onboarding.png.

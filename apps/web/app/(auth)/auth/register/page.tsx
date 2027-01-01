@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { friendlyError } from '../../../../lib/plain';
 import { useState } from 'react';
 import { Button, Input } from '@our-intel/ui';
 import { api, setToken } from '../../../../lib/api';
@@ -25,7 +26,7 @@ export default function RegisterPage() {
     );
     setBusy(false);
     if (!res.ok || !res.data?.token) {
-      setError(res.error ?? 'Registration failed');
+      setError(friendlyError(res.error, 'Couldn\'t create your account — check your details and try again.'));
       return;
     }
     setToken(res.data.token);

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button, CategorySelector, Select } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import { api } from '../../../lib/api';
+import { friendlyError } from '../../../lib/plain';
 
 const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
@@ -317,7 +318,7 @@ export default function ReportPage() {
       );
       setSubmitting(false);
       if (!res.ok) {
-        setPublishFailures([res.error ?? 'Publication failed — draft preserved']);
+        setPublishFailures([friendlyError(res.error, 'Couldn\'t publish — your draft is safe. Try again.')]);
         return; // stay on review; nothing lost
       }
       // Backend confirmed — clear recovery state so nothing re-submits,
@@ -622,7 +623,7 @@ export default function ReportPage() {
         <p key={i} className="oi-caption" style={{ color: 'var(--oi-danger)' }}>✗ {f}</p>
       ))}
       <p className="oi-caption">
-        Publishing starts verification — the community and automated checks corroborate your report.
+        Publishing starts verification — the community and automated checks support your report.
       </p>
     </div>,
 

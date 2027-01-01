@@ -13,6 +13,7 @@ import '../screens/profile.dart';
 import '../screens/secondary.dart';
 import '../screens/settings.dart';
 import '../screens/clips.dart';
+import '../screens/onboarding.dart';
 import 'shell.dart';
 
 /// Route table — navigation architecture for Prompt 03.
@@ -147,6 +148,9 @@ final appRouter = GoRouter(
     GoRoute(path: AppRoutes.settingsBlocked, pageBuilder: (_, __) => _oiPage(const BlockedAccountsScreen())),
     GoRoute(path: AppRoutes.settingsStatus, pageBuilder: (_, __) => _oiPage(const BackendStatusScreen())),
     GoRoute(path: AppRoutes.designSystem, pageBuilder: (_, __) => _oiPage(const DesignSystemScreen())),
+
+    // ---- First-run onboarding (skippable, shown once) ----
+    GoRoute(path: '/onboarding', pageBuilder: (_, __) => _oiPage(const OnboardingScreen())),
 
     // ---- Authentication ----
     GoRoute(path: AppRoutes.authWelcome, pageBuilder: (_, __) => _oiPage(const WelcomeScreen())),

@@ -7,6 +7,7 @@ import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/theme.dart';
+import '../design_system/plain.dart';
 import '../design_system/tokens.dart';
 
 /// Intel detail — real report, evidence-weighted confirm, reactions,
@@ -41,7 +42,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
       if (r.ok) {
         _report = r.data as Map<String, dynamic>;
       } else {
-        _error = r.error;
+        _error = Plain.friendlyError(r.error, fallback: "We couldn't find that report — it may have been removed.");
       }
       if (c.ok) {
         final data = c.data as Map<String, dynamic>;
@@ -218,13 +219,17 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
               Text('🎬 Media attached (${m['kind']})', style: AppTypography.meta),
           ],
           const SizedBox(height: AppSpacing.s6),
+          const OiHint(
+            id: 'intel-confirm',
+            text: 'Only confirm something you personally observed or can genuinely support — confirmations are not likes.',
+          ),
           Row(
             children: [
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: signedIn && !confirmed ? () => _act('confirm') : null,
                   icon: Icon(confirmed ? Icons.check_circle : Icons.check_circle_outline, size: 18),
-                  label: Text(confirmed ? 'Confirmed' : 'Confirm'),
+                  label: Text(confirmed ? 'Confirmed' : 'Confirm what you saw'),
                   style: ElevatedButton.styleFrom(backgroundColor: confirmed ? scheme.secondary : null),
                 ),
               ),
@@ -267,7 +272,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
           const SizedBox(height: AppSpacing.s4),
           for (final c in _comments) _CommentTile(comment: c, rel: _rel),
           if (_comments.isEmpty)
-            Text('No comments yet — add corroboration or context.', style: AppTypography.meta),
+            Text('No comments yet — share what you saw or know.', style: AppTypography.meta),
           if (_commentCursor != null)
             TextButton(
               onPressed: () async {
@@ -301,7 +306,7 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
               Text('Add supporting evidence', style: AppTypography.titleSection),
               const SizedBox(height: AppSpacing.s4),
               Text(
-                'Attach a photo, video, or audio corroborating this report. '
+                'Attach a photo, video, or audio that supports this report. '
                 'Your submission becomes part of the evidence trail.',
                 style: AppTypography.bodySmall
                     .copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
