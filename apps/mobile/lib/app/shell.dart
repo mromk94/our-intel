@@ -60,10 +60,13 @@ class AppShell extends StatelessWidget {
                       active: index == 0, onTap: () => _go(0)),
                   _NavItem(icon: Icons.map_outlined, activeIcon: Icons.map, label: 'Map',
                       active: index == 1, onTap: () => _go(1)),
-                  _ReportButton(onTap: () {
-                    OiHaptics.success();
-                    context.push(AppRoutes.compose);
-                  }),
+                  _ReportButton(
+                    onTap: () {
+                      OiHaptics.success();
+                      context.push(AppRoutes.compose);
+                    },
+                    onLongPress: () => _showQuickActions(context),
+                  ),
                   _NavItem(icon: Icons.play_circle_outline, activeIcon: Icons.play_circle,
                       label: 'Clips', active: index == 2, onTap: () => _go(2)),
                   _NavItem(icon: Icons.person_outline, activeIcon: Icons.person, label: 'Profile',
@@ -82,6 +85,62 @@ class AppShell extends StatelessWidget {
     navigationShell.goBranch(
       i,
       initialLocation: i == navigationShell.currentIndex,
+    );
+  }
+
+  /// Quick-action surface (Prompt 07) — long-press the Report button for
+  /// the handful of things people most often want next.
+  static void _showQuickActions(BuildContext context) {
+    OiHaptics.select();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        void go(String route) {
+          Navigator.of(ctx).pop();
+          context.push(route);
+        }
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Quick actions', style: AppTypography.overline),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_note),
+                title: const Text('Report something'),
+                onTap: () => go(AppRoutes.compose),
+              ),
+              ListTile(
+                leading: const Icon(Icons.search),
+                title: const Text('Search an area or topic'),
+                onTap: () => go(AppRoutes.search),
+              ),
+              ListTile(
+                leading: const Icon(Icons.near_me_outlined),
+                title: const Text('View nearby Intel'),
+                onTap: () => go(AppRoutes.map),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bookmark_outline),
+                title: const Text('Open saved reports'),
+                onTap: () => go(AppRoutes.collections),
+              ),
+              ListTile(
+                leading: const Icon(Icons.add_location_alt_outlined),
+                title: const Text('Follow a location'),
+                onTap: () => go(AppRoutes.trends),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -158,9 +217,10 @@ class _NavItem extends StatelessWidget {
 }
 
 class _ReportButton extends StatelessWidget {
-  const _ReportButton({required this.onTap});
+  const _ReportButton({required this.onTap, this.onLongPress});
 
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -168,8 +228,9 @@ class _ReportButton extends StatelessWidget {
     return OiPressable(
       scale: 0.92,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Tooltip(
-        message: 'Report',
+        message: 'Report — long-press for quick actions',
         child: Container(
           width: 52,
           height: 52,

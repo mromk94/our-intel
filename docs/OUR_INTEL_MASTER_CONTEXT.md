@@ -1036,3 +1036,38 @@ same draft/media pipeline, friendlier surface.
   discovery topic cards (two "General" topics) → keyed topic+index.
 - Verified: web tsc + next build clean, flutter analyze clean,
   screenshot after/onboarding.png.
+
+## OUR INTEL 2.0 — PROMPT 07: Intelligent Navigation, Discovery & Guidance
+
+- **QuickActions** (components/quick-actions.tsx + .oi-qa CSS): floating
+  ⚡ speed-dial bottom-right on every app screen — Report something /
+  Search an area / View nearby Intel / Saved reports / Follow a
+  location. Contextual (action for the current route is hidden),
+  customizable (⚙ Customise checkboxes → oi-qa-hidden), staggered
+  entrance, glass menu with solid fallback.
+- **Search discovery state** (search/page.tsx): before first query —
+  Recent searches (oi-search-recent, max 8, clearable), Trending topics
+  (/v1/trends, client-deduped), Places with new reports (/v1/pulse
+  children → /trends?*Id=), Browse-by-topic category chips (run filtered
+  search immediately). Results surface unchanged (NL parse + reports/
+  people/places + filters).
+- **Geo breadcrumbs**: trends scope trail restyled to .oi-crumbs
+  (🌍 Global › country › area › *current*, clickable ancestors, flag on
+  country, aria-label). Mobile TrendsScreen gained the same scope model:
+  _scope params on trends+pulse, crumb row (Global › … › current),
+  drill-down FilterChipOis for children with reports>0.
+- **Contextual assists**: intel detail — "Want updates about this area?
+  Follow <deepest entity>" (POST /v1/social/geo/{TYPE}/{id}/follow,
+  landmark>locality>adminArea>country precedence); feed empty state —
+  "Looking for something nearby? Open the map" link under EmptyState.
+- **Mobile quick actions**: long-press the center Report circle →
+  glass-bottom-sheet with the same five actions + select() haptic;
+  tooltip hints at the gesture.
+- **Mobile search**: recents persisted (oi_search_recent, max 8,
+  clearable) + live trending topics + places-with-new-reports chips —
+  replaced the three hardcoded LocationPills.
+- Consistency: drafts protected (composer PopScope + server autosave +
+  oi-composer-draft mirror from P05), feed state session-restored (P03),
+  tab state via IndexedStack (P02).
+- Verified: web tsc + next build clean (28 routes), flutter analyze
+  clean, screenshot docs/design/after/search.png (real trends/pulse data).

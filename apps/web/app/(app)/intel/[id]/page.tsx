@@ -24,10 +24,10 @@ interface ReportDetail {
   anonymousDisplay?: boolean;
   category?: { key: string; label: string };
   subcategory?: { key: string; label: string };
-  country?: { iso2: string; name: string };
-  adminArea?: { name: string };
-  locality?: { name: string };
-  landmark?: { name: string };
+  country?: { id: string; iso2: string; name: string };
+  adminArea?: { id: string; name: string };
+  locality?: { id: string; name: string };
+  landmark?: { id: string; name: string };
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
   media?: { id: string; kind: string; url: string; thumbnailUrl?: string }[];
   _count?: { confirmations: number; comments: number; updates: number };
@@ -136,6 +136,7 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [followedArea, setFollowedArea] = useState(false);
   const signedIn = typeof window !== 'undefined' && !!getToken();
 
   useEffect(() => {
@@ -255,6 +256,38 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
         landmark={report.landmark?.name}
         category={report.category ? { key: report.category.key as CategoryKey, label: report.category.label } : undefined}
       />
+
+      {/* Contextual assist — offer to follow the report's deepest area */}
+      {signedIn && (() => {
+        const target = report.landmark
+          ? { type: 'LANDMARK', id: report.landmark.id, name: report.landmark.name }
+          : report.locality
+            ? { type: 'LOCALITY', id: report.locality.id, name: report.locality.name }
+            : report.adminArea
+              ? { type: 'ADMIN_AREA', id: report.adminArea.id, name: report.adminArea.name }
+              : report.country
+                ? { type: 'COUNTRY', id: report.country.id, name: report.country.name }
+                : null;
+        if (!target) return null;
+        return followedArea ? (
+          <p className="oi-caption" style={{ marginTop: 'var(--oi-space-2)' }}>
+            ✓ You&rsquo;re following {target.name} — new reports here will reach you.
+          </p>
+        ) : (
+          <p className="oi-caption" style={{ marginTop: 'var(--oi-space-2)' }}>
+            Want updates about this area?{' '}
+            <button type="button"
+              style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-accent-primary)', font: 'inherit' }}
+              onClick={() => {
+                void api.post(`/v1/social/geo/${target.type}/${target.id}/follow`).then((r) => {
+                  if (r.ok) setFollowedArea(true);
+                });
+              }}>
+              Follow {target.name}
+            </button>
+          </p>
+        );
+      })()}
 
       {report.title && (
         <h2 className="oi-title" style={{ margin: 'var(--oi-space-4) 0 var(--oi-space-2)' }}>{report.title}</h2>

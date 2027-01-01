@@ -10,6 +10,7 @@ interface Scope {
   level: 'global' | 'country' | 'adminArea' | 'locality';
   name: string;
   path: string[];
+  iso2?: string | null;
 }
 
 interface PulseData {
@@ -127,18 +128,19 @@ function TrendsPageInner() {
     <ScreenStub title="Trends" purpose="What the world is reporting — real volume, not engagement.">
       {/* ---- scope breadcrumb ---- */}
       {pulse && pulse.scope.level !== 'global' && (
-        <div className="oi-row" style={{ marginBottom: 'var(--oi-space-3)', flexWrap: 'wrap', gap: 4 }}>
-          <button className="oi-caption" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-accent-primary)' }}
-            onClick={() => drillUp('global')}>Global</button>
+        <nav className="oi-crumbs" aria-label="Location">
+          <button type="button" onClick={() => drillUp('global')}>🌍 Global</button>
           {pulse.scope.path.slice(0, -1).map((seg, i) => (
-            <span key={seg} className="oi-caption">
-              /{' '}
-              <button style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-accent-primary)' }}
-                onClick={() => drillUp(i === 0 ? 'country' : 'adminArea')}>{seg}</button>
+            <span key={seg}>
+              <span className="sep" aria-hidden="true">›</span>
+              <button type="button" onClick={() => drillUp(i === 0 ? 'country' : 'adminArea')}>
+                {i === 0 ? `${flagEmoji(pulse.scope.iso2 ?? undefined)} ` : ''}{seg}
+              </button>
             </span>
           ))}
-          <span className="oi-caption">/ <b>{pulse.scope.name}</b></span>
-        </div>
+          <span className="sep" aria-hidden="true">›</span>
+          <span className="here">{pulse.scope.name}</span>
+        </nav>
       )}
 
       {/* ---- pulse stats ---- */}

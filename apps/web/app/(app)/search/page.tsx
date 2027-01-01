@@ -76,6 +76,17 @@ function relTime(iso?: string | null) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+function flagEmoji(iso2?: string) {
+  if (!iso2 || iso2.length !== 2) return '🏳';
+  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0)));
+}
+
+const RECENT_KEY = 'oi-search-recent';
+const MAX_RECENT = 8;
+
+interface TrendRow { topic: string; reports: number; area?: string | null }
+interface AreaRow { id: string; name: string; type: string; iso2?: string | null; reports: number }
+
 /**
  * Search — natural-language ("flooding in Lagos today"), structured
  * filters, and three result domains (reports / people / places). The API
@@ -90,19 +101,35 @@ export default function SearchPage() {
   const [incidentStatus, setIncidentStatus] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [categories, setCategories] = useState<Array<{ id: string; key: string; label: string }>>([]);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [trendTopics, setTrendTopics] = useState<TrendRow[]>([]);
+  const [suggestedAreas, setSuggestedAreas] = useState<AreaRow[]>([]);
 
-  const run = useCallback(async (query?: string) => {
+  const saveRecent = useCallback((term: string) => {
+    if (!term) return;
+    setRecent((prev) => {
+      const next = [term, ...prev.filter((t) => t !== term)].slice(0, MAX_RECENT);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  const run = useCallback(async (query?: string, catOverride?: string) => {
     setLoading(true);
     const p = new URLSearchParams();
     const term = (query ?? q).trim();
     if (term) p.set('q', term);
     if (verification) p.set('verification', verification);
     if (incidentStatus) p.set('incidentStatus', incidentStatus);
-    if (categoryId) p.set('categoryId', categoryId);
+    const cat = catOverride ?? categoryId;
+    if (cat) p.set('categoryId', cat);
     const res = await api.get<SearchResult>(`/v1/search?${p}`);
     setLoading(false);
-    if (res.ok && res.data) setResult(res.data);
-  }, [q, verification, incidentStatus, categoryId]);
+    if (res.ok && res.data) {
+      setResult(res.data);
+      saveRecent(term);
+    }
+  }, [q, verification, incidentStatus, categoryId, saveRecent]);
 
   useEffect(() => {
     void api.get<{ items?: Array<{ id: string; key: string; label: string }> } | Array<{ id: string; key: string; label: string }>>('/v1/categories')
@@ -110,6 +137,18 @@ export default function SearchPage() {
         const rows = Array.isArray(r.data) ? r.data : (r.data?.items ?? []);
         if (r.ok) setCategories(rows);
       });
+    try { setRecent(JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')); } catch { /* ignore */ }
+    void api.get<{ items?: TrendRow[] }>('/v1/trends').then((r) => {
+      if (r.ok) {
+        const seen = new Set<string>();
+        setTrendTopics((r.data?.items ?? [])
+          .filter((t) => (seen.has(t.topic) ? false : (seen.add(t.topic), true)))
+          .slice(0, 8));
+      }
+    });
+    void api.get<{ children?: AreaRow[] }>('/v1/pulse').then((r) => {
+      if (r.ok) setSuggestedAreas((r.data?.children ?? []).filter((c) => c.reports > 0).slice(0, 8));
+    });
   }, []);
 
   useEffect(() => {
@@ -173,6 +212,71 @@ export default function SearchPage() {
       )}
 
       {loading && <p className="oi-caption">Searching…</p>}
+
+      {!result && !loading && (
+        <div className="oi-search-disc">
+          {recent.length > 0 && (
+            <section>
+              <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>Recent searches</p>
+              <div className="oi-search-disc__row">
+                {recent.map((t) => (
+                  <FilterChip key={t} active={false}
+                    onClick={() => { setQ(t); void run(t); }}>
+                    🕒 {t}
+                  </FilterChip>
+                ))}
+                <button type="button" className="oi-caption"
+                  style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--oi-text-tertiary)' }}
+                  onClick={() => { setRecent([]); try { localStorage.removeItem(RECENT_KEY); } catch { /* ignore */ } }}>
+                  Clear
+                </button>
+              </div>
+            </section>
+          )}
+
+          {trendTopics.length > 0 && (
+            <section>
+              <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>Trending topics</p>
+              <div className="oi-search-disc__row">
+                {trendTopics.map((t, i) => (
+                  <FilterChip key={`${t.topic}-${i}`} active={false}
+                    onClick={() => { setQ(t.topic); void run(t.topic); }}>
+                    ↗ {t.topic}{t.area ? ` · ${t.area}` : ''}
+                  </FilterChip>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {suggestedAreas.length > 0 && (
+            <section>
+              <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>Places with new reports</p>
+              <div className="oi-search-disc__row">
+                {suggestedAreas.map((a) => (
+                  <FilterChip key={a.id} active={false}
+                    onClick={() => router.push(`/trends?${a.type === 'country' ? 'countryId' : a.type === 'adminArea' ? 'adminAreaId' : 'localityId'}=${a.id}`)}>
+                    {flagEmoji(a.iso2 ?? undefined)} {a.name} · {a.reports}
+                  </FilterChip>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {categories.length > 0 && (
+            <section>
+              <p className="oi-overline" style={{ marginBottom: 'var(--oi-space-2)' }}>Browse by topic</p>
+              <div className="oi-search-disc__row">
+                {categories.slice(0, 10).map((c) => (
+                  <FilterChip key={c.id} active={categoryId === c.id}
+                    onClick={() => { setCategoryId(c.id); void run(undefined, c.id); }}>
+                    {c.label}
+                  </FilterChip>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {result && !loading && (
         <>

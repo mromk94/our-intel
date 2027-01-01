@@ -379,14 +379,20 @@ export default function HomePage() {
       {refreshing && <p className="oi-caption">Refreshing…</p>}
 
       {!error && !refreshing && items.length === 0 && !loading && (
-        <EmptyState
-          icon={segment === 'following' ? '👥' : '📡'}
-          title={segment === 'following' ? 'No reports from people you follow' : 'No reports yet'}
-          body={segment === 'following'
-            ? 'Follow correspondents and locations to build your feed.'
-            : 'Fresh intelligence will appear here.'}
-          action={{ label: 'Browse global feed', onPress: () => setSegment('global') }}
-        />
+        <>
+          <EmptyState
+            icon={segment === 'following' ? '👥' : '📡'}
+            title={segment === 'following' ? 'No reports from people you follow' : 'No reports yet'}
+            body={segment === 'following'
+              ? 'Follow correspondents and locations to build your feed.'
+              : 'Fresh intelligence will appear here.'}
+            action={{ label: 'Browse global feed', onPress: () => setSegment('global') }}
+          />
+          <p className="oi-caption" style={{ textAlign: 'center', marginTop: -8 }}>
+            Looking for something nearby?{' '}
+            <a href="/map" style={{ color: 'var(--oi-accent-primary)' }}>Open the map</a>
+          </p>
+        </>
       )}
 
       <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">

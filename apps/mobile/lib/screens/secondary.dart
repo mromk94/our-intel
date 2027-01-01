@@ -20,9 +20,67 @@ String _relTime(String? iso) {
   return '${s ~/ 86400}d ago';
 }
 
-/// Search — entry surface: field + recent + trending places.
-class SearchScreen extends StatelessWidget {
+/// Search — entry surface: field + recent searches + trending topics,
+/// places with new reports, and topic browsing (all live data).
+class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
+
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  static const _recentKey = 'oi_search_recent';
+  static const _maxRecent = 8;
+
+  List<String> _recent = const [];
+  List<dynamic> _topics = const [];
+  List<dynamic> _areas = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) {
+        setState(() => _recent = p.getStringList(_recentKey) ?? const []);
+      }
+    });
+    Future.wait([
+      AuthState.instance.call('GET', '/v1/trends'),
+      AuthState.instance.call('GET', '/v1/pulse'),
+    ]).then((results) {
+      if (!mounted) return;
+      setState(() {
+        if (results[0].ok) {
+          final seen = <String>{};
+          _topics = ((results[0].data?['items'] as List?) ?? const [])
+              .where((t) => seen.add(t['topic'] as String? ?? ''))
+              .take(8)
+              .toList();
+        }
+        if (results[1].ok) {
+          _areas = ((results[1].data?['children'] as List?) ?? const [])
+              .where((c) => ((c as Map)['reports'] as num? ?? 0) > 0)
+              .take(8)
+              .toList();
+        }
+      });
+    });
+  }
+
+  Future<void> _saveRecent(String q) async {
+    final next = [q, ..._recent.where((t) => t != q)].take(_maxRecent).toList();
+    setState(() => _recent = next);
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_recentKey, next);
+  }
+
+  void _go(BuildContext context, String q) {
+    final term = q.trim();
+    if (term.isEmpty) return;
+    _saveRecent(term);
+    context.push(AppRoutes.searchResults(term));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,21 +95,69 @@ class SearchScreen extends StatelessWidget {
               prefixIcon: Icon(Icons.search),
               hintText: 'Reports, places, people…',
             ),
-            onSubmitted: (q) =>
-                q.trim().isNotEmpty ? context.push(AppRoutes.searchResults(q)) : null,
+            onSubmitted: (q) => _go(context, q),
           ),
-          const SizedBox(height: AppSpacing.s6),
-          Text('TRENDING PLACES', style: AppTypography.overline),
-          const SizedBox(height: AppSpacing.s3),
-          const Wrap(
-            spacing: AppSpacing.s3,
-            runSpacing: AppSpacing.s3,
-            children: [
-              LocationPill(countryCode: 'NG', label: 'Nigeria · Lagos'),
-              LocationPill(countryCode: 'BR', label: 'Brazil · São Paulo'),
-              LocationPill(countryCode: 'IN', label: 'India · Mumbai'),
-            ],
-          ),
+          if (_recent.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s6),
+            Row(children: [
+              Expanded(child: Text('RECENT SEARCHES', style: AppTypography.overline)),
+              TextButton(
+                onPressed: () async {
+                  setState(() => _recent = const []);
+                  (await SharedPreferences.getInstance()).remove(_recentKey);
+                },
+                child: const Text('Clear'),
+              ),
+            ]),
+            Wrap(
+              spacing: AppSpacing.s3,
+              runSpacing: AppSpacing.s3,
+              children: [
+                for (final t in _recent)
+                  ActionChip(
+                    avatar: const Icon(Icons.history, size: 16),
+                    label: Text(t),
+                    onPressed: () => _go(context, t),
+                  ),
+              ],
+            ),
+          ],
+          if (_topics.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s6),
+            Text('TRENDING TOPICS', style: AppTypography.overline),
+            const SizedBox(height: AppSpacing.s3),
+            Wrap(
+              spacing: AppSpacing.s3,
+              runSpacing: AppSpacing.s3,
+              children: [
+                for (final t in _topics)
+                  ActionChip(
+                    avatar: const Icon(Icons.trending_up, size: 16),
+                    label: Text(t['topic'] as String? ?? 'General'),
+                    onPressed: () =>
+                        _go(context, t['topic'] as String? ?? ''),
+                  ),
+              ],
+            ),
+          ],
+          if (_areas.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s6),
+            Text('PLACES WITH NEW REPORTS', style: AppTypography.overline),
+            const SizedBox(height: AppSpacing.s3),
+            Wrap(
+              spacing: AppSpacing.s3,
+              runSpacing: AppSpacing.s3,
+              children: [
+                for (final a in _areas)
+                  ActionChip(
+                    avatar: const Icon(Icons.place_outlined, size: 16),
+                    label: Text('${a['name']} · ${a['reports']}'),
+                    onPressed: () =>
+                        _go(context, a['name'] as String? ?? ''),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -268,6 +374,12 @@ class _TrendsScreenState extends State<TrendsScreen> {
   Map<String, dynamic>? _summary;
   int _windowHours = 24;
   bool _loading = true;
+  final Map<String, String> _scope = {};
+
+  String get _scopeParams {
+    final p = <String, String>{'windowHours': '$_windowHours', ..._scope};
+    return p.entries.map((e) => '${e.key}=${e.value}').join('&');
+  }
 
   @override
   void initState() {
@@ -278,8 +390,8 @@ class _TrendsScreenState extends State<TrendsScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final results = await Future.wait([
-      AuthState.instance.call('GET', '/v1/trends?windowHours=$_windowHours'),
-      AuthState.instance.call('GET', '/v1/pulse'),
+      AuthState.instance.call('GET', '/v1/trends?$_scopeParams'),
+      AuthState.instance.call('GET', '/v1/pulse?${_scope.entries.map((e) => '${e.key}=${e.value}').join('&')}'),
     ]);
     if (!mounted) return;
     setState(() {
@@ -289,6 +401,39 @@ class _TrendsScreenState extends State<TrendsScreen> {
       }
       if (results[1].ok) _pulse = results[1].data as Map<String, dynamic>?;
     });
+  }
+
+  void _drill(Map<dynamic, dynamic> child) {
+    final type = child['type'] as String?;
+    setState(() {
+      if (type == 'country') {
+        _scope
+          ..clear()
+          ..['countryId'] = child['id'] as String;
+      } else if (type == 'adminArea') {
+        _scope
+          ..remove('localityId')
+          ..['adminAreaId'] = child['id'] as String;
+      } else {
+        _scope['localityId'] = child['id'] as String;
+      }
+    });
+    _load();
+  }
+
+  void _drillUp(String level) {
+    setState(() {
+      if (level == 'global') {
+        _scope.clear();
+      } else if (level == 'country') {
+        _scope
+          ..remove('adminAreaId')
+          ..remove('localityId');
+      } else {
+        _scope.remove('localityId');
+      }
+    });
+    _load();
   }
 
   Future<void> _loadSummary() async {
@@ -319,10 +464,72 @@ class _TrendsScreenState extends State<TrendsScreen> {
                 child: Text(
                   '${totals['reports']} reports · ${totals['verified']} verified · '
                   '${totals['corroborated']} corroborated · '
-                  '${_pulse?['developingSituations'] ?? 0} developing worldwide',
+                  '${_pulse?['developingSituations'] ?? 0} developing',
                   style: AppTypography.caption,
                 ),
               ),
+            // Geo breadcrumb — tap any parent to zoom back out.
+            Builder(builder: (_) {
+              final scope = _pulse?['scope'] as Map<String, dynamic>?;
+              if (scope == null || scope['level'] == 'global') {
+                return const SizedBox.shrink();
+              }
+              final path = (scope['path'] as List? ?? const [])
+                  .map((e) => e as String)
+                  .toList();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.s3),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    InkWell(
+                      onTap: () => _drillUp('global'),
+                      child: Text('🌍 Global',
+                          style: AppTypography.caption.copyWith(
+                              color: Theme.of(context).colorScheme.primary)),
+                    ),
+                    for (var i = 0; i < path.length - 1; i++) ...[
+                      Text(' › ', style: AppTypography.caption),
+                      InkWell(
+                        onTap: () => _drillUp(i == 0 ? 'country' : 'adminArea'),
+                        child: Text(path[i],
+                            style: AppTypography.caption.copyWith(
+                                color:
+                                    Theme.of(context).colorScheme.primary)),
+                      ),
+                    ],
+                    Text(' › ', style: AppTypography.caption),
+                    Text(scope['name'] as String? ?? '',
+                        style: AppTypography.caption
+                            .copyWith(fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              );
+            }),
+            // Drill-down into child areas.
+            Builder(builder: (_) {
+              final children = ((_pulse?['children'] as List?) ?? const [])
+                  .where((c) => ((c as Map)['reports'] as num? ?? 0) > 0)
+                  .take(12)
+                  .toList();
+              if (children.isEmpty) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+                child: Wrap(
+                  spacing: AppSpacing.s3,
+                  runSpacing: AppSpacing.s3,
+                  children: [
+                    for (final c in children)
+                      FilterChipOi(
+                        label:
+                            '${(c as Map)['name']} · ${c['reports']}',
+                        active: false,
+                        onTap: () => _drill(c),
+                      ),
+                  ],
+                ),
+              );
+            }),
             SegmentedButton<int>(
               segments: const [
                 ButtonSegment(value: 24, label: Text('24h')),
