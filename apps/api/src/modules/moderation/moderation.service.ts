@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { ContentReportReason, ModerationActionKind, ModerationCase, ModerationCaseSource, ModerationCaseStatus, Prisma, RestrictionKind, TargetType } from '@prisma/client';
 import { recordReputation } from '../../common/reputation';
+import { reverseForSource } from '../../common/ledger';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { VerificationService } from '../verification/verification.service';
@@ -171,6 +172,13 @@ export class ModerationService {
         await tx.intelReport.update({
           where: { id: modCase.targetId },
           data: { lifecycle: 'REMOVED' },
+        });
+        // Rejected content reverses its point awards — compensating
+        // transactions; the contribution rows are VOIDED, never deleted.
+        await reverseForSource(tx, {
+          sourceType: 'intel_report', sourceId: modCase.targetId,
+          reason: `moderation:content_removal case:${caseId}`,
+          actorRef: moderatorId,
         });
       }
       if (dto.kind === 'CONTENT_REMOVAL' && modCase.targetType === 'COMMENT') {

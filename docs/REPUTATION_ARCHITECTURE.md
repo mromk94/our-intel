@@ -454,9 +454,19 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 
 ## 17. Implementation sequence — proposed prompt split
 
+> **Status**: **P02 shipped** (migration 41 `20270201220000_civic_reputation_foundation`
+> — `CivicContribution`, `IntelPointTransaction`, `ReputationAccount`,
+> `CivicRank`, `ReputationRule`, `NotificationKind.REPUTATION`; ledger
+> engine in `common/ledger.ts` wired at the report/evidence/interactions/
+> verification/moderation sites; reads at `/reputation/me/account`,
+> `/me/contributions`, `/me/transactions`; reversal verified live:
+> VERIFIED→FALSE_OR_RETRACTED voids contributions + posts compensating
+> REVERSAL rows). `Badge`/`LeaderboardEntry`/`RecognitionRecord` tables
+> land with their feature prompts, not ahead of them.
+
 | Prompt | Scope | Depends |
 |---|---|---|
-| **02** | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`Badge`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + trust computation + `/reputation/me` upgrade | — |
+| **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
 | **03** | Civic ranks: config catalogue, evaluation, `RecognitionRecord` writes, rank-change outbox → notification | 02 |
 | **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
 | **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |

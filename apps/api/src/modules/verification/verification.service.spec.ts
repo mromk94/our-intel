@@ -28,7 +28,25 @@ describe('VerificationService', () => {
       verificationReview: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 'v1' }) },
       intelReport: { update: jest.fn() },
       outboxEvent: { create: jest.fn() },
-      reputationEvent: { create: jest.fn() },
+          reputationEvent: { create: jest.fn() },
+    civicContribution: {
+      create: jest.fn(async ({ data }: any) => ({ ...data, id: 'cc-1', createdAt: new Date() })),
+      findUnique: jest.fn(),
+      findMany: jest.fn(async () => []),
+      update: jest.fn(),
+    },
+    intelPointTransaction: {
+      create: jest.fn(async ({ data }: any) => ({ ...data, id: 'pt-1' })),
+      findFirst: jest.fn(async () => null),
+    },
+    reputationAccount: {
+      upsert: jest.fn(async ({ where }: any) => ({
+        userId: where.userId, availablePoints: 0, lifetimeEarned: 0,
+        currentStreak: 0, lastContributionAt: null, version: 0,
+      })),
+      update: jest.fn(async ({ data }: any) => data),
+      updateMany: jest.fn(),
+    },
       ...overrides,
     };
   }

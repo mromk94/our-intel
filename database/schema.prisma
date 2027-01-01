@@ -319,6 +319,8 @@ enum NotificationKind {
   BRIEFING
   /// Elections, commissions, sheriff actions — community governance.
   GOVERNANCE
+  /// Recognition earned — rank, badge, milestone. (Civic reputation economy.)
+  REPUTATION
 }
 
 /// Per-follow delivery preference — INSTANT pushes immediately, DIGEST is
@@ -475,6 +477,13 @@ model User {
   amendmentsProposed        CharterAmendment[] @relation("amendment_proposer")
   amendmentsDecided         CharterAmendment[] @relation("amendment_decider")
   policiesCreated           GovernancePolicy[] @relation("policy_creator")
+
+  // Civic reputation economy — the ledger is authority; the account is a
+  // derived projection. Reputation confers no authority of any kind.
+  civicContributions  CivicContribution[]
+  pointTransactions   IntelPointTransaction[]
+  reputationAccount   ReputationAccount?
+  reputationRulesSet  ReputationRule[]     @relation("reputation_rule_updated_by")
 
   @@index([status])
   @@map("users")
@@ -715,6 +724,7 @@ model Country {
   missions       CommunityMission[]
   elections      CommunityElection[]
   commissions    SheriffCommission[]
+  civicContributions CivicContribution[]
 
   @@map("countries")
 }
@@ -752,6 +762,7 @@ model AdministrativeArea {
   missions       CommunityMission[]
   elections      CommunityElection[]
   commissions    SheriffCommission[]
+  civicContributions CivicContribution[]
 
   @@unique([countryId, parentId, name])
   @@index([countryId])
@@ -786,6 +797,7 @@ model Locality {
   geoFollows     GeoFollow[]         @relation("geoFollow")
   elections      CommunityElection[]
   commissions    SheriffCommission[]
+  civicContributions CivicContribution[]
 
   @@index([countryId])
   @@index([adminAreaId])
@@ -1799,6 +1811,188 @@ model ReputationEvent {
   @@index([userId, kind])
   @@index([subjectType, subjectId])
   @@map("reputation_events")
+}
+
+// ===========================================================================
+// CIVIC REPUTATION ECONOMY (PROMPT cycle 2)
+// ===========================================================================
+
+/// What the contribution was. Only authenticated, server-confirmed actions
+/// write rows — never arbitrary frontend events.
+enum ContributionType {
+  REPORT_SUBMITTED
+  REPORT_VALIDATED
+  REPORT_CORROBORATED
+  /// Report confirmed useful by enough community confirmation.
+  REPORT_CONFIRMED_USEFUL
+  /// A verifier's corroboration/verdict was confirmed good.
+  VALIDATION_CONFIRMED
+  CORRECTION_ACCEPTED
+  COMMUNITY_CONTRIBUTION
+  CIVIC_MISSION_COMPLETED
+  COMMUNITY_MILESTONE
+}
+
+enum ContributionStatus {
+  /// Ledger row written — evaluation pending.
+  RECORDED
+  /// Quality classified; the EARNED transaction is on the books.
+  EVALUATED
+  /// Award reversed via compensating transaction. The row is NEVER
+  /// deleted — historical integrity is the whole point.
+  VOIDED
+}
+
+enum ContributionQuality {
+  PENDING
+  STANDARD
+  HIGH_QUALITY
+  DISPUTED
+  REJECTED
+}
+
+enum PointTransactionType {
+  EARNED
+  BONUS
+  ADJUSTMENT
+  /// Compensating entry negating a prior transaction — never a delete.
+  REVERSAL
+  ADMIN_CORRECTION
+}
+
+/// Durable evaluated contribution ledger — the qualifying-action record the
+/// points economy is computed over. Distinct from the raw ReputationEvent
+/// stream: events are facts; contributions are facts the economy priced.
+/// Append-only in spirit: VOIDED rows stay forever.
+model CivicContribution {
+  id                  String              @id @default(uuid()) @db.Uuid
+  userId              String              @map("user_id") @db.Uuid
+  contributionType    ContributionType    @map("contribution_type")
+  /// What produced it — 'intel_report', 'intel_evidence', 'moderation_case', …
+  sourceType          String              @map("source_type")
+  sourceId            String?             @map("source_id") @db.Uuid
+  /// Jurisdiction snapshot — copied at write time so later geo changes
+  /// cannot rewrite where the contribution happened.
+  countryId           String?             @map("country_id") @db.Uuid
+  adminAreaId         String?             @map("admin_area_id") @db.Uuid
+  localityId          String?             @map("locality_id") @db.Uuid
+  status              ContributionStatus  @default(RECORDED)
+  quality             ContributionQuality @default(PENDING)
+  /// Rulebook value for the action type before any quality multiplier.
+  basePoints          Int                 @default(0) @map("base_points")
+  /// What actually posted to the point ledger (0 while un-evaluated/voided).
+  awardedPoints       Int                 @default(0) @map("awarded_points")
+  /// The rule set version that priced this row — reproducibility.
+  ruleVersion         String              @map("rule_version")
+  /// Deterministic delivery guard — same logical action can never post twice.
+  idempotencyKey      String              @unique @map("idempotency_key")
+  metadata            Json?               @db.JsonB
+  evaluatedAt         DateTime?           @map("evaluated_at") @db.Timestamptz
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  country   Country?               @relation(fields: [countryId], references: [id])
+  adminArea AdministrativeArea?    @relation(fields: [adminAreaId], references: [id])
+  locality  Locality?              @relation(fields: [localityId], references: [id])
+  points    IntelPointTransaction[]
+
+  @@index([userId, createdAt])
+  @@index([sourceType, sourceId])
+  @@index([countryId, createdAt])
+  @@index([contributionType, status])
+  @@map("civic_contributions")
+}
+
+/// Append-only point ledger — every balance movement is a row; nothing is
+/// ever overwritten. The account table is a derived projection of THIS.
+model IntelPointTransaction {
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String               @map("user_id") @db.Uuid
+  contributionId  String?              @map("contribution_id") @db.Uuid
+  /// Signed delta — REVERSAL/negative adjustments carry negative amounts.
+  amount          Int
+  transactionType PointTransactionType @map("transaction_type")
+  description     String?
+  ruleVersion     String               @map("rule_version")
+  /// Compensating entries point at the transaction they undo.
+  reversalOfId    String?              @map("reversal_of_id") @db.Uuid
+  /// Deterministic delivery guard — retries can never double-post.
+  idempotencyKey  String               @unique @map("idempotency_key")
+  /// Who/what caused it — 'system', a rule key, or an admin user id.
+  actorRef        String?              @map("actor_ref")
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz
+
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contribution CivicContribution? @relation(fields: [contributionId], references: [id], onDelete: SetNull)
+  reversalOf   IntelPointTransaction? @relation("point_reversals", fields: [reversalOfId], references: [id], onDelete: SetNull)
+  reversedBy   IntelPointTransaction[] @relation("point_reversals")
+
+  @@index([userId, createdAt])
+  @@index([contributionId])
+  @@index([reversalOfId])
+  @@map("intel_point_transactions")
+}
+
+/// Civic rank catalogue — configured tiers the rank engine evaluates (P03).
+model CivicRank {
+  id        String  @id @default(uuid()) @db.Uuid
+  /// Stable machine key — 'observer', 'correspondent', 'chronicler', …
+  key       String  @unique
+  name      String
+  /// Ordinal seniority — higher = senior tier.
+  position  Int
+  /// Machine-evaluable requirements:
+  /// {minPoints, minTrust, minAccountDays, minValidatedReports}
+  criteria  Json    @db.JsonB
+  icon      String?
+  active    Boolean @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  holders ReputationAccount[]
+
+  @@map("civic_ranks")
+}
+
+/// Materialized balance + standing projection — derived, rebuildable, and
+/// NEVER the source of truth: the point/contribution ledgers are.
+/// `version` guards concurrent recompute (optimistic concurrency).
+model ReputationAccount {
+  userId                String    @id @map("user_id") @db.Uuid
+  /// Lifetime earned — REVERSAL/ADJUSTMENT rows move this down too.
+  lifetimeEarned        Int       @default(0) @map("lifetime_earned")
+  /// Currently spendable/held balance (Σ of all transactions).
+  availablePoints       Int       @default(0) @map("available_points")
+  trustScore            Int       @default(0) @map("trust_score")
+  rankId                String?   @map("rank_id") @db.Uuid
+  rankSince             DateTime? @map("rank_since") @db.Timestamptz
+  qualifyingReports     Int       @default(0) @map("qualifying_reports")
+  validatedReports      Int       @default(0) @map("validated_reports")
+  confirmedValidations  Int       @default(0) @map("confirmed_validations")
+  acceptedCorrections   Int       @default(0) @map("accepted_corrections")
+  /// Consecutive-UTC-day contribution streak.
+  currentStreak         Int       @default(0) @map("current_streak")
+  lastContributionAt    DateTime? @map("last_contribution_at") @db.Timestamptz
+  version               Int       @default(0)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rank CivicRank? @relation(fields: [rankId], references: [id], onDelete: SetNull)
+
+  @@map("reputation_accounts")
+}
+
+/// Point-evaluation rules — the priced rulebook stamped onto every
+/// contribution/transaction as ruleVersion. Runtime-editable via config;
+/// v1 ships as the code default.
+model ReputationRule {
+  key         String   @id
+  value       Json     @db.JsonB
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  updatedBy User? @relation("reputation_rule_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("reputation_rules")
 }
 
 /// Diplomatic access control — per-country policy gating who may reach that

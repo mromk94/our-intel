@@ -6,6 +6,7 @@ import type {
 } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { recordReputation } from '../../common/reputation';
+import { contributionKey, recordContribution, reverseForSource } from '../../common/ledger';
 import { RateLimiter } from '../../common/rate-limit';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { CursorQueryDto } from '../../common/pagination/cursor';
@@ -44,7 +45,10 @@ export class VerificationService {
   private async reportOr404(reportId: string) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportId), deletedAt: null },
-      select: { id: true, verificationStatus: true, authorId: true },
+      select: {
+        id: true, verificationStatus: true, authorId: true,
+        countryId: true, adminAreaId: true, localityId: true,
+      },
     });
     if (!report) throw new NotFoundException('Report not found');
     return report;
@@ -137,18 +141,51 @@ export class VerificationService {
             userId: report.authorId, kind: 'CORROBORATED_REPORT',
             subjectType: 'intel_report', subjectId: report.id,
           });
+          await recordContribution(tx, {
+            userId: report.authorId, contributionType: 'REPORT_CORROBORATED',
+            sourceType: 'intel_report', sourceId: report.id,
+            countryId: report.countryId, adminAreaId: report.adminAreaId,
+            localityId: report.localityId,
+            idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', report.id, `decision:${decision.id}`),
+          });
         } else if (toStatus === 'VERIFIED') {
           await recordReputation(tx, {
             userId: report.authorId, kind: 'CORROBORATED_REPORT',
             subjectType: 'intel_report', subjectId: report.id, weight: 2,
+          });
+          await recordContribution(tx, {
+            userId: report.authorId, contributionType: 'REPORT_VALIDATED',
+            sourceType: 'intel_report', sourceId: report.id,
+            countryId: report.countryId, adminAreaId: report.adminAreaId,
+            localityId: report.localityId,
+            // Terminal-state evaluation: a verified report is high quality.
+            quality: 'HIGH_QUALITY',
+            idempotencyKey: contributionKey('REPORT_VALIDATED', 'intel_report', report.id),
           });
           if (userId !== report.authorId) {
             await recordReputation(tx, {
               userId, kind: 'VERIFIED_CONTRIBUTION',
               subjectType: 'intel_report', subjectId: report.id,
             });
+            // The verifier's good validation is itself a contribution.
+            await recordContribution(tx, {
+              userId, contributionType: 'VALIDATION_CONFIRMED',
+              sourceType: 'intel_report', sourceId: report.id,
+              countryId: report.countryId, adminAreaId: report.adminAreaId,
+              localityId: report.localityId,
+              idempotencyKey: contributionKey('VALIDATION_CONFIRMED', 'intel_report', report.id, userId),
+            });
           }
         }
+      }
+      // A rejected report reverses every evaluated award it produced —
+      // compensating transactions; the contribution rows stay (VOIDED).
+      if (toStatus === 'FALSE_OR_RETRACTED') {
+        await reverseForSource(tx, {
+          sourceType: 'intel_report', sourceId: report.id,
+          reason: `verification:${toStatus}`,
+          actorRef: userId,
+        });
       }
       return decision;
     });

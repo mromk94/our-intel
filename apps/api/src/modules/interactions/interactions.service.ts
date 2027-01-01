@@ -14,6 +14,7 @@ import { idOrPublicRef } from '../../common/identifiers';
 import { assertNotRestricted } from '../../common/restrictions';
 import { paginateById, type CursorQueryDto } from '../../common/pagination/cursor';
 import { recordReputation } from '../../common/reputation';
+import { contributionKey, recordContribution } from '../../common/ledger';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const AUTHOR_MINI = {
@@ -308,7 +309,10 @@ export class InteractionsService {
     const reportId = await this.reportUuid(idOrRef);
     const report = await this.prisma.intelReport.findUnique({
       where: { id: reportId },
-      select: { authorId: true, lifecycle: true },
+      select: {
+        authorId: true, lifecycle: true,
+        countryId: true, adminAreaId: true, localityId: true,
+      },
     });
     if (!report || !['PUBLISHED', 'UPDATED', 'CORRECTED'].includes(report.lifecycle)) {
       throw new BadRequestException('Only published reports can be reposted');
@@ -324,6 +328,18 @@ export class InteractionsService {
       subjectType: 'intel_report',
       subjectId: reportId,
       note: 'repost',
+    });
+    // Corroboration credit is keyed per corroborator — each distinct repost
+    // is one credit to the author; un-repost + re-repost replays the same
+    // key and never double-posts.
+    await recordContribution(this.prisma, {
+      userId: report.authorId ?? user.id,
+      contributionType: 'REPORT_CORROBORATED',
+      sourceType: 'intel_report', sourceId: reportId,
+      countryId: report.countryId, adminAreaId: report.adminAreaId,
+      localityId: report.localityId,
+      idempotencyKey: contributionKey('REPORT_CORROBORATED', 'intel_report', reportId, `repost:${user.id}`),
+      metadata: { via: 'repost', corroboratorId: user.id },
     });
     await this.prisma.outboxEvent.create({
       data: {

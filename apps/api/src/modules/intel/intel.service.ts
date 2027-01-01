@@ -8,6 +8,7 @@ import { Prisma, type IntelReport, type User } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { CONTENT_STAFF } from '../../common/auth/staff-roles';
 import { recordReputation } from '../../common/reputation';
+import { contributionKey, recordContribution } from '../../common/ledger';
 import { assertNotRestricted } from '../../common/restrictions';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
@@ -136,6 +137,13 @@ export class IntelService {
       await recordReputation(tx, {
         userId: user.id, kind: 'ORIGINAL_REPORT',
         subjectType: 'intel_report', subjectId: id,
+      });
+      await recordContribution(tx, {
+        userId: user.id, contributionType: 'REPORT_SUBMITTED',
+        sourceType: 'intel_report', sourceId: id,
+        countryId: dto.countryId, adminAreaId: dto.adminAreaId,
+        localityId: dto.localityId,
+        idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', id),
       });
     });
     // Sensitive categories enter the human review queue automatically.
@@ -325,6 +333,13 @@ export class IntelService {
         userId: user.id, kind: 'ORIGINAL_REPORT',
         subjectType: 'intel_report', subjectId: report.id,
       });
+      await recordContribution(tx, {
+        userId: user.id, contributionType: 'REPORT_SUBMITTED',
+        sourceType: 'intel_report', sourceId: report.id,
+        countryId: report.countryId, adminAreaId: report.adminAreaId,
+        localityId: report.localityId,
+        idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', report.id),
+      });
     });
     // Sensitive categories enter the human review queue automatically.
     await this.verification.escalateIfSensitive(report.id);
@@ -358,6 +373,14 @@ export class IntelService {
       await recordReputation(tx, {
         userId: user.id, kind: 'CORRECTION',
         subjectType: 'intel_report', subjectId: report.id,
+      });
+      await recordContribution(tx, {
+        userId: user.id, contributionType: 'CORRECTION_ACCEPTED',
+        sourceType: 'intel_report', sourceId: report.id,
+        countryId: report.countryId, adminAreaId: report.adminAreaId,
+        localityId: report.localityId,
+        // Multiple corrections on one report are distinct qualifying actions.
+        idempotencyKey: contributionKey('CORRECTION_ACCEPTED', 'intel_report', report.id, crypto.randomUUID()),
       });
     });
     return this.findOne(report.id, user);
@@ -503,6 +526,13 @@ export class IntelService {
       await recordReputation(tx, {
         userId: user.id, kind: 'CORRECTION',
         subjectType: 'intel_report', subjectId: existing.id,
+      });
+      await recordContribution(tx, {
+        userId: user.id, contributionType: 'CORRECTION_ACCEPTED',
+        sourceType: 'intel_report', sourceId: existing.id,
+        countryId: existing.countryId, adminAreaId: existing.adminAreaId,
+        localityId: existing.localityId,
+        idempotencyKey: contributionKey('CORRECTION_ACCEPTED', 'intel_report', existing.id, crypto.randomUUID()),
       });
     });
     return this.findOne(existing.id, user);

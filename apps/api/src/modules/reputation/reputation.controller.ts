@@ -21,4 +21,22 @@ export class ReputationController {
   recent(@CurrentUser() user: User, @Query('limit') limit?: string) {
     return this.reputation.recent(user.id, limit ? parseInt(limit, 10) : 50);
   }
+
+  @Get('me/account')
+  @ApiOperation({ summary: 'Your reputation account — projected balance, counters, streak (derived, not authoritative)' })
+  account(@CurrentUser() user: User) {
+    return this.reputation.account(user.id);
+  }
+
+  @Get('me/contributions')
+  @ApiOperation({ summary: 'Your evaluated contribution ledger' })
+  contributions(@CurrentUser() user: User, @Query('limit') limit?: string) {
+    return this.reputation.contributions(user.id, limit ? parseInt(limit, 10) : 50);
+  }
+
+  @Get('me/transactions')
+  @ApiOperation({ summary: 'Your point ledger — the signed entries your balance is built from' })
+  transactions(@CurrentUser() user: User, @Query('limit') limit?: string) {
+    return this.reputation.transactions(user.id, limit ? parseInt(limit, 10) : 50);
+  }
 }

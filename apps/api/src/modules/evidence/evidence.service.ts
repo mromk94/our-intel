@@ -4,6 +4,7 @@ import type { EvidenceStatus, MediaKind } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
 import { MEDIA_EXT_BY_MIME, validateUploadRequest } from '../../common/media-policy';
 import { recordReputation } from '../../common/reputation';
+import { contributionKey, recordContribution } from '../../common/ledger';
 import { RateLimiter } from '../../common/rate-limit';
 import { StorageService } from '../../common/storage';
 import type { AppConfig } from '../../config/configuration';
@@ -72,7 +73,7 @@ export class EvidenceService {
     await this.limiter.assertWithin(`rl:evidence:${submitterId}`, EVIDENCE_LIMIT_PER_HOUR, 3600);
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportIdOrRef), deletedAt: null },
-      select: { id: true },
+      select: { id: true, countryId: true, adminAreaId: true, localityId: true },
     });
     if (!report) throw new NotFoundException('Report not found');
 
@@ -98,6 +99,16 @@ export class EvidenceService {
       await recordReputation(tx, {
         userId: submitterId, kind: 'EVIDENCE_CONTRIBUTION',
         subjectType: 'intel_report', subjectId: report.id,
+      });
+      // Keyed by the evidence row — a distinct submission is a distinct
+      // contribution; a replayed insert (P2002 upstream) never re-awards.
+      await recordContribution(tx, {
+        userId: submitterId, contributionType: 'COMMUNITY_CONTRIBUTION',
+        sourceType: 'intel_evidence', sourceId: row.id,
+        countryId: report.countryId, adminAreaId: report.adminAreaId,
+        localityId: report.localityId,
+        idempotencyKey: contributionKey('COMMUNITY_CONTRIBUTION', 'intel_evidence', row.id),
+        metadata: { reportId: report.id },
       });
       return row;
     });
