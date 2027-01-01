@@ -9,11 +9,14 @@ export function ScreenStub({
   title,
   purpose,
   actions,
+  head,
   children,
 }: {
   title: string;
   purpose: string;
   actions?: ReactNode;
+  /** Replaces the default title/purpose block inside the sticky head. */
+  head?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -29,12 +32,14 @@ export function ScreenStub({
         className="oi-page-head"
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}
       >
-        <div>
-          <h1 className="oi-title">{title}</h1>
-          <p className="oi-meta" style={{ marginTop: 4 }}>
-            {purpose}
-          </p>
-        </div>
+        {head ?? (
+          <div>
+            <h1 className="oi-title">{title}</h1>
+            <p className="oi-meta" style={{ marginTop: 4 }}>
+              {purpose}
+            </p>
+          </div>
+        )}
         {actions}
       </div>
       <div style={{ marginTop: 'var(--oi-space-6)' }}>{children}</div>

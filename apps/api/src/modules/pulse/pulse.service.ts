@@ -267,10 +267,10 @@ export class PulseService {
     const hours = Math.min(Math.max(q.windowHours ?? 24, 1), 168);
     const scope = scopeOf(q);
     const scopeFrag = Prisma.sql`
-      ${restricted.length ? Prisma.sql`AND r.country_id <> ALL(${restricted}::uuid[])` : Prisma.empty}
-      ${scope.countryId ? Prisma.sql`AND r.country_id = ${scope.countryId}::uuid` : Prisma.empty}
-      ${scope.adminAreaId ? Prisma.sql`AND r.admin_area_id = ${scope.adminAreaId}::uuid` : Prisma.empty}
-      ${scope.localityId ? Prisma.sql`AND r.locality_id = ${scope.localityId}::uuid` : Prisma.empty}`;
+      ${restricted.length ? Prisma.sql`AND s.country_id <> ALL(${restricted}::uuid[])` : Prisma.empty}
+      ${scope.countryId ? Prisma.sql`AND s.country_id = ${scope.countryId}::uuid` : Prisma.empty}
+      ${scope.adminAreaId ? Prisma.sql`AND s.admin_area_id = ${scope.adminAreaId}::uuid` : Prisma.empty}
+      ${scope.localityId ? Prisma.sql`AND s.locality_id = ${scope.localityId}::uuid` : Prisma.empty}`;
 
     // Joins multiply rows — every aggregate is DISTINCT on the right id.
     const rows = await this.prisma.$queryRaw<Array<{

@@ -5,6 +5,14 @@ import { LocationHeader } from './LocationHeader';
 import { VerificationBadge } from './VerificationBadge';
 import { StatusIndicator } from './StatusIndicator';
 
+export type IntelCardVariant =
+  | 'standard'
+  | 'compact'
+  | 'media-rich'
+  | 'developing'
+  | 'breaking'
+  | 'incident';
+
 export interface IntelCardData {
   id: string;
   countryCode: string;
@@ -14,7 +22,12 @@ export interface IntelCardData {
   landmark?: string;
   category?: { key: CategoryKey; label: string };
   /** Null when anonymous public display is enabled. */
-  author?: { username: string; displayName?: string; avatarUrl?: string } | null;
+  author?: {
+    username: string;
+    displayName?: string;
+    avatarUrl?: string;
+    verified?: boolean;
+  } | null;
   /** Pre-formatted relative timestamp (e.g. "12m ago"). */
   relativeTime: string;
   title?: string;
@@ -27,6 +40,8 @@ export interface IntelCardData {
     comments: number;
     reactions: number;
   };
+  /** Number of attached evidence items (media). */
+  evidence?: number;
   /** Optional media strip rendered above the stats row. */
   media?: ReactNode;
 }
@@ -34,18 +49,60 @@ export interface IntelCardData {
 export interface IntelCardProps {
   intel: IntelCardData;
   onPress?: (id: string) => void;
+  /** Layout variant chosen by the caller from real content signals. */
+  variant?: IntelCardVariant;
+  /** Plain-language status line under the verification badge. */
+  plainStatus?: boolean;
+  /** Interaction row rendered inside the card footer. */
+  actions?: ReactNode;
+}
+
+/** Item-7 copy — plain-language verification descriptions. */
+const PLAIN_STATUS: Record<string, string> = {
+  UNVERIFIED: 'Nobody has independently confirmed this yet.',
+  CORROBORATED: 'Other people have reported similar observations.',
+  VERIFIED: 'Evidence has been reviewed and the report meets our verification standard.',
+  DISPUTED: 'People have submitted conflicting information.',
+  FALSE_OR_RETRACTED: 'This report was retracted or found false.',
+};
+
+function initials(name?: string, username?: string) {
+  const src = (name ?? username ?? '?').trim();
+  return src
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('');
 }
 
 /**
- * The core feed unit. Displays: location header (flag+country+area+category),
- * author + relative time, description, media, verification + incident
- * statuses, and the stats strip (confirmations are accent-highlighted —
- * they are evidence-weighted, not likes).
+ * The core feed unit. Location header (flag+country+area+category),
+ * author row (avatar/name/handle/verified/time), content, media,
+ * verification + incident statuses with a plain-language explanation,
+ * intelligence stats, and an embedded interaction row.
+ *
+ * `variant` is chosen by the caller from real content — never styling
+ * for its own sake: developing/incident get an accent edge + banner,
+ * media-rich enlarges the gallery, compact tightens text-only reports,
+ * breaking adds a "Just in" eyebrow.
  */
-export function IntelCard({ intel, onPress }: IntelCardProps) {
+export function IntelCard({ intel, onPress, variant = 'standard', plainStatus = true, actions }: IntelCardProps) {
   const interactive = !!onPress;
+  const hint = PLAIN_STATUS[intel.verificationStatus] ?? PLAIN_STATUS.UNVERIFIED;
+  const developing = variant === 'developing' || variant === 'incident';
+
   const Inner = (
     <div className="oi-intel-card__body">
+      {variant === 'breaking' && (
+        <div className="oi-intel-card__eyebrow">⚡ Just in — recent community report</div>
+      )}
+      {developing && (
+        <div className="oi-intel-card__eyebrow oi-intel-card__eyebrow--developing">
+          <span className="live-dot oi-live-ring" style={{ width: 7, height: 7 }} aria-hidden="true" />
+          {intel.incidentStatus === 'ACTIVE' ? 'Situation ongoing' : 'Situation developing'}
+        </div>
+      )}
+
       <div className="oi-intel-card__top">
         <LocationHeader
           countryCode={intel.countryCode}
@@ -55,21 +112,34 @@ export function IntelCard({ intel, onPress }: IntelCardProps) {
           landmark={intel.landmark}
           category={intel.category}
         />
-        <span className="oi-intel-card__time">{intel.relativeTime}</span>
       </div>
 
       <div className="oi-intel-card__author">
         {intel.author ? (
-          <span>{intel.author.displayName ?? `@${intel.author.username}`}</span>
+          <>
+            <span className="oi-intel-card__avatar" aria-hidden="true">
+              {intel.author.avatarUrl
+                ? <img src={intel.author.avatarUrl} alt="" />
+                : initials(intel.author.displayName, intel.author.username)}
+            </span>
+            <span className="oi-intel-card__author-name">
+              {intel.author.displayName ?? intel.author.username}
+              {intel.author.verified && <span className="oi-intel-card__verified" title="Verified account"> ✓</span>}
+            </span>
+            <span className="oi-intel-card__handle">@{intel.author.username}</span>
+          </>
         ) : (
           <span style={{ color: 'var(--oi-text-tertiary)' }}>Anonymous report</span>
         )}
+        <span className="oi-intel-card__time">{intel.relativeTime}</span>
       </div>
 
       {intel.title && (
-        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{intel.title}</h3>
+        <h3 className="oi-intel-card__title">{intel.title}</h3>
       )}
-      <p className="oi-intel-card__desc">{intel.description}</p>
+      <p className={`oi-intel-card__desc${variant === 'compact' ? ' oi-intel-card__desc--clamp' : ''}`}>
+        {intel.description}
+      </p>
 
       {intel.media}
 
@@ -77,22 +147,32 @@ export function IntelCard({ intel, onPress }: IntelCardProps) {
         <VerificationBadge status={intel.verificationStatus} />
         {intel.incidentStatus && <StatusIndicator status={intel.incidentStatus} />}
       </div>
+      {plainStatus && <p className="oi-intel-card__hint">{hint}</p>}
 
       <div className="oi-intel-card__stats">
-        <span className="oi-intel-card__stat oi-intel-card__stat--accent" title="Evidence-based confirmations">
-          ✓ {intel.stats.confirmations} confirmations
+        <span className="oi-intel-card__stat oi-intel-card__stat--accent" title="Independent confirmations">
+          ✓ {intel.stats.confirmations} confirmation{intel.stats.confirmations === 1 ? '' : 's'}
         </span>
-        <span className="oi-intel-card__stat">↻ {intel.stats.updates} updates</span>
+        {intel.stats.updates > 0 && (
+          <span className={`oi-intel-card__stat${variant === 'incident' ? ' oi-intel-card__stat--accent' : ''}`}>
+            ↻ {intel.stats.updates} update{intel.stats.updates === 1 ? '' : 's'}
+          </span>
+        )}
+        {typeof intel.evidence === 'number' && intel.evidence > 0 && (
+          <span className="oi-intel-card__stat">� {intel.evidence} evidence</span>
+        )}
         <span className="oi-intel-card__stat">💬 {intel.stats.comments}</span>
-        <span className="oi-intel-card__stat">▲ {intel.stats.reactions}</span>
       </div>
+
+      {actions && <div className="oi-intel-card__actions">{actions}</div>}
     </div>
   );
 
+  const cls = `oi-card oi-intel-card--${variant} oi-card-enter${interactive ? ' oi-card--interactive' : ''}`;
   if (interactive) {
     return (
       <article
-        className="oi-card oi-card--interactive oi-card-enter"
+        className={cls}
         role="button"
         tabIndex={0}
         onClick={() => onPress(intel.id)}
@@ -102,5 +182,5 @@ export function IntelCard({ intel, onPress }: IntelCardProps) {
       </article>
     );
   }
-  return <article className="oi-card oi-card-enter">{Inner}</article>;
+  return <article className={cls}>{Inner}</article>;
 }

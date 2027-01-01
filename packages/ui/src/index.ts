@@ -42,7 +42,7 @@ export { FilterChip } from './components/FilterChip';
 export type { FilterChipProps } from './components/FilterChip';
 
 export { IntelCard } from './components/IntelCard';
-export type { IntelCardProps, IntelCardData } from './components/IntelCard';
+export type { IntelCardProps, IntelCardData, IntelCardVariant } from './components/IntelCard';
 export { ProfileCard, Avatar } from './components/ProfileCard';
 export type { ProfileCardProps, AvatarProps } from './components/ProfileCard';
 export { CommentItem } from './components/CommentItem';

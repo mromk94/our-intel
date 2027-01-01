@@ -351,18 +351,30 @@ class IntelCard extends StatelessWidget {
   final String? stats;
   final VoidCallback? onTap;
 
+  static const _statusHint = {
+    'unverified': 'Nobody has independently confirmed this yet.',
+    'corroborated': 'Other people have reported similar observations.',
+    'verified': 'Evidence has been reviewed and the report meets our verification standard.',
+    'disputed': 'People have submitted conflicting information.',
+    'false_or_retracted': 'This report was retracted or found false.',
+  };
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final developing = incidentStatus == 'active' || incidentStatus == 'developing';
+    final hint = _statusHint[verificationStatus];
     return OiPressable(
       child: Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
         side: BorderSide(
-          color: (dark ? const Color(0xFF94BEE9) : const Color(0xFF0B1220))
-              .withValues(alpha: dark ? 0.14 : 0.08),
+          color: developing
+              ? const Color(0xFFF4B84A).withValues(alpha: 0.4)
+              : (dark ? const Color(0xFF94BEE9) : const Color(0xFF0B1220))
+                  .withValues(alpha: dark ? 0.14 : 0.08),
         ),
       ),
       child: InkWell(
@@ -373,6 +385,27 @@ class IntelCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (developing)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.s3),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7, height: 7,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFF4B84A), shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        incidentStatus == 'active'
+                            ? 'SITUATION ONGOING'
+                            : 'SITUATION DEVELOPING',
+                        style: AppTypography.overline.copyWith(
+                          color: const Color(0xFFF4B84A), letterSpacing: 0.6),
+                      ),
+                    ],
+                  ),
+                ),
               Row(
                 children: [
                   Expanded(child: locationHeader),
@@ -404,6 +437,14 @@ class IntelCard extends StatelessWidget {
                   ],
                 ),
               ],
+              if (hint != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.s1),
+                  child: Text(
+                    hint,
+                    style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
               if (stats != null) ...[
                 const SizedBox(height: AppSpacing.s4),
                 Text(

@@ -5,6 +5,7 @@ import '../app/api.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
 /// Home feed — For You (ranked) / Following / Local / Global with
@@ -17,11 +18,29 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin {
-  static const _segments = ['for-you', 'following', 'local', 'global'];
-  static const _labels = ['For You', 'Following', 'Local', 'Global'];
+  static const _segments = ['for-you', 'following', 'global'];
+  static const _labels = ['For You', 'Following', 'Global'];
 
   late final TabController _tabs = TabController(length: _segments.length, vsync: this);
   bool _latest = false;
+  List<Map<String, dynamic>> _areas = const [];
+  List<Map<String, dynamic>> _topics = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    // Discovery strip — public pulse regions + trending topics.
+    AuthState.instance.call('GET', '/v1/pulse', auth: false).then((r) {
+      if (!mounted || !r.ok) return;
+      setState(() => _areas =
+          ((r.data as Map?)?['children'] as List? ?? []).take(6).cast<Map<String, dynamic>>().toList());
+    });
+    AuthState.instance.call('GET', '/v1/trends?windowHours=24', auth: false).then((r) {
+      if (!mounted || !r.ok) return;
+      setState(() => _topics =
+          ((r.data as Map?)?['items'] as List? ?? []).take(8).cast<Map<String, dynamic>>().toList());
+    });
+  }
 
   @override
   void dispose() {
@@ -31,6 +50,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final me = AuthState.instance.me;
+    final profile = (me?['profile'] as Map?)?.cast<String, dynamic>();
+    final avatarUrl = profile?['avatarUrl'] as String?;
+    final initials = ((profile?['displayName'] ?? me?['handle'] ?? '?') as String)
+        .trim().split(RegExp(r'\s+')).take(2).map((w) => w[0].toUpperCase()).join();
+
     return ScreenScaffold(
       title: 'OUR INTEL',
       actions: [
@@ -44,27 +69,69 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           tooltip: 'Notifications',
           onPressed: () => context.push(AppRoutes.notifications),
         ),
+        Padding(
+          padding: const EdgeInsets.only(right: AppSpacing.s3),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => context.push(AppRoutes.profile),
+            child: CircleAvatar(
+              radius: 16,
+              backgroundImage: avatarUrl != null ? NetworkImage(avatarUrl) : null,
+              child: avatarUrl == null
+                  ? Text(initials, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))
+                  : null,
+            ),
+          ),
+        ),
       ],
       child: Column(
         children: [
+          // Segmented selector — sliding accent pill indicator.
           Row(
             children: [
               Expanded(
-                child: TabBar(
-                  controller: _tabs,
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  dividerColor: Theme.of(context).colorScheme.outline.withValues(alpha: 0.4),
-                  tabs: [for (final l in _labels) Tab(text: l)],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s5),
+                  child: Container(
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+                      border: Border.all(
+                          color: const Color(0xFF94BEE9).withValues(alpha: 0.14)),
+                    ),
+                    child: TabBar(
+                      controller: _tabs,
+                      dividerColor: Colors.transparent,
+                      indicatorSize: TabBarIndicatorSize.tab,
+                      indicator: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+                        border: Border.all(
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.4)),
+                      ),
+                      labelColor: Theme.of(context).colorScheme.primary,
+                      unselectedLabelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                      labelStyle: AppTypography.meta.copyWith(fontWeight: FontWeight.w600),
+                      unselectedLabelStyle: AppTypography.meta,
+                      overlayColor: WidgetStateProperty.all(Colors.transparent),
+                      tabs: [for (final l in _labels) Tab(text: l, height: 34)],
+                    ),
+                  ),
                 ),
               ),
               TextButton(
-                onPressed: () => setState(() => _latest = !_latest),
+                onPressed: () {
+                  OiHaptics.select();
+                  setState(() => _latest = !_latest);
+                },
                 child: Text(_latest ? 'Latest' : 'Ranked',
                     style: const TextStyle(fontSize: 12)),
               ),
             ],
           ),
+          if (_areas.isNotEmpty || _topics.isNotEmpty)
+            _DiscoveryStrip(areas: _areas, topics: _topics),
           Expanded(
             child: TabBarView(
               controller: _tabs,
@@ -75,6 +142,95 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Horizontal discovery strip — trending regions + topics, real pulse data.
+class _DiscoveryStrip extends StatelessWidget {
+  const _DiscoveryStrip({required this.areas, required this.topics});
+
+  final List<Map<String, dynamic>> areas;
+  final List<Map<String, dynamic>> topics;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 74,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.s5, AppSpacing.s3, AppSpacing.s5, AppSpacing.s4),
+        children: [
+          for (final a in areas)
+            _StripCard(
+              kicker: 'TRENDING AREA',
+              kickerColor: scheme.onSurfaceVariant,
+              title: '${flagEmoji((a['iso2'] ?? '') as String)} ${a['name']}',
+              meta: '${a['reports']} reports · 24h',
+              onTap: () => context.push(AppRoutes.trends),
+            ),
+          for (final t in topics)
+            _StripCard(
+              kicker: 'TOPIC',
+              kickerColor: const Color(0xFF54D6C8),
+              title: (t['topic'] ?? '') as String,
+              meta: '${t['reports']} reports'
+                  '${(t['confirmations'] as num? ?? 0) > 0 ? ' · ✓${t['confirmations']}' : ''}',
+              onTap: () => context
+                  .push(AppRoutes.searchResults((t['topic'] ?? '') as String)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StripCard extends StatelessWidget {
+  const _StripCard({
+    required this.kicker,
+    required this.kickerColor,
+    required this.title,
+    required this.meta,
+    required this.onTap,
+  });
+
+  final String kicker;
+  final Color kickerColor;
+  final String title;
+  final String meta;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return OiPressable(
+      onTap: onTap,
+      child: Container(
+        width: 150,
+        margin: const EdgeInsets.only(right: AppSpacing.s3),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(AppRadius.lg.toDouble()),
+          border: Border.all(color: const Color(0xFF94BEE9).withValues(alpha: 0.14)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(kicker,
+                style: AppTypography.overline.copyWith(color: kickerColor, fontSize: 9.5)),
+            const SizedBox(height: 2),
+            Text(title,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: AppTypography.meta.copyWith(
+                    color: scheme.onSurface, fontWeight: FontWeight.w600)),
+            Text(meta, style: AppTypography.overline.copyWith(color: scheme.onSurfaceVariant)),
+          ],
+        ),
       ),
     );
   }

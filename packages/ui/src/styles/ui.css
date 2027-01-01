@@ -965,3 +965,172 @@
 .oi-content-swap {
   animation: oi-fade-in var(--oi-motion-feed-refresh) var(--oi-ease-standard) both;
 }
+
+/* ==========================================================================
+   FEED SYSTEM — intelligent Intel feed (Prompt 03)
+   ========================================================================== */
+
+/* ── Feed header ─────────────────────────────────────────────────────── */
+.oi-feed-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.oi-feed-brand {
+  font-size: 17px; font-weight: 800; letter-spacing: 0.02em;
+  color: var(--oi-accent-primary); white-space: nowrap;
+}
+.oi-feed-scope {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: var(--oi-radius-pill);
+  border: 1px solid var(--oi-glass-border);
+  background: var(--oi-glass-solid-secondary);
+  color: var(--oi-text-secondary); font-size: 12.5px; font-weight: 500;
+  max-width: 46vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.oi-feed-avatar {
+  width: 34px; height: 34px; border-radius: 50%; overflow: hidden;
+  border: 1px solid var(--oi-glass-border);
+  background: var(--oi-bg-accent-subtle); color: var(--oi-accent-primary);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; cursor: pointer; flex: none;
+  transition: transform var(--oi-motion-card-press) var(--oi-ease-standard);
+}
+.oi-feed-avatar:active { transform: scale(0.94); }
+.oi-feed-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ── Segmented feed selector — sliding indicator ─────────────────────── */
+.oi-seg {
+  position: relative; display: inline-flex; gap: 2px;
+  padding: 3px; border-radius: var(--oi-radius-pill);
+  border: 1px solid var(--oi-glass-border);
+  background: var(--oi-glass-solid-secondary);
+}
+.oi-seg__thumb {
+  position: absolute; top: 3px; bottom: 3px; left: 3px; width: 0;
+  border-radius: var(--oi-radius-pill);
+  background: var(--oi-bg-accent-subtle);
+  border: 1px solid rgba(57, 167, 255, 0.35);
+  box-shadow: 0 0 12px rgba(57, 167, 255, 0.18);
+  transition:
+    transform var(--oi-motion-nav-indicator) var(--oi-ease-emphasized),
+    width var(--oi-motion-nav-indicator) var(--oi-ease-emphasized);
+  pointer-events: none;
+}
+.oi-seg button {
+  position: relative; z-index: 1;
+  border: none; background: none; cursor: pointer;
+  padding: 7px 16px; border-radius: var(--oi-radius-pill);
+  color: var(--oi-text-secondary); font-size: 13px; font-weight: 500;
+  transition: color var(--oi-dur-fast) var(--oi-ease-standard);
+  white-space: nowrap;
+}
+.oi-seg button[aria-selected='true'] { color: var(--oi-accent-primary); font-weight: 600; }
+
+/* ── Discovery strip ─────────────────────────────────────────────────── */
+.oi-strip {
+  display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 10px;
+  scrollbar-width: thin; scroll-snap-type: x proximity;
+}
+.oi-strip::-webkit-scrollbar { height: 4px; }
+.oi-strip::-webkit-scrollbar-thumb { background: var(--oi-border-default); border-radius: 2px; }
+.oi-strip__label {
+  flex: none; align-self: center;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--oi-text-tertiary);
+  padding-right: 2px;
+}
+.oi-strip__card {
+  flex: none; scroll-snap-align: start;
+  display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  min-width: 148px; max-width: 200px; padding: 10px 13px;
+  border-radius: var(--oi-radius-lg);
+  border: 1px solid var(--oi-glass-border);
+  background: var(--oi-glass-solid-secondary);
+  box-shadow: var(--oi-glass-edge);
+  cursor: pointer; text-decoration: none;
+  transition:
+    transform var(--oi-motion-card-press) var(--oi-ease-standard),
+    border-color var(--oi-dur-fast) var(--oi-ease-standard);
+}
+.oi-strip__card:hover { transform: translateY(-2px); border-color: var(--oi-border-strong); }
+.oi-strip__card:active { transform: scale(0.97); }
+.oi-strip__card--accent { border-color: rgba(84, 214, 200, 0.35); }
+.oi-strip__card--live { border-color: rgba(240, 91, 104, 0.4); }
+.oi-strip__kicker {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--oi-text-tertiary);
+}
+.oi-strip__card--accent .oi-strip__kicker { color: var(--oi-accent-secondary); }
+.oi-strip__card--live .oi-strip__kicker { color: #f87171; }
+.oi-strip__title {
+  font-size: 13.5px; font-weight: 600; color: var(--oi-text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.oi-strip__meta { font-size: 11.5px; color: var(--oi-text-tertiary); }
+
+/* ── Intel card: new anatomy ─────────────────────────────────────────── */
+.oi-intel-card__eyebrow {
+  display: flex; align-items: center; gap: 7px;
+  margin: -14px -16px 0; padding: 9px 16px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--oi-accent-primary);
+  border-bottom: 1px solid var(--oi-border-subtle);
+  background: linear-gradient(90deg, rgba(57,167,255,0.08), transparent 70%);
+  border-radius: var(--oi-radius-lg) var(--oi-radius-lg) 0 0;
+}
+.oi-intel-card__eyebrow--developing { color: #f4b84a; }
+.oi-intel-card__avatar {
+  width: 30px; height: 30px; border-radius: 50%; overflow: hidden; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--oi-bg-accent-subtle); color: var(--oi-accent-primary);
+  font-size: 11px; font-weight: 700;
+  border: 1px solid var(--oi-glass-border);
+}
+.oi-intel-card__avatar img { width: 100%; height: 100%; object-fit: cover; }
+.oi-intel-card__author-name { color: var(--oi-text-primary); font-weight: 600; }
+.oi-intel-card__verified { color: var(--oi-accent-primary); font-weight: 700; }
+.oi-intel-card__handle { color: var(--oi-text-tertiary); font-weight: 400; font-size: 12.5px; }
+.oi-intel-card__time { margin-left: auto; }
+.oi-intel-card__title { margin: 0; font-size: 16.5px; font-weight: 650; line-height: 1.35; }
+.oi-intel-card__desc--clamp {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.oi-intel-card__hint { margin: -4px 0 0; font-size: 12.5px; color: var(--oi-text-tertiary); }
+.oi-intel-card__actions {
+  display: flex; align-items: center; gap: 2px;
+  margin: 2px -16px -14px; padding: 6px 10px;
+  border-top: 1px solid var(--oi-border-subtle);
+}
+.oi-intel-gallery {
+  display: grid; gap: 4px; border-radius: var(--oi-radius-md); overflow: hidden;
+}
+.oi-intel-gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.oi-intel-gallery--1 { grid-template-columns: 1fr; }
+.oi-intel-gallery--1 img { max-height: 300px; }
+.oi-intel-gallery--2 { grid-template-columns: 1fr 1fr; }
+.oi-intel-gallery--2 img { height: 180px; }
+.oi-intel-gallery--3, .oi-intel-gallery--4 { grid-template-columns: 1fr 1fr; }
+.oi-intel-gallery--3 img, .oi-intel-gallery--4 img { height: 140px; }
+.oi-intel-gallery--3 img:first-child { grid-row: span 2; height: 284px; }
+.oi-intel-gallery__more {
+  position: relative;
+}
+.oi-intel-gallery__more::after {
+  content: '+' attr(data-more);
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 8, 14, 0.62); backdrop-filter: blur(2px);
+  font-size: 18px; font-weight: 700; color: var(--oi-text-primary);
+}
+
+/* ── Card variants — content-driven hierarchy ────────────────────────── */
+.oi-intel-card--developing {
+  border-color: rgba(244, 184, 74, 0.35);
+  box-shadow: var(--oi-glass-edge), 0 0 0 1px rgba(244,184,74,0.08) inset, var(--oi-shadow-1);
+}
+.oi-intel-card--incident {
+  border-color: rgba(57, 167, 255, 0.3);
+}
+.oi-intel-card--breaking {
+  border-color: rgba(57, 167, 255, 0.4);
+  box-shadow: var(--oi-glass-edge), var(--oi-shadow-2);
+}
+.oi-intel-card--compact .oi-intel-card__body { padding: 12px 16px; gap: 8px; }
+.oi-intel-card--media-rich .oi-intel-gallery--1 img { max-height: 360px; }

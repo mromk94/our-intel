@@ -867,3 +867,48 @@ docs/design/MOTION-SYSTEM.md.
 - Verified: web tsc clean, flutter analyze clean, home screenshot OK.
   Deferred: real-device frame profiling (docs note the only continuous
   animations are 3 transform-only ambient orbs).
+
+## OUR INTEL 2.0 — PROMPT 03: Intelligent Intel Feed redesign (commit pending)
+
+Home/feed rebuilt as the premium intelligence environment. All on existing
+backend contracts; zero API shape changes.
+
+- **Feed header** (ScreenStub new `head` slot): OUR INTEL wordmark + live
+  scope chip ("Global · N active regions" from /v1/pulse children) +
+  search + notifications + viewer avatar (→ /profile, /v1/users/me).
+- **Segmented selector**: .oi-seg sliding-thumb pill (measured
+  offsetLeft/offsetWidth, navIndicator emphasized curve) replaces filter
+  chips; For You / Following / Global + Ranked⇅Latest toggle kept.
+- **Discovery strip**: horizontal .oi-strip — TRENDING AREA cards from
+  /v1/pulse children (flag+reports, → /trends?countryId=) and TOPIC cards
+  from /v1/trends (→ /search/results?q=). Mobile mirrors it in home.dart.
+- **IntelCard redesign** (packages/ui): avatar + displayName + @handle +
+  verified tick + timestamp author row; plain-language status line under
+  badges (per-status copy: UNVERIFIED "Nobody has independently confirmed
+  this yet.", CORROBORATED "…similar observations.", VERIFIED "…meets our
+  verification standard.", DISPUTED "…conflicting information."); stats
+  show independent confirmations, updates (only >0), 📎 evidence count,
+  comments; `actions` slot embeds the interaction row inside the card
+  (border-top footer) with stopPropagation so taps don't open detail.
+- **Layout variants** (variant prop, chosen by cardVariant()): compact
+  (no media, <200 chars, no title → clamped desc), media-rich (≥2 images
+  → oi-intel-gallery 1/2/3/4 grid with +N more tile), developing/incident
+  (ACTIVE/DEVELOPING status → amber eyebrow banner + tint edge; incident
+  = updates≥2 → accented updates stat), breaking (fresh<30m + ≥3
+  confirmations → "⚡ Just in" eyebrow), standard fallback.
+- **Interactions**: IntersectionObserver sentinel infinite scroll
+  (600px rootMargin, Load-more button kept as fallback); "↑ N new
+  reports" floating pill jumps to top + refreshes; "↑ Latest" pill FAB
+  when scrolled >700px; feed state (items+cursor+scrollY) persisted to
+  sessionStorage per segment+sort, 10min TTL, restored on remount.
+- **Bug found live**: /v1/trends 500'd — scopeFrag referenced alias `r.`
+  but the subquery table is `intel_reports s`; any restricted viewer or
+  scope arg broke it. Fixed alias; verified 200 with data.
+- **Mobile** (home.dart): segments reduced 4→3 per spec (Local dropped
+  from tabs), TabBar restyled to accent-pill indicator, avatar action
+  → profile, _DiscoveryStrip (TRENDING AREA / TOPIC cards → trends /
+  search), IntelCard gained developing eyebrow + amber edge + plain-
+  language status hint (_statusHint map).
+- Verified: api build + 170/170 tests (pulse bug fixed live), web tsc +
+  next build clean, flutter analyze clean, feed screenshot confirms
+  header/strip/selector.

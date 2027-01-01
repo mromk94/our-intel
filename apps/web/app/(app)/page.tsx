@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Button, EmptyState, FilterChip, IconButton, IntelCard } from '@our-intel/ui';
+import { Button, EmptyState, IconButton, IntelCard } from '@our-intel/ui';
+import type { IntelCardVariant } from '@our-intel/ui';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../components/screen-stub';
@@ -35,6 +36,10 @@ interface FeedCard {
   viewer?: { reactions: string[]; reposted: boolean; bookmarked: boolean };
 }
 
+interface TrendItem { topic: string; reports: number; confirmations: number; freshReports: number }
+interface PulseChild { type: string; id: string; name: string; iso2?: string; reports: number }
+interface Me { handle: string; profile?: { displayName?: string; avatarUrl?: string } }
+
 const SEGMENTS = [
   { key: 'for-you', label: 'For You', path: '/v1/feed/for-you' },
   { key: 'following', label: 'Following', path: '/v1/feed/following' },
@@ -50,10 +55,35 @@ function relTime(iso?: string) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+function flagEmoji(iso2?: string) {
+  if (!iso2 || iso2.length !== 2) return '🏳️';
+  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
+
+/** Content-driven layout variant — hierarchy follows the intelligence, not decoration. */
+function cardVariant(c: FeedCard): IntelCardVariant {
+  const media = (c.media ?? []).filter((m) => m.kind === 'IMAGE' || m.kind === 'VIDEO');
+  const fresh = c.publishedAt ? Date.now() - new Date(c.publishedAt).getTime() < 30 * 60_000 : false;
+  if (c.incidentStatus === 'ACTIVE' || c.incidentStatus === 'DEVELOPING') {
+    return (c.stats.updates ?? 0) >= 2 ? 'incident' : 'developing';
+  }
+  if (fresh && c.stats.confirmations >= 3) return 'breaking';
+  if (media.length >= 2) return 'media-rich';
+  if (media.length === 0 && c.description.length < 200 && !c.title) return 'compact';
+  return 'standard';
+}
+
+/** Persisted feed state — survives back/forward navigation for 10 min. */
+const FEED_CACHE_MS = 10 * 60_000;
+function feedCacheKey(seg: string, sort: string) { return `oi-feed:${seg}:${sort}`; }
+
 /**
- * Home feed — For You (ranked) / Following / Global, chronological sort
- * toggle, cursor pagination, refresh, and optimistic interaction handling
- * with rollback on failure.
+ * Home feed — premium intelligence environment. Sticky glass header with
+ * brand + geo scope + search + notifications + avatar; animated segmented
+ * selector (For You / Following / Global); discovery strip from real
+ * trends + pulse data; variant-driven Intel cards; infinite scroll;
+ * floating new-reports pill + jump-to-latest; feed state preserved across
+ * navigation via sessionStorage.
  */
 export default function HomePage() {
   const router = useRouter();
@@ -66,14 +96,38 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [newReports, setNewReports] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
+  const [me, setMe] = useState<Me | null>(null);
+  const [trends, setTrends] = useState<TrendItem[]>([]);
+  const [areas, setAreas] = useState<PulseChild[]>([]);
+  const [scopeLabel, setScopeLabel] = useState('Global intelligence');
   const loadingRef = useRef(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const segRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
 
-  useEffect(() => setSignedIn(!!getToken()), []);
+  useEffect(() => {
+    const ok = !!getToken();
+    setSignedIn(ok);
+    if (ok) api.get<Me>('/v1/users/me').then((r) => r.ok && r.data && setMe(r.data));
+  }, []);
 
   // Realtime — feed namespace announces newly-published reports.
   useEffect(() => onEvent('feed', 'intel.report.published', () => {
     setNewReports((n) => n + 1);
   }), []);
+
+  // Discovery strip — public trends + pulse geo drill-down (no auth needed).
+  useEffect(() => {
+    void api.get<{ items: TrendItem[] }>('/v1/trends?windowHours=24')
+      .then((r) => r.ok && r.data && setTrends(r.data.items ?? []));
+    void api.get<{ children: PulseChild[] }>('/v1/pulse')
+      .then((r) => {
+        const kids = r.data?.children ?? [];
+        if (r.ok) setAreas(kids.slice(0, 6));
+        if (kids[0]?.name) setScopeLabel(`Global · ${kids.length} active regions`);
+      });
+  }, []);
 
   const load = useCallback(async (seg: string, reset: boolean, cur?: string | null) => {
     if (loadingRef.current) return;
@@ -95,20 +149,74 @@ export default function HomePage() {
       return;
     }
     const next = res.data?.items ?? [];
-    setCursor(res.data?.meta?.nextCursor ?? null);
+    const nextCursor = res.data?.meta?.nextCursor ?? null;
+    setCursor(nextCursor);
     setItems((prev) => {
       const merged = reset ? next : [...prev, ...next];
-      // Dedup by id — reposts can re-surface a report already in the list.
       const seen = new Set<string>();
       return merged.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
     });
   }, [sort]);
 
-  useEffect(() => {
-    setItems([]);
-    setCursor(null);
+  // Feed-state restore — items + cursor + scroll position survive nav.
+  useLayoutEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(feedCacheKey(segment, sort));
+      if (!raw) return;
+      const snap = JSON.parse(raw) as { at: number; items: FeedCard[]; cursor: string | null; scrollY: number };
+      if (Date.now() - snap.at < FEED_CACHE_MS && snap.items.length) {
+        setItems(snap.items);
+        setCursor(snap.cursor);
+        requestAnimationFrame(() => window.scrollTo(0, snap.scrollY));
+        return;
+      }
+    } catch { /* fresh load */ }
     void load(segment, true);
-  }, [segment, sort, load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segment, sort]);
+
+  // Persist on scroll (debounced) + unmount.
+  useEffect(() => {
+    const save = () => {
+      if (!items.length) return;
+      try {
+        sessionStorage.setItem(feedCacheKey(segment, sort),
+          JSON.stringify({ at: Date.now(), items: items.slice(0, 60), cursor, scrollY: window.scrollY }));
+      } catch { /* quota — non-fatal */ }
+    };
+    let t: ReturnType<typeof setTimeout>;
+    const onScroll = () => {
+      setScrolled(window.scrollY > 700);
+      clearTimeout(t);
+      t = setTimeout(save, 400);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); clearTimeout(t); save(); };
+  }, [items, cursor, segment, sort]);
+
+  // Infinite scroll — IntersectionObserver sentinel.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !cursor) return;
+    const io = new IntersectionObserver((es) => {
+      if (es[0]?.isIntersecting) void load(segment, false, cursor);
+    }, { rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [cursor, load, segment]);
+
+  // Sliding segment thumb — measure active button.
+  useLayoutEffect(() => {
+    const i = SEGMENTS.findIndex((s) => s.key === segment);
+    const btn = segRefs.current[i];
+    if (btn) setThumb({ x: btn.offsetLeft, w: btn.offsetWidth });
+  }, [segment]);
+
+  const jumpToLatest = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setNewReports(0);
+    void load(segment, true);
+  }, [load, segment]);
 
   /** Optimistic interaction — flip locally, call API, roll back on failure. */
   const act = useCallback(async (id: string, action: 'react' | 'bookmark' | 'repost' | 'confirm') => {
@@ -148,26 +256,50 @@ export default function HomePage() {
 
   return (
     <ScreenStub
-      title="Home"
-      purpose="Your intelligence feed — for you, following, and global reports."
+      title="Our Intel"
+      purpose="Your intelligence feed."
+      head={
+        <div className="oi-feed-top">
+          <span className="oi-feed-brand">OUR INTEL</span>
+          <span className="oi-feed-scope" title="Current scope">
+            🌍 {scopeLabel}
+          </span>
+        </div>
+      }
       actions={
         <>
           <IconButton label="Search" onClick={() => router.push('/search')}>🔎</IconButton>
-          <IconButton label="Refresh" onClick={() => void load(segment, true)}>↻</IconButton>
           <IconButton label="Notifications" onClick={() => router.push('/notifications')}>🔔</IconButton>
+          <button
+            className="oi-feed-avatar"
+            aria-label={signedIn ? 'Your profile' : 'Sign in'}
+            onClick={() => router.push(signedIn ? '/profile' : '/auth/login')}
+          >
+            {me?.profile?.avatarUrl
+              ? <img src={me.profile.avatarUrl} alt="" />
+              : (me?.profile?.displayName ?? me?.handle ?? '?').slice(0, 2).toUpperCase()}
+          </button>
         </>
       }
     >
+      {/* Animated segment selector */}
       <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-        <div className="oi-row">
-          {SEGMENTS.map((s) => (
-            <FilterChip key={s.key} active={segment === s.key} onClick={() => setSegment(s.key)}>
+        <div className="oi-seg" role="tablist" aria-label="Feed mode">
+          <span className="oi-seg__thumb" style={{ width: thumb.w, transform: `translateX(${thumb.x - 3}px)` }} aria-hidden="true" />
+          {SEGMENTS.map((s, i) => (
+            <button
+              key={s.key}
+              role="tab"
+              aria-selected={segment === s.key}
+              ref={(el) => { segRefs.current[i] = el; }}
+              onClick={() => setSegment(s.key)}
+            >
               {s.label}
-            </FilterChip>
+            </button>
           ))}
         </div>
         <button
-          className="oi-caption"
+          className="oi-caption oi-press"
           style={{ background: 'none', border: 'none', cursor: 'pointer' }}
           onClick={() => setSort(sort === 'ranked' ? 'new' : 'ranked')}
           title="Toggle chronological sorting"
@@ -175,6 +307,37 @@ export default function HomePage() {
           {sort === 'ranked' ? '⇅ Ranked' : '⇅ Latest'}
         </button>
       </div>
+
+      {/* Discovery strip — trending topics + active regions (compact, optional) */}
+      {(trends.length > 0 || areas.length > 0) && (
+        <div className="oi-strip" aria-label="Discovery">
+          <span className="oi-strip__label">Discover</span>
+          {areas.map((a) => (
+            <button
+              key={`a-${a.id}`}
+              className="oi-strip__card"
+              onClick={() => router.push(a.type === 'country' ? `/trends?countryId=${a.id}` : '/trends')}
+            >
+              <span className="oi-strip__kicker">Trending area</span>
+              <span className="oi-strip__title">{flagEmoji(a.iso2)} {a.name}</span>
+              <span className="oi-strip__meta">{a.reports} reports · 24h</span>
+            </button>
+          ))}
+          {trends.slice(0, 8).map((t) => (
+            <button
+              key={t.topic}
+              className="oi-strip__card oi-strip__card--accent"
+              onClick={() => router.push(`/search/results?q=${encodeURIComponent(t.topic)}`)}
+            >
+              <span className="oi-strip__kicker">Topic</span>
+              <span className="oi-strip__title">{t.topic}</span>
+              <span className="oi-strip__meta">
+                {t.reports} reports{t.confirmations > 0 ? ` · ✓${t.confirmations}` : ''}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {newReports > 0 && (
         <button
@@ -187,9 +350,20 @@ export default function HomePage() {
             color: '#fff', cursor: 'pointer', borderRadius: 999, padding: '8px 16px',
             boxShadow: '0 4px 20px rgba(57,167,255,0.35), var(--oi-shadow-3)',
           }}
-          onClick={() => { setNewReports(0); void load(segment, true); }}
+          onClick={jumpToLatest}
         >
-          {newReports} new report{newReports === 1 ? '' : 's'} — refresh
+          ↑ {newReports} new report{newReports === 1 ? '' : 's'}
+        </button>
+      )}
+
+      {scrolled && newReports === 0 && (
+        <button
+          className="oi-fab oi-fab--enter"
+          style={{ bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', left: '50%', translate: '-50% 0', width: 'auto', height: 40, borderRadius: 999, padding: '0 16px', fontSize: 12, fontWeight: 600 }}
+          onClick={jumpToLatest}
+          aria-label="Jump to latest"
+        >
+          ↑ Latest
         </button>
       )}
 
@@ -211,66 +385,82 @@ export default function HomePage() {
       )}
 
       <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }}>
-        {items.map((c) => (
-          <div key={c.id}>
-            <IntelCard
-              intel={{
-                id: c.id,
-                countryCode: c.country?.iso2 ?? 'UN',
-                country: c.country?.name ?? 'Unknown',
-                region: c.adminArea?.name,
-                locality: c.locality?.name,
-                category: c.category
-                  ? { key: c.category.key as CategoryKey, label: c.category.label }
-                  : undefined,
-                author: c.author
-                  ? {
-                      username: c.author.handle,
-                      displayName: c.author.profile?.displayName,
-                      avatarUrl: c.author.profile?.avatarUrl,
-                    }
-                  : null,
-                relativeTime: relTime(c.publishedAt ?? c.createdAt),
-                title: c.title,
-                description: c.description,
-                verificationStatus: c.verificationStatus,
-                incidentStatus: c.incidentStatus,
-                stats: {
-                  confirmations: c.stats.confirmations,
-                  updates: c.stats.updates,
-                  comments: c.stats.comments,
-                  reactions: c.stats.reactions,
-                },
-                media: c.media?.[0] ? (
-                  <img
-                    src={c.media[0].thumbnailUrl ?? c.media[0].url}
-                    alt="" loading="lazy"
-                    style={{ width: '100%', borderRadius: 'var(--oi-radius-md)', maxHeight: 220, objectFit: 'cover' }}
-                  />
-                ) : undefined,
-              }}
-              onPress={(id) => router.push(`/intel/${id}`)}
-            />
-            <div className="oi-row" style={{ gap: 'var(--oi-space-3)', marginTop: 4 }}>
-              <ActionBtn active={c.viewer?.reactions.includes('UPVOTE')} disabled={!signedIn}
-                onClick={() => void act(c.id, 'react')}>
-                ▲ {c.stats.reactions > 0 ? c.stats.reactions : 'React'}
-              </ActionBtn>
-              <ActionBtn disabled={!signedIn} onClick={() => void act(c.id, 'confirm')}>
-                ✓ Confirm
-              </ActionBtn>
-              <ActionBtn onClick={() => router.push(`/intel/${c.id}`)}>💬 {c.stats.comments || ''}</ActionBtn>
-              <ActionBtn active={c.viewer?.reposted} disabled={!signedIn} onClick={() => void act(c.id, 'repost')}>
-                ↻ {c.stats.reposts > 0 ? c.stats.reposts : 'Repost'}
-              </ActionBtn>
-              <ActionBtn active={c.viewer?.bookmarked} disabled={!signedIn} onClick={() => void act(c.id, 'bookmark')}>
-                🔖
-              </ActionBtn>
+        {items.map((c) => {
+          const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
+          const gallery = images.length > 0 ? (
+            <div className={`oi-intel-gallery oi-intel-gallery--${Math.min(images.length, 4)}`}>
+              {images.slice(0, 4).map((m, i) => (
+                <span key={m.url} className={i === 3 && images.length > 4 ? 'oi-intel-gallery__more' : undefined} data-more={i === 3 && images.length > 4 ? images.length - 4 : undefined}>
+                  <img src={m.thumbnailUrl ?? m.url} alt="" loading="lazy" />
+                </span>
+              ))}
             </div>
-          </div>
-        ))}
+          ) : undefined;
+
+          return (
+            <div key={c.id}>
+              <IntelCard
+                variant={cardVariant(c)}
+                intel={{
+                  id: c.id,
+                  countryCode: c.country?.iso2 ?? 'UN',
+                  country: c.country?.name ?? 'Unknown',
+                  region: c.adminArea?.name,
+                  locality: c.locality?.name,
+                  category: c.category
+                    ? { key: c.category.key as CategoryKey, label: c.category.label }
+                    : undefined,
+                  author: c.author
+                    ? {
+                        username: c.author.handle,
+                        displayName: c.author.profile?.displayName,
+                        avatarUrl: c.author.profile?.avatarUrl,
+                        verified: c.author.profile?.isVerified,
+                      }
+                    : null,
+                  relativeTime: relTime(c.publishedAt ?? c.createdAt),
+                  title: c.title,
+                  description: c.description,
+                  verificationStatus: c.verificationStatus,
+                  incidentStatus: c.incidentStatus,
+                  evidence: (c.media ?? []).length,
+                  stats: {
+                    confirmations: c.stats.confirmations,
+                    updates: c.stats.updates,
+                    comments: c.stats.comments,
+                    reactions: c.stats.reactions,
+                  },
+                  media: gallery,
+                }}
+                onPress={(id) => router.push(`/intel/${id}`)}
+                actions={
+                  <>
+                    <ActionBtn active={c.viewer?.reactions.includes('UPVOTE')} disabled={!signedIn}
+                      onClick={() => void act(c.id, 'react')}>
+                      ▲ {c.stats.reactions > 0 ? c.stats.reactions : 'React'}
+                    </ActionBtn>
+                    <ActionBtn disabled={!signedIn} onClick={(e) => { e.stopPropagation(); void act(c.id, 'confirm'); }}>
+                      ✓ Confirm
+                    </ActionBtn>
+                    <ActionBtn onClick={() => router.push(`/intel/${c.id}`)}>💬 {c.stats.comments || ''}</ActionBtn>
+                    <ActionBtn active={c.viewer?.reposted} disabled={!signedIn}
+                      onClick={(e) => { e.stopPropagation(); void act(c.id, 'repost'); }}>
+                      ↻ {c.stats.reposts > 0 ? c.stats.reposts : 'Repost'}
+                    </ActionBtn>
+                    <ActionBtn active={c.viewer?.bookmarked} disabled={!signedIn}
+                      onClick={(e) => { e.stopPropagation(); void act(c.id, 'bookmark'); }}>
+                      🔖
+                    </ActionBtn>
+                    <ActionBtn onClick={(e) => { e.stopPropagation(); router.push(`/intel/${c.id}`); }}>⋯</ActionBtn>
+                  </>
+                }
+              />
+            </div>
+          );
+        })}
       </div>
 
+      <div ref={sentinelRef} />
       {cursor && (
         <div style={{ textAlign: 'center', padding: 'var(--oi-space-5)' }}>
           <Button variant="secondary" loading={loading} onClick={() => void load(segment, false, cursor)}>
@@ -285,17 +475,21 @@ export default function HomePage() {
 function ActionBtn({
   children, active, disabled, onClick,
 }: {
-  children: React.ReactNode; active?: boolean; disabled?: boolean; onClick?: () => void;
+  children: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
+  onClick?: (e: React.MouseEvent) => void;
 }) {
   return (
     <button
-      onClick={onClick}
+      onClick={(e) => { e.stopPropagation(); onClick?.(e); }}
       disabled={disabled}
-      className="oi-caption"
+      className="oi-caption oi-press"
       style={{
         background: 'none', border: 'none', cursor: disabled ? 'default' : 'pointer',
         color: active ? 'var(--oi-accent-primary)' : 'var(--oi-text-secondary)',
-        padding: '4px 6px', opacity: disabled ? 0.5 : 1,
+        padding: '7px 10px', borderRadius: 'var(--oi-radius-md)',
+        opacity: disabled ? 0.5 : 1, fontWeight: 500,
       }}
     >
       {children}
