@@ -9,7 +9,6 @@ import type {
   JurisdictionLevel, SheriffCommission, User, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { ELECTORAL } from '../../common/auth/staff-roles';
 import { GovernanceService, type Jurisdiction } from './governance.service';
 import { hasGovernancePermission, type GovernancePermission } from './governance.policy';
@@ -98,7 +97,6 @@ export class ElectionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly governance: GovernanceService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   // ------------------------------------------------- authority gates
@@ -621,7 +619,7 @@ export class ElectionsService {
       challengeId: challenge.id, kind: input.kind,
     });
     await this.notifyElectoralAdmins(
-      'Election challenged',
+      election.id, 'Election challenged',
       `A challenge was filed against an election in ${await this.nodeLabel(election)}. Certification is paused.`,
       `gov:challenge:${challenge.id}`,
     );
@@ -703,7 +701,7 @@ export class ElectionsService {
       data: { publishedAt: new Date(), publishedById: actor.id },
     });
     await this.audit(actor.id, 'governance.election_published', electionId, {});
-    await this.notifyFollowers(election, 'Sheriff election announced',
+    await this.notifyFollowers('governance.election_published', election, 'Sheriff election announced',
       `A sheriff election was announced for ${await this.nodeLabel(election)} — nominations open ${election.nominationsOpenAt.toDateString()}.`,
       `gov:published:${electionId}`);
     return { election: this.publicElection(updated), published: true };
@@ -756,7 +754,7 @@ export class ElectionsService {
     const updated = await this.prisma.communityElection.update({ where: { id: electionId }, data });
     await this.audit(actor.id, 'governance.election_amended', electionId, { changed });
     if (election.publishedAt) {
-      await this.notifyFollowers(election, 'Election rules amended',
+      await this.notifyFollowers('governance.election_amended', election, 'Election rules amended',
         `The announced sheriff election for ${await this.nodeLabel(election)} was amended (${changed.join(', ')}).`,
         `gov:amended:${electionId}:${updated.publishedAt?.getTime() ?? ''}:${changed.join(',')}`);
     }
@@ -791,7 +789,7 @@ export class ElectionsService {
     await this.audit(adminId, 'governance.election_cancelled', electionId, {
       reason, reviewerId: reviewerId ?? null, phase: election.status,
     });
-    await this.notifyFollowers(election, 'Election cancelled',
+    await this.notifyFollowers('governance.election_cancelled', election, 'Election cancelled',
       `The ${await this.nodeLabel(election)} sheriff election was cancelled.`, `gov:cancel:${electionId}`);
     return { cancelled: true };
   }
@@ -870,11 +868,11 @@ export class ElectionsService {
       overrideRef, action: 'VOID', reason: input.reason, policyRef: input.policyRef,
       previousStatus: election.status, revokedCommissionIds: newState.revokedCommissionIds,
     });
-    await this.notifyFollowers(election, 'Election voided',
+    await this.notifyFollowers('governance.election_overridden', election, 'Election voided',
       `The ${await this.nodeLabel(election)} election (${overrideRef}) was voided by an exceptional administrative intervention under charter provision ${input.policyRef}.`,
       `gov:override:${electionId}`);
     await this.notifyElectoralAdmins(
-      'Election override — exceptional intervention',
+      row.id, 'Election override — exceptional intervention',
       `${overrideRef}: an election was voided by global administration (${input.policyRef}). Review the override record.`,
       `gov:override-alarm:${row.id}`);
     return { overridden: true, overrideRef, previousStatus: election.status, revokedCommissionIds: newState.revokedCommissionIds };
@@ -946,12 +944,12 @@ export class ElectionsService {
     await this.audit(adminId, 'governance.candidacy_disqualified', candidacy.election.id, {
       candidacyId, userId: candidacy.userId, reason,
     });
-    await this.dispatch.notify({
-      userId: candidacy.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.candidacy_disqualified', candidacy.election.id, {
+      audience: 'users', userIds: [candidacy.userId],
       title: 'Candidacy disqualified',
       body: 'Your sheriff candidacy was disqualified by the electoral administration.',
       targetType: 'ELECTION', targetId: candidacy.election.id,
-      dedupeKey: `gov:dq:${candidacyId}`,
+      key: `gov:dq:${candidacyId}`,
     });
     return { disqualified: true };
   }
@@ -1058,22 +1056,22 @@ export class ElectionsService {
         reason: 'winner_ineligible_at_commissioning', skipped: commissions.skipped,
       });
       await this.notifyElectoralAdmins(
-        'Certified seat left vacant',
+        electionId, 'Certified seat left vacant',
         `A certified election could not commission ${commissions.skipped.length} winner(s) — a succession path (re-run or appointment) is needed.`,
         `gov:vacant-seat:${electionId}`,
       );
     }
     const label = await this.nodeLabel(election);
     for (const c of commissions.rows) {
-      await this.dispatch.notify({
-        userId: c.userId, kind: 'GOVERNANCE',
+      await this.emit('governance.commission_issued', c.id, {
+        audience: 'users', userIds: [c.userId],
         title: 'You have been commissioned as Sheriff',
         body: `The ${label} election is certified — commission ${c.commissionRef} runs until ${termEnds.toDateString()}.`,
         targetType: 'ELECTION', targetId: electionId,
-        dedupeKey: `gov:commissioned:${electionId}:${c.userId}`,
+        key: `gov:commissioned:${electionId}`,
       });
     }
-    await this.notifyFollowers(election, 'Sheriff commissioned',
+    await this.notifyFollowers('governance.results_certified', election, 'Sheriff commissioned',
       `The ${label} election is certified and sheriff commission${commissions.rows.length > 1 ? 's are' : ' is'} active.`,
       `gov:certified:${electionId}`);
     return { certified: true, resultRef, commissions: commissions.rows, skipped: commissions.skipped };
@@ -1158,17 +1156,17 @@ export class ElectionsService {
     }
     const label = await this.nodeLabel(election);
     if (commission) {
-      await this.dispatch.notify({
-        userId: commission.userId, kind: 'GOVERNANCE',
+      await this.emit('governance.recall_certified', election.id, {
+        audience: 'users', userIds: [commission.userId],
         title: recalled ? 'Recalled by your community' : 'Recall vote did not pass',
         body: recalled
           ? `The ${label} recall vote is certified — your commission is revoked (${resultRef}).`
           : `The ${label} recall vote is certified — ${recall} recall / ${retain} retain. Your commission stands.`,
         targetType: 'ELECTION', targetId: election.id,
-        dedupeKey: `gov:recall-outcome:${election.id}`,
+        key: `gov:recall-outcome:${election.id}`,
       });
     }
-    await this.notifyFollowers(election, recalled ? 'Sheriff recalled' : 'Recall vote concluded',
+    await this.notifyFollowers('governance.recall_certified', election, recalled ? 'Sheriff recalled' : 'Recall vote concluded',
       `The ${label} recall vote is certified: ${recall} recall / ${retain} retain — the sheriff ${recalled ? 'is removed' : 'is retained'}.`,
       `gov:recall-certified:${election.id}`);
     return { certified: true, resultRef, recalled, recall, retain };
@@ -1289,11 +1287,12 @@ export class ElectionsService {
       to, userId: commission.userId, reason: opts.reason ?? null,
       reviewerId: opts.reviewerId ?? null, pendingCaseIds,
     });
-    await this.dispatch.notify({
-      userId: commission.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.commission_ended', commission.id, {
+      audience: 'users', userIds: [commission.userId],
       title: `Sheriff commission ${to.toLowerCase()}`,
       body: `Your sheriff commission is now ${to.toLowerCase()}${opts.reason ? `: ${opts.reason}` : ''}${pendingCaseIds.length ? ` — ${pendingCaseIds.length} open case(s) return to the jurisdiction queue.` : '.'}`,
-      dedupeKey: `gov:commission-ended:${commission.id}`,
+      targetType: 'COMMISSION', targetId: commission.id,
+      key: 'gov:commission-ended',
     });
 
     // Succession — if no live election and no other active commission
@@ -1326,7 +1325,7 @@ export class ElectionsService {
         reason: `commission_${to.toLowerCase()}`,
       });
       await this.notifyElectoralAdmins(
-        'Sheriff seat vacant — successor election needed',
+        commission.id, 'Sheriff seat vacant — successor election needed',
         `The ${commission.level.toLowerCase().replace('_', ' ')} seat is vacant (${to.toLowerCase()})${pendingCaseIds.length ? ` and ${pendingCaseIds.length} case(s) await a successor` : ''}. Schedule a replacement election.`,
         `gov:succession:${commission.id}`,
       );
@@ -1373,11 +1372,12 @@ export class ElectionsService {
     await this.audit(adminId, 'governance.commission_appointed', commission.id, {
       userId: input.userId, level: node.level, termDays,
     });
-    await this.dispatch.notify({
-      userId: input.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.commission_issued', commission.id, {
+      audience: 'users', userIds: [input.userId],
       title: 'You have been appointed Sheriff',
       body: `Your commission for ${await this.nodeLabel(node)} is now active.`,
-      dedupeKey: `gov:appointed:${commission.id}`,
+      targetType: 'COMMISSION', targetId: commission.id,
+      key: 'gov:appointed',
     });
     return { commission };
   }
@@ -1415,11 +1415,12 @@ export class ElectionsService {
       await this.finishCommissionEnd(adminId, commission, 'REVOKED', { reason, reviewerId });
     } else {
       // Suspension blocks actions but isn't an end — no succession trigger.
-      await this.dispatch.notify({
-        userId: commission.userId, kind: 'GOVERNANCE',
+      await this.emit('governance.commission_suspended', commissionId, {
+        audience: 'users', userIds: [commission.userId],
         title: 'Sheriff commission suspended',
         body: `Your sheriff commission was suspended. ${reason}`,
-        dedupeKey: `gov:commission-suspended:${commissionId}`,
+        targetType: 'COMMISSION', targetId: commissionId,
+        key: 'gov:commission-suspended',
       });
     }
     return { commission: updated };
@@ -1459,12 +1460,12 @@ export class ElectionsService {
     });
     await this.audit(adminId, `governance.challenge_${input.upheld ? 'upheld' : 'rejected'}`,
       challenge.electionId, { challengeId, note: input.note, reviewerId: input.reviewerId ?? null });
-    await this.dispatch.notify({
-      userId: challenge.challengerId, kind: 'GOVERNANCE',
+    await this.emit('governance.challenge_decided', challenge.electionId, {
+      audience: 'users', userIds: [challenge.challengerId],
       title: `Challenge ${input.upheld ? 'upheld' : 'rejected'}`,
       body: `Your election challenge was ${input.upheld ? 'upheld — the election was cancelled' : 'rejected — tallying resumes'}.`,
       targetType: 'ELECTION', targetId: challenge.electionId,
-      dedupeKey: `gov:challenge-decided:${challengeId}`,
+      key: `gov:challenge-decided:${challengeId}`,
     });
     return { upheld: input.upheld };
   }
@@ -1879,30 +1880,41 @@ export class ElectionsService {
     return rows;
   }
 
-  private async notifyFollowers(
-    node: GeoNode & { id?: string }, title: string, body: string, dedupeKey: string,
-  ) {
-    const followers = await this.followersOf(node);
-    for (const f of followers) {
-      await this.dispatch.notify({
-        userId: f.userId, kind: 'GOVERNANCE', title, body,
-        ...(node.id ? { targetType: 'ELECTION' as const, targetId: node.id } : {}),
-        dedupeKey: `${dedupeKey}:${f.userId}`,
-      }).catch(() => undefined);
-    }
+  /**
+   * Transactional-outbox emit (PROMPT 19) — governance lifecycle events
+   * ride outbox_events to the relay, which fans out via the dispatcher
+   * with retry + prefs/quiet-hours/dedupe. A failed emit never breaks
+   * the state change it announced.
+   */
+  private async emit(eventType: string, aggregateId: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId, eventType,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
   }
 
-  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
-    const admins = await this.prisma.user.findMany({
-      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
-      select: { id: true }, take: 50,
+  private async notifyFollowers(
+    eventType: string, node: GeoNode & { id?: string }, title: string, body: string, dedupeKey: string,
+  ) {
+    await this.emit(eventType, node.id ?? node.countryId, {
+      audience: 'followers',
+      node: {
+        countryId: node.countryId,
+        adminAreaId: node.adminAreaId ?? null,
+        localityId: node.localityId ?? null,
+      },
+      title, body, key: dedupeKey,
+      ...(node.id ? { targetType: 'ELECTION', targetId: node.id } : {}),
     });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE', title, body,
-        dedupeKey: `${dedupeKey}:${a.id}`,
-      }).catch(() => undefined);
-    }
+  }
+
+  private async notifyElectoralAdmins(subjectId: string, title: string, body: string, dedupeKey: string) {
+    await this.emit('governance.admin_alarm', subjectId, {
+      audience: 'electoral_admins', title, body, key: dedupeKey,
+      targetType: 'ELECTION', targetId: subjectId,
+    });
   }
 
   private async audit(actorId: string | null, action: string, targetId: string, metadata: Prisma.InputJsonValue) {

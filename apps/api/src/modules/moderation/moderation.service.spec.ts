@@ -9,6 +9,7 @@ const kase = (over: Partial<ModerationCase> = {}): ModerationCase => ({
 });
 
 const makePrisma = () => ({
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
   moderationCase: {
     findFirst: jest.fn().mockResolvedValue(null),
     create: jest.fn().mockImplementation((a: { data: Partial<ModerationCase> }) => Promise.resolve(kase(a.data))),
@@ -26,6 +27,13 @@ describe('ModerationService — openCase (PROMPT 13 intake)', () => {
     expect(out.deduplicated).toBe(false);
     expect(prisma.moderationCase.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ source: 'OBSERVATION', reporterId: 'sheriff-1' }),
+    }));
+    // New cases alert covering sheriffs via the outbox (PROMPT 19).
+    expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        eventType: 'governance.case_opened',
+        payload: expect.objectContaining({ audience: 'commissioners' }),
+      }),
     }));
   });
 

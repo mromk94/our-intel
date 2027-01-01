@@ -29,6 +29,7 @@ const makePrisma = () => ({
   },
   user: { findMany: jest.fn().mockResolvedValue([]) },
   auditLog: { create: jest.fn() },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) => fn(prismaTx)),
 });
 let prismaTx: Record<string, Record<string, jest.Mock>> = {};
@@ -36,7 +37,7 @@ let prismaTx: Record<string, Record<string, jest.Mock>> = {};
 const svc = () => {
   const prisma = makePrisma();
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
-  return { s: new CharterService(prisma as never, dispatch as never), prisma, dispatch };
+  return { s: new CharterService(prisma as never), prisma, dispatch };
 };
 
 describe('CharterService — versioned constitution', () => {

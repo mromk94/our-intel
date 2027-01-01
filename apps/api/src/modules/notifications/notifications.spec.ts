@@ -137,15 +137,22 @@ function makeRelay() {
   const prisma = {
     intelReport: { findUnique: jest.fn() },
     comment: { findUnique: jest.fn() },
-    user: { findUnique: jest.fn().mockResolvedValue({ handle: 'larryt', profile: null }) },
+    user: {
+      findUnique: jest.fn().mockResolvedValue({ handle: 'larryt', profile: null }),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    geoFollow: { findMany: jest.fn().mockResolvedValue([]) },
+    sheriffCommission: { findMany: jest.fn().mockResolvedValue([]) },
+    administrativeArea: { findUnique: jest.fn().mockResolvedValue(null) },
     outboxEvent: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
   };
   const diplomatic = { checkAccess: jest.fn().mockResolvedValue({ allowed: true }), restrictedCountryIds: jest.fn().mockResolvedValue([]) };
   const dispatch = { notify: jest.fn().mockResolvedValue({ id: 'n' }), deliverDue: jest.fn().mockResolvedValue({ sent: 0, failed: 0 }) };
   const realtime = { emitToRoom: jest.fn(), emitToUser: jest.fn() };
   const ai = { runTriage: jest.fn().mockResolvedValue({ resultId: 't1', publicRef: 'OI-2026-0001' }) };
-  const svc = new OutboxRelayService(prisma as never, diplomatic as never, dispatch as never, realtime as never, ai as never);
-  return { svc, prisma, dispatch, realtime };
+  const jurisdiction = { snapshot: jest.fn().mockResolvedValue({ node: null }) };
+  const svc = new OutboxRelayService(prisma as never, diplomatic as never, dispatch as never, realtime as never, ai as never, jurisdiction as never);
+  return { svc, prisma, dispatch, realtime, jurisdiction };
 }
 
 describe('OutboxRelayService comment routing', () => {
@@ -180,6 +187,88 @@ describe('OutboxRelayService comment routing', () => {
     await (svc as never as { onCommentAdded(e: unknown): Promise<void> }).onCommentAdded(
       evt({ commentId: 'c2', authorId: 'author', parentId: null }),
     );
+    expect(dispatch.notify).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('OutboxRelayService — governance fan-out (PROMPT 19)', () => {
+  const evt = (eventType: string, payload: object) => ({
+    id: 'g1', aggregateType: 'GOVERNANCE', aggregateId: 'agg-1',
+    eventType, payload, occurredAt: new Date(),
+    processedAt: null, attempts: 0, lastError: null,
+  }) as never;
+
+  const call = async (eventType: string, payload: object, svc: unknown) =>
+    (svc as never as { onGovernance(e: unknown): Promise<void> }).onGovernance(evt(eventType, payload));
+
+  it('followers audience → every geo-follower gets a GOVERNANCE notification', async () => {
+    const { svc, prisma, dispatch } = makeRelay();
+    prisma.geoFollow.findMany.mockResolvedValue([{ userId: 'u1' }, { userId: 'u2' }]);
+    await call('governance.voting_opened', {
+      audience: 'followers', node: { countryId: 'ng', localityId: 'lagos' },
+      title: 'Voting open', key: 'gov:voting', targetType: 'ELECTION', targetId: 'e1',
+    }, svc);
+    expect(prisma.geoFollow.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ countryId: 'ng' }, { localityId: 'lagos' }] },
+    }));
+    const calls = (dispatch.notify as jest.Mock).mock.calls.map((c) => c[0]);
+    expect(calls.map((c) => c.userId).sort()).toEqual(['u1', 'u2']);
+    expect(calls.every((c) => c.kind === 'GOVERNANCE')).toBe(true);
+    // Per-user dedupe keys — retries never double-notify.
+    expect(calls[0].dedupeKey).toBe('gov:voting:agg-1:u1');
+  });
+
+  it('users audience → only the listed recipients, exclusions honored', async () => {
+    const { svc, dispatch } = makeRelay();
+    await call('governance.commission_issued', {
+      audience: 'users', userIds: ['u1', 'u2', 'u3'], excludeUserIds: ['u2'],
+      title: 'Commissioned', key: 'gov:issued',
+    }, svc);
+    const calls = (dispatch.notify as jest.Mock).mock.calls.map((c) => c[0].userId);
+    expect(calls.sort()).toEqual(['u1', 'u3']);
+  });
+
+  it('electoral_admins + platform_admins audiences resolve by role', async () => {
+    const { svc, prisma, dispatch } = makeRelay();
+    prisma.user.findMany
+      .mockResolvedValueOnce([{ id: 'ea-1' }])                        // electoral_admins
+      .mockResolvedValueOnce([{ id: 'pa-1' }, { id: 'pa-2' }]);       // platform_admins
+    await call('governance.admin_alarm', { audience: 'electoral_admins', title: 'x' }, svc);
+    expect(prisma.user.findMany.mock.calls[0][0].where.role).toBe('ELECTORAL_ADMIN');
+    await call('governance.charter_amendment_proposed', { audience: 'platform_admins', title: 'y' }, svc);
+    expect(prisma.user.findMany.mock.calls[1][0].where.role).toEqual({ in: ['PLATFORM_ADMIN', 'SUPER_ADMIN'] });
+    expect((dispatch.notify as jest.Mock).mock.calls.map((c) => c[0].userId)).toEqual(['ea-1', 'pa-1', 'pa-2']);
+  });
+
+  it('commissioners audience resolves the case geo via jurisdiction snapshot', async () => {
+    const { svc, prisma, dispatch, jurisdiction } = makeRelay();
+    (jurisdiction.snapshot as jest.Mock).mockResolvedValue({
+      node: { countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos' },
+    });
+    prisma.administrativeArea.findUnique.mockResolvedValue(null); // no parent walk
+    prisma.sheriffCommission.findMany.mockResolvedValue([{ userId: 'sheriff-1' }]);
+    await call('governance.case_opened', {
+      audience: 'commissioners',
+      target: { targetType: 'REPORT', targetId: 'r1' },
+      title: 'New moderation case',
+      excludeUserIds: ['reporter-1'],
+    }, svc);
+    expect(jurisdiction.snapshot).toHaveBeenCalledWith('REPORT', 'r1');
+    const where = prisma.sheriffCommission.findMany.mock.calls[0][0].where;
+    expect(where.status).toBe('ACTIVE');
+    expect(where.countryId).toBe('ng');
+    expect((dispatch.notify as jest.Mock).mock.calls[0][0].userId).toBe('sheriff-1');
+  });
+
+  it('unresolvable targets notify nobody — no node, no fan-out', async () => {
+    const { svc, prisma, dispatch, jurisdiction } = makeRelay();
+    (jurisdiction.snapshot as jest.Mock).mockResolvedValue({ node: null });
+    prisma.sheriffCommission.findMany.mockResolvedValue([]);
+    await call('governance.case_opened', {
+      audience: 'commissioners', target: { targetType: 'REPORT', targetId: 'r1' },
+      title: 'New moderation case',
+    }, svc);
     expect(dispatch.notify).not.toHaveBeenCalled();
   });
 });

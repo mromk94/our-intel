@@ -139,7 +139,9 @@ describe('AdminService.restrictions + appeals', () => {
     // The linked sheriff action is annotated reversed — the record itself intact.
     const sa = calls.find((c) => c.model === 'sheriffAction' && c.op === 'updateMany');
     expect((sa?.args as { where: { actionId: string } }).where.actionId).toBe('ma1');
-    expect(dispatch.notify).toHaveBeenCalled();
+    // The appellant is notified via the governance outbox (PROMPT 19).
+    const ob = calls.find((c) => c.model === 'outboxEvent' && c.op === 'create');
+    expect((ob?.args as { data: { eventType: string } }).data.eventType).toBe('governance.appeal_decided');
   });
 
   it('the original officer cannot decide their own action’s appeal', async () => {

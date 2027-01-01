@@ -13,6 +13,7 @@ import { AccountabilityService } from './accountability.service';
 import { CharterService, type CharterArticle } from './charter.service';
 import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
+import { GovernanceAssistantService } from './governance-assistant.service';
 
 class ScheduleElectionDto {
   @IsEnum(JurisdictionLevel) level!: JurisdictionLevel;
@@ -178,6 +179,10 @@ class GovernanceAuditQuery {
  * Electoral administration — every route is ELECTORAL-gated. This is the
  * ONLY write path to elections and commissions; sheriffs never reach it.
  */
+class AssistAnnouncementDto {
+  @IsIn(['nominations', 'voting', 'results']) phase!: 'nominations' | 'voting' | 'results';
+}
+
 @ApiTags('governance-admin')
 @ApiBearerAuth()
 @Controller({ path: 'governance/admin', version: '1' })
@@ -187,6 +192,7 @@ export class GovernanceAdminController {
     private readonly charter: CharterService,
     private readonly commissionSvc: CommissionsService,
     private readonly accountability: AccountabilityService,
+    private readonly assistant: GovernanceAssistantService,
   ) {}
 
   @Post('elections')
@@ -459,5 +465,30 @@ export class GovernanceAdminController {
   @ApiOperation({ summary: 'Retire a policy provision' })
   retirePolicy(@CurrentUser() user: User, @Param('id') id: string) {
     return this.charter.retirePolicy(user.id, id);
+  }
+
+  // ---- AI assistant (PROMPT 19) — advisory payloads only. The service
+  // re-checks the electoral role for defense in depth; nothing here can
+  // certify, disqualify or decide.
+
+  @Get('assist/elections/:id/brief')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'AI election brief — activity, missing config, voting signals, challenges, certification checklist (advisory)' })
+  assistElectionBrief(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.assistant.electionBrief(user, id);
+  }
+
+  @Get('assist/elections/:id/candidacies')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'AI candidacy summaries — flags for human eligibility review, never a decision' })
+  assistCandidacies(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.assistant.candidacySummaries(user, id);
+  }
+
+  @Post('assist/elections/:id/announcement')
+  @Roles(...ELECTORAL)
+  @ApiOperation({ summary: 'AI-drafted election announcement — text only; posting is the admin’s act' })
+  assistAnnouncement(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: AssistAnnouncementDto) {
+    return this.assistant.draftAnnouncement(user, id, { phase: dto.phase });
   }
 }

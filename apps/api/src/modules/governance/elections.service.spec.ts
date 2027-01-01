@@ -71,6 +71,7 @@ const makePrisma = () => {
     create: jest.fn().mockImplementation((d: { data: Record<string, unknown> }) => Promise.resolve({ id: 'ov-1', ...d.data })),
   },
   auditLog: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
     fn(Object.fromEntries(
       [...Object.keys(p), ...Object.keys(prismaTx)].map((key) => {
@@ -96,7 +97,7 @@ const svc = () => {
   const prisma = makePrisma();
   const gov = govMock();
   const dispatch = dispatchMock();
-  const s = new ElectionsService(prisma as never, gov as unknown as GovernanceService, dispatch as never);
+  const s = new ElectionsService(prisma as never, gov as unknown as GovernanceService);
   return { s, prisma, gov, dispatch };
 };
 
@@ -377,7 +378,7 @@ describe('ElectionsService — lifecycle', () => {
     };
 
     it('mints a commission for the winner and certifies', async () => {
-      const { s, prisma, dispatch } = svc();
+      const { s, prisma } = svc();
       setupTally(s, prisma);
       prismaTx = {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
@@ -385,7 +386,9 @@ describe('ElectionsService — lifecycle', () => {
       };
       const out = await s.certify(admin, 'e1');
       expect(out.certified).toBe(true);
-      expect(dispatch.notify).toHaveBeenCalled();
+      expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ eventType: 'governance.commission_issued' }),
+      }));
       const audit = prisma.auditLog.create.mock.calls[0][0].data;
       expect(audit.action).toBe('governance.election_certified');
     });
@@ -1009,7 +1012,7 @@ describe('ElectionsService — lifecycle', () => {
     });
 
     it('hands pending cases back, audits the end, notifies the holder — no vacancy while covered', async () => {
-      const { s, prisma, dispatch } = svc();
+      const { s, prisma } = svc();
       prisma.sheriffAction.findMany.mockResolvedValue([{ caseId: 'case-1' }, { caseId: 'case-2' }]);
       prisma.moderationCase.findMany.mockResolvedValue([{ id: 'case-1' }, { id: 'case-2' }]);
       prisma.sheriffCommission.findFirst.mockResolvedValue({ id: 'other-comm' }); // seat still covered
@@ -1019,17 +1022,27 @@ describe('ElectionsService — lifecycle', () => {
       expect(audits[0].action).toBe('governance.commission_ended');
       expect(audits[0].metadata.pendingCaseIds).toEqual(['case-1', 'case-2']);
       expect(audits.map((a) => a.action)).not.toContain('governance.succession_required');
-      expect(dispatch.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u9' }));
+      // The holder hears it through the outbox → relay → dispatcher.
+      expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: 'governance.commission_ended',
+          payload: expect.objectContaining({ audience: 'users', userIds: ['u9'] }),
+        }),
+      }));
     });
 
     it('fires the succession workflow when the seat is left vacant', async () => {
-      const { s, prisma, dispatch } = svc();
-      prisma.user.findMany.mockResolvedValue([{ id: 'ea-1' }, { id: 'ea-2' }]);
+      const { s, prisma } = svc();
       await s.finishCommissionEnd('admin-1', comm({ status: 'RESIGNED' }), 'RESIGNED', { reason: 'moving away' });
       const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
       expect(actions).toEqual(expect.arrayContaining(['governance.commission_ended', 'governance.succession_required']));
-      expect(dispatch.notify).toHaveBeenCalledWith(expect.objectContaining({
-        userId: 'ea-1', title: expect.stringMatching(/vacant/i) }));
+      // Succession alarm → electoral_admins audience, resolved by the relay.
+      expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: 'governance.admin_alarm',
+          payload: expect.objectContaining({ audience: 'electoral_admins', title: expect.stringMatching(/vacant/i) }),
+        }),
+      }));
     });
   });
 

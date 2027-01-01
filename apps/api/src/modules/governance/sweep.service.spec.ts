@@ -43,16 +43,17 @@ const makePrisma = () => ({
   user: { findMany: jest.fn().mockResolvedValue([{ id: 'ea-1' }]) },
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
   auditLog: { create: jest.fn() },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
 });
 
 const svc = () => {
   const prisma = makePrisma();
   const electionsDispatch = { notify: jest.fn().mockResolvedValue(null) };
-  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService, electionsDispatch as never);
+  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService);
   const accountability = { lapseDuePetitions: jest.fn().mockResolvedValue(0) };
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
   return {
-    s: new GovernanceSweepService(prisma as never, elections, accountability as unknown as AccountabilityService, dispatch as never),
+    s: new GovernanceSweepService(prisma as never, elections, accountability as unknown as AccountabilityService),
     prisma, dispatch, electionsDispatch, accountability,
   };
 };
@@ -124,7 +125,7 @@ describe('GovernanceSweepService — phase transitions', () => {
   });
 
   it('expires commissions past their term and notifies the holder', async () => {
-    const { s, prisma, electionsDispatch } = svc();
+    const { s, prisma } = svc();
     prisma.sheriffCommission.findMany
       .mockResolvedValueOnce([{
         id: 'c1', userId: 'u9',
@@ -133,19 +134,30 @@ describe('GovernanceSweepService — phase transitions', () => {
       .mockResolvedValue([]);                            // caretaker follow-up scan
     await s.tick();
     expect(prisma.sheriffCommission.updateMany.mock.calls[0][0].data.status).toBe('EXPIRED');
-    // The end ritual notifies the holder through ElectionsService's dispatch.
-    expect(electionsDispatch.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'u9', kind: 'GOVERNANCE' }));
+    // The end ritual notifies the holder through the outbox → relay.
+    expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        eventType: 'governance.commission_ended',
+        payload: expect.objectContaining({ audience: 'users', userIds: ['u9'] }),
+      }),
+    }));
   });
 
   it('warns electoral admins when a caretaker has no successor election', async () => {
-    const { s, prisma, dispatch } = svc();
+    const { s, prisma } = svc();
     prisma.sheriffCommission.findMany
       .mockResolvedValueOnce([])                                       // expireCommissions
       .mockResolvedValueOnce([{ id: 'ct-1', level: 'LOCALITY', termEndsAt: new Date() }]);
     await s.tick();
-    expect(dispatch.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ title: expect.stringMatching(/successor election/i) }));
+    expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        eventType: 'governance.admin_alarm',
+        payload: expect.objectContaining({
+          audience: 'electoral_admins',
+          title: expect.stringMatching(/successor election/i),
+        }),
+      }),
+    }));
   });
 
   it('never overlaps ticks (single-flight)', async () => {

@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { CommunityElection, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { AccountabilityService } from './accountability.service';
 import { ElectionsService } from './elections.service';
 
@@ -25,7 +24,6 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly elections: ElectionsService,
     private readonly accountability: AccountabilityService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   onModuleInit() {
@@ -94,7 +92,13 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
       await this.audit(null, 'governance.tally_frozen', e.id, {
         version: tally.version, turnout: tally.turnout, digest: tally.digest,
       });
+      await this.emit(e, 'governance.voting_closed', {
+        audience: 'followers',
+        title: 'Voting closed',
+        body: 'Voting closed in your community\'s sheriff election — the tally is frozen pending certification.',
+      });
       await this.notifyElectoralAdmins(
+        e.id,
         'Election ready for certification',
         `Voting closed in a sheriff election — ${tally.turnout} ballots tallied (digest ${tally.digest.slice(0, 12)}…), awaiting certification.`,
         `gov:tally:${e.id}`,
@@ -137,6 +141,7 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     });
     for (const c of due) {
       await this.notifyElectoralAdmins(
+        c.id,
         'Caretaker needs a successor election',
         `A caretaker commission (${c.level.toLowerCase().replace('_', ' ')}) expires ${c.termEndsAt.toDateString()} with no successor election scheduled.`,
         `gov:caretaker-followup:${c.id}`,
@@ -173,36 +178,33 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
     });
     if (moved.count === 0) return;
     await this.audit(null, auditAction, e.id, { from, to, ...(extraMeta as object) });
-    const followers = await this.prisma.geoFollow.findMany({
-      where: {
-        OR: [
-          { countryId: e.countryId },
-          ...(e.adminAreaId ? [{ adminAreaId: e.adminAreaId }] : []),
-          ...(e.localityId ? [{ localityId: e.localityId }] : []),
-        ],
-      },
-      select: { userId: true }, distinct: ['userId'], take: 500,
+    await this.emit(e, auditAction, {
+      audience: 'followers', title, body,
+      key: `gov:${auditAction}`,
     });
-    for (const f of followers) {
-      await this.dispatch.notify({
-        userId: f.userId, kind: 'GOVERNANCE', title, body,
-        targetType: 'ELECTION', targetId: e.id,
-        dedupeKey: `gov:${auditAction}:${e.id}:${f.userId}`,
-      }).catch(() => undefined);
-    }
   }
 
-  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
-    const admins = await this.prisma.user.findMany({
-      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
-      select: { id: true }, take: 50,
-    });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE', title, body,
-        dedupeKey: `${dedupeKey}:${a.id}`,
-      }).catch(() => undefined);
-    }
+  private async notifyElectoralAdmins(subjectId: string, title: string, body: string, dedupeKey: string) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId: subjectId,
+        eventType: 'governance.admin_alarm',
+        payload: { audience: 'electoral_admins', title, body, key: dedupeKey, targetType: 'ELECTION', targetId: subjectId },
+      },
+    }).catch(() => undefined);
+  }
+
+  private async emit(e: CommunityElection, eventType: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId: e.id, eventType,
+        payload: {
+          node: { countryId: e.countryId, adminAreaId: e.adminAreaId, localityId: e.localityId },
+          targetType: 'ELECTION', targetId: e.id,
+          ...payload,
+        } as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
   }
 
   private async audit(actorId: string | null, action: string, targetId: string, metadata: Prisma.InputJsonValue) {

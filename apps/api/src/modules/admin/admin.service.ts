@@ -291,10 +291,17 @@ export class AdminService {
       });
       return row;
     });
-    await this.dispatch.notify({
-      userId: appeal.userId, kind: 'SYSTEM',
-      title: `Appeal ${appeal.appealRef} — ${outcome.toLowerCase().replace(/_/g, ' ')}`,
-      body: note ?? `Your appeal was ${outcome.toLowerCase().replace(/_/g, ' ')}.`,
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId: appealId,
+        eventType: 'governance.appeal_decided',
+        payload: {
+          audience: 'users', userIds: [appeal.userId],
+          title: `Appeal ${appeal.appealRef} — ${outcome.toLowerCase().replace(/_/g, ' ')}`,
+          body: note ?? `Your appeal was ${outcome.toLowerCase().replace(/_/g, ' ')}.`,
+          key: 'gov:appeal-decided', targetType: 'USER', targetId: appeal.userId,
+        } as Prisma.InputJsonValue,
+      },
     }).catch(() => undefined);
     return decided;
   }

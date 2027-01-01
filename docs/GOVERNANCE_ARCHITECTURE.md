@@ -1051,6 +1051,45 @@ active commission (read-only). Mobile follows.
     PLATFORM overrides SCHEDULED→OVERRIDDEN and CERTIFIED→OVERRIDDEN
     (resultRef preserved) — OI-V-1A92A0E8, OI-V-BDE2CF85 on dev.
 
+**Phase 3j — AI assistance + governance notification substrate (PROMPT 19)** ✅ landed
+16a. Every GOVERNANCE notification now rides the transactional outbox:
+    services emit `governance.*` events inside the state-change
+    transaction; OutboxRelayService.onGovernance fans out by declared
+    audience (followers / users / electoral_admins / platform_admins /
+    commissioners) through NotificationDispatchService — per-kind
+    prefs, quiet-hours defer, DIGEST batching and per-user dedupe keys
+    all apply downstream. Direct dispatch.notify calls are gone from
+    the governance services; commissioner fan-out resolves case geo via
+    JurisdictionService.snapshot and refuses to run without a resolved
+    country (a bare query would reach every ACTIVE commission).
+16b. Event coverage: election publish/amend/cancel/override, nomination
+    and voting open, voting closed, certification + recall certify,
+    commission issued/suspended/revoked/ended, case opened (covering
+    sheriffs, reporter excluded, identity withheld), appeals, recall
+    petitions qualified/lapsed, complaints lifecycle, challenge +
+    disqualification notices, admin alarms (rate-limit brake, vacant
+    seat, substantiated complaint, caretaker without successor),
+    charter amendment proposed/decided.
+16c. GovernanceAssistantService — the CONNECT integration. Sheriff
+    tools (case brief: categorize/evidence/duplicates/charter
+    provisions/conflicts/escalation; notice drafts; community health)
+    and electoral tools (election brief: activity + missing config +
+    voting signals + challenges + certification checklist; candidacy
+    summaries; announcement drafts) are advisory only — every payload
+    is marked advisory, requiresHumanDecision, preparedBy
+    GOVERNANCE_AI_ASSISTANT.
+16d. Authority separation is structural: sheriff tools resolve the
+    exact caller + an ACTIVE commission covering the case's jurisdiction
+    before reading anything — CONNECT adjacency to a sheriff confers
+    nothing; electoral tools require the ELECTORAL role at the route
+    and again in the service. The assistant contains no certify,
+    disqualify or decide path — spec asserts zero state writes beyond
+    the audit row.
+16e. Attribution: every assistant call writes an `ai.*` audit row
+    (ai.case_brief_prepared, ai.election_brief_prepared, …) keyed to
+    the requesting user + commission — AI-prepared material is always
+    traceable to the human who asked for it.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

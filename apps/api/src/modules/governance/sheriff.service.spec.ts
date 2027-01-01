@@ -56,6 +56,7 @@ const makePrisma = () => {
       findMany: jest.fn().mockResolvedValue([]),
     },
     auditLog: { create: jest.fn() },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(p)),
   };
   return p;
@@ -89,7 +90,7 @@ const svc = () => {
   const disp = dispMock();
   const s = new SheriffService(
     prisma as never, gov as unknown as GovernanceService,
-    jur as unknown as JurisdictionService, mod as never, disp as never,
+    jur as unknown as JurisdictionService, mod as never,
   );
   return { s, prisma, gov, jur, mod, disp };
 };
@@ -448,7 +449,7 @@ describe('SheriffService — reverse', () => {
   });
 
   it('marks reversed, reopens the case, compensates, notifies', async () => {
-    const { s, prisma, mod, disp } = svc();
+    const { s, prisma, mod } = svc();
     prisma.sheriffAction.findUnique.mockResolvedValue(link());
     prisma.moderationCase.findUnique.mockResolvedValue({ targetType: 'USER' });
 
@@ -467,7 +468,12 @@ describe('SheriffService — reverse', () => {
     expect(prisma.communityRestriction.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { caseId: 'case-1', revokedAt: null },
     }));
-    expect(disp.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'sheriff-1', kind: 'GOVERNANCE' }));
+    expect(prisma.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        eventType: 'governance.action_reversed',
+        payload: expect.objectContaining({ audience: 'users', userIds: ['sheriff-1'] }),
+      }),
+    }));
   });
 
   it('double-reversal 409s; missing link 404s', async () => {

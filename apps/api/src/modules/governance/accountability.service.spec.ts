@@ -65,6 +65,7 @@ const makePrisma = () => ({
   user: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn() },
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
   auditLog: { create: jest.fn().mockResolvedValue({}) },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) => {
     const p = prismaMockRef();
     return fn(p);
@@ -81,7 +82,7 @@ const svc = () => {
   };
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
   const s = new AccountabilityService(
-    prisma as never, gov as unknown as GovernanceService, dispatch as never,
+    prisma as never, gov as unknown as GovernanceService,
   );
   return { s, prisma, gov, dispatch };
 };

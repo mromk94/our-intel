@@ -1,11 +1,12 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type { OutboxEvent, Prisma } from '@prisma/client';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
+import type { OutboxEvent, Prisma, TargetType } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
 import { AiService } from '../ai/ai.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationDispatchService } from './dispatch.service';
+import { JurisdictionService } from '../governance/jurisdiction.service';
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 10;
@@ -38,6 +39,8 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
     private readonly dispatch: NotificationDispatchService,
     private readonly realtime: RealtimeService,
     private readonly ai: AiService,
+    @Inject(forwardRef(() => JurisdictionService))
+    private readonly jurisdiction: JurisdictionService,
   ) {
     this.handlers = {
       'intel.report.published': (e) => this.onReportPublished(e),
@@ -55,6 +58,38 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'moderation.content_reported': (e) => this.onContentReported(e),
       'ai.triage.requested': (e) => this.onAiTriageRequested(e),
       'briefing.ready': (e) => this.onBriefingReady(e),
+      // ---- governance lifecycle (PROMPT 19) — services emit instead of
+      // calling the dispatcher directly: delivery survives restarts and
+      // retries ride the outbox, prefs/quiet hours gate downstream.
+      'governance.election_published': (e) => this.onGovernance(e),
+      'governance.election_amended': (e) => this.onGovernance(e),
+      'governance.election_cancelled': (e) => this.onGovernance(e),
+      'governance.election_auto_cancelled': (e) => this.onGovernance(e),
+      'governance.election_overridden': (e) => this.onGovernance(e),
+      'governance.nominations_opened': (e) => this.onGovernance(e),
+      'governance.voting_opened': (e) => this.onGovernance(e),
+      'governance.voting_closed': (e) => this.onGovernance(e),
+      'governance.results_certified': (e) => this.onGovernance(e),
+      'governance.commission_issued': (e) => this.onGovernance(e),
+      'governance.commission_suspended': (e) => this.onGovernance(e),
+      'governance.commission_revoked': (e) => this.onGovernance(e),
+      'governance.commission_ended': (e) => this.onGovernance(e),
+      'governance.case_opened': (e) => this.onGovernance(e),
+      'governance.appeal_decided': (e) => this.onGovernance(e),
+      'governance.recall_petition_qualified': (e) => this.onGovernance(e),
+      'governance.recall_petition_lapsed': (e) => this.onGovernance(e),
+      'governance.recall_certified': (e) => this.onGovernance(e),
+      'governance.complaint_filed': (e) => this.onGovernance(e),
+      'governance.complaint_responded': (e) => this.onGovernance(e),
+      'governance.complaint_response_requested': (e) => this.onGovernance(e),
+      'governance.complaint_decided': (e) => this.onGovernance(e),
+      'governance.suspension_reviewed': (e) => this.onGovernance(e),
+      'governance.action_reversed': (e) => this.onGovernance(e),
+      'governance.charter_amendment_proposed': (e) => this.onGovernance(e),
+      'governance.charter_amendment_decided': (e) => this.onGovernance(e),
+      'governance.challenge_decided': (e) => this.onGovernance(e),
+      'governance.candidacy_disqualified': (e) => this.onGovernance(e),
+      'governance.admin_alarm': (e) => this.onGovernance(e),
     };
   }
 
@@ -577,6 +612,120 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       id: randomUUID(), type: 'briefing.ready', at: new Date().toISOString(),
       payload: { kind: p.kind },
     });
+  }
+
+  // ------------------------------------------------------------------
+  // Governance lifecycle — one handler, audience declared in the payload.
+  // Every GOVERNANCE notification rides the outbox: the emit is part of
+  // the state-change transaction, the relay retries failures, and
+  // dispatch.notify still applies per-kind toggles, quiet hours and the
+  // per-user dedupe key.
+
+  private async onGovernance(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const key = `${p.key ?? evt.eventType}:${evt.aggregateId}`;
+    const base = {
+      kind: 'GOVERNANCE' as const,
+      title: p.title as string, body: (p.body as string) ?? undefined,
+      targetType: (p.targetType as TargetType | undefined) ?? ('ELECTION' as const),
+      targetId: (p.targetId as string) ?? evt.aggregateId,
+    };
+    const skip = new Set((p.excludeUserIds as string[] | undefined) ?? []);
+
+    // A payload may carry a domain target instead of a pre-resolved geo
+    // node (e.g. a moderation case knows only its targetType/targetId).
+    // Resolve it through the jurisdiction engine — the same path the
+    // sheriff console uses — so audience routing stays consistent.
+    let node = (p.node ?? null) as { countryId?: string; adminAreaId?: string | null; localityId?: string | null } | null;
+    if (!node && p.target) {
+      const t = p.target as { targetType: string; targetId: string };
+      const snap = await this.jurisdiction.snapshot(t.targetType, t.targetId).catch(() => null);
+      node = snap?.node ?? null;
+    }
+
+    let userIds: string[] = [];
+    switch (p.audience) {
+      case 'followers': {
+        node = node ?? {};
+        const followers = await this.prisma.geoFollow.findMany({
+          where: {
+            OR: [
+              ...(node.countryId ? [{ countryId: node.countryId }] : []),
+              ...(node.adminAreaId ? [{ adminAreaId: node.adminAreaId }] : []),
+              ...(node.localityId ? [{ localityId: node.localityId }] : []),
+            ],
+          },
+          select: { userId: true }, distinct: ['userId'], take: 500,
+        });
+        userIds = followers.map((f) => f.userId);
+        break;
+      }
+      case 'users':
+        userIds = (p.userIds as string[] | undefined) ?? [];
+        break;
+      case 'electoral_admins': {
+        const admins = await this.prisma.user.findMany({
+          where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
+          select: { id: true }, take: 50,
+        });
+        userIds = admins.map((a) => a.id);
+        break;
+      }
+      case 'platform_admins': {
+        const admins = await this.prisma.user.findMany({
+          where: { role: { in: ['PLATFORM_ADMIN', 'SUPER_ADMIN'] }, status: 'ACTIVE' },
+          select: { id: true }, take: 50,
+        });
+        userIds = admins.map((a) => a.id);
+        break;
+      }
+      case 'commissioners': {
+        // Covering ACTIVE commissions — the case's node plus its wider
+        // ancestors (a locality case also reaches the area + country seat).
+        // No resolved country → no fan-out at all: a bare countryId-less
+        // query would match every ACTIVE commission on the platform.
+        if (!node?.countryId) return;
+        const ancestorAreas = node.adminAreaId ? await this.ancestorAreaIds(node.adminAreaId) : new Set<string>();
+        const commissions = await this.prisma.sheriffCommission.findMany({
+          where: {
+            status: 'ACTIVE', countryId: node.countryId ?? undefined,
+            OR: [
+              { level: 'COUNTRY' },
+              ...(node.adminAreaId ? [{ level: 'ADMIN_AREA' as const, adminAreaId: { in: [...ancestorAreas] } }] : []),
+              ...(node.localityId ? [{ level: 'LOCALITY' as const, localityId: node.localityId }] : []),
+            ],
+          },
+          select: { userId: true }, take: 100,
+        });
+        userIds = commissions.map((c) => c.userId);
+        break;
+      }
+      default:
+        return;
+    }
+
+    for (const userId of userIds) {
+      if (skip.has(userId)) continue;
+      await this.dispatch.notify({
+        ...base, userId,
+        dedupeKey: `${key}:${userId}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Inclusive ancestor walk for ADMIN_AREA commissions covering a child node. */
+  private async ancestorAreaIds(areaId: string): Promise<Set<string>> {
+    const seen = new Set<string>([areaId]);
+    let cur = areaId;
+    for (let depth = 0; depth < 20; depth++) {
+      const a = await this.prisma.administrativeArea.findUnique({
+        where: { id: cur }, select: { parentId: true },
+      });
+      if (!a?.parentId || seen.has(a.parentId)) break;
+      seen.add(a.parentId);
+      cur = a.parentId;
+    }
+    return seen;
   }
 
   // ------------------------------------------------------------------

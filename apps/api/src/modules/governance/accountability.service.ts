@@ -9,7 +9,6 @@ import type {
   SheriffCommission, SheriffComplaintCategory, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { ELECTORAL } from '../../common/auth/staff-roles';
 import { GovernanceService } from './governance.service';
 import { SHERIFF_OVERSIGHT } from './governance.policy';
@@ -41,7 +40,6 @@ export class AccountabilityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly governance: GovernanceService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   // ------------------------------------------------------- complaints
@@ -92,7 +90,7 @@ export class AccountabilityService {
       category: input.category,
     });
     await this.notifyElectoralAdmins(
-      'Sheriff complaint filed',
+      complaint.id, 'Sheriff complaint filed',
       `Complaint ${complaint.complaintRef} (${input.category.toLowerCase().replace(/_/g, ' ')}) was filed against commission ${commission.commissionRef ?? commission.id}.`,
       `gov:complaint:${complaint.id}`,
     );
@@ -159,12 +157,12 @@ export class AccountabilityService {
       complaintRef: complaint.complaintRef,
     });
     if (complaint.reviewerId) {
-      await this.dispatch.notify({
-        userId: complaint.reviewerId, kind: 'GOVERNANCE',
+      await this.emit('governance.complaint_responded', complaintId, {
+        audience: 'users', userIds: [complaint.reviewerId],
         title: 'Sheriff responded to complaint',
         body: `The accused sheriff responded on complaint ${complaint.complaintRef}.`,
-        dedupeKey: `gov:complaint-response:${complaintId}`,
-      }).catch(() => undefined);
+        key: 'gov:complaint-response', targetType: 'ELECTION', targetId: complaintId,
+      });
     }
     return { complaint: updated };
   }
@@ -231,12 +229,12 @@ export class AccountabilityService {
     await this.audit(actor.id, 'governance.complaint_response_requested', complaintId, {
       complaintRef: complaint.complaintRef,
     });
-    await this.dispatch.notify({
-      userId: complaint.commission.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.complaint_response_requested', complaintId, {
+      audience: 'users', userIds: [complaint.commission.userId],
       title: 'Response requested on a sheriff complaint',
       body: `A reviewer is investigating complaint ${complaint.complaintRef} against your commission and has requested your account.`,
-      dedupeKey: `gov:complaint-ask:${complaintId}`,
-    }).catch(() => undefined);
+      key: 'gov:complaint-ask', targetType: 'ELECTION', targetId: complaintId,
+    });
     return { complaint: updated };
   }
 
@@ -274,17 +272,15 @@ export class AccountabilityService {
       commissionId: complaint.commissionId,
     });
     // Both parties hear the outcome; complainant material stays confidential.
-    for (const uid of [complaint.complainantId, complaint.commission.userId]) {
-      await this.dispatch.notify({
-        userId: uid, kind: 'GOVERNANCE',
-        title: `Sheriff complaint ${input.outcome.toLowerCase().replace(/_/g, ' ')}`,
-        body: `Complaint ${complaint.complaintRef} was decided: ${input.outcome.toLowerCase().replace(/_/g, ' ')}.`,
-        dedupeKey: `gov:complaint-decided:${complaintId}:${uid}`,
-      }).catch(() => undefined);
-    }
+    await this.emit('governance.complaint_decided', complaintId, {
+      audience: 'users', userIds: [complaint.complainantId, complaint.commission.userId],
+      title: `Sheriff complaint ${input.outcome.toLowerCase().replace(/_/g, ' ')}`,
+      body: `Complaint ${complaint.complaintRef} was decided: ${input.outcome.toLowerCase().replace(/_/g, ' ')}.`,
+      key: 'gov:complaint-decided', targetType: 'ELECTION', targetId: complaintId,
+    });
     if (input.outcome !== 'DISMISSED') {
       await this.notifyElectoralAdmins(
-        'Sheriff complaint substantiated',
+        complaintId, 'Sheriff complaint substantiated',
         `Complaint ${complaint.complaintRef} was ${input.outcome.toLowerCase().replace(/_/g, ' ')} — review commission ${complaint.commission.commissionRef ?? complaint.commissionId}.`,
         `gov:complaint-substantiated:${complaintId}`,
       );
@@ -513,10 +509,21 @@ export class AccountabilityService {
       votingOpenAt: votingOpenAt.toISOString(), votingCloseAt: votingCloseAt.toISOString(),
     });
     await this.notifyElectoralAdmins(
-      'Recall petition qualified — recall election scheduled',
+      petitionId, 'Recall petition qualified — recall election scheduled',
       `Petition ${petition.petitionRef} reached its threshold; a recall vote opens ${votingOpenAt.toDateString()}.`,
       `gov:recall-qualified:${petitionId}`,
     );
+    await this.emit('governance.recall_petition_qualified', petitionId, {
+      audience: 'followers',
+      node: {
+        countryId: petition.countryId,
+        adminAreaId: petition.adminAreaId ?? null,
+        localityId: petition.localityId ?? null,
+      },
+      title: 'Recall petition qualified',
+      body: `Recall petition ${petition.petitionRef} reached its threshold — a recall vote opens ${votingOpenAt.toDateString()}.`,
+      key: 'gov:recall-qualified', targetType: 'ELECTION', targetId: petitionId,
+    });
   }
 
   /**
@@ -526,7 +533,7 @@ export class AccountabilityService {
   async lapseDuePetitions(now = new Date()) {
     const due = await this.prisma.recallPetition.findMany({
       where: { status: 'COLLECTING', closesAt: { lte: now } },
-      select: { id: true, petitionRef: true, threshold: true, _count: { select: { signatures: true } } },
+      select: { id: true, petitionRef: true, threshold: true, initiatorId: true, _count: { select: { signatures: true } } },
       take: 100,
     });
     for (const p of due) {
@@ -537,6 +544,12 @@ export class AccountabilityService {
       if (moved.count === 0) continue;
       await this.audit(null, 'governance.recall_petition_lapsed', p.id, {
         petitionRef: p.petitionRef, signatures: p._count.signatures, threshold: p.threshold,
+      });
+      await this.emit('governance.recall_petition_lapsed', p.id, {
+        audience: 'users', userIds: [p.initiatorId],
+        title: 'Recall petition lapsed',
+        body: `Petition ${p.petitionRef} closed at ${p._count.signatures}/${p.threshold} signatures — below the threshold, no recall vote was scheduled.`,
+        key: 'gov:recall-lapsed', targetType: 'ELECTION', targetId: p.id,
       });
     }
     return due.length;
@@ -581,14 +594,14 @@ export class AccountabilityService {
       outcome: input.outcome, note: input.note ?? null,
       suspendedById: commission.suspendedById, suspendReason: commission.suspendReason,
     });
-    await this.dispatch.notify({
-      userId: commission.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.suspension_reviewed', commissionId, {
+      audience: 'users', userIds: [commission.userId],
       title: `Suspension review: ${input.outcome.toLowerCase()}`,
       body: reinstated
         ? 'Your sheriff commission suspension was reviewed and lifted — your commission is active again.'
         : `Your sheriff commission suspension was reviewed and upheld${input.note ? `: ${input.note}` : '.'}`,
-      dedupeKey: `gov:suspension-review:${commissionId}:${updated.status}`,
-    }).catch(() => undefined);
+      key: `gov:suspension-review:${updated.status}`, targetType: 'COMMISSION', targetId: commissionId,
+    });
     return { commission: updated, outcome: input.outcome };
   }
 
@@ -652,17 +665,20 @@ export class AccountabilityService {
     return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   }
 
-  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
-    const admins = await this.prisma.user.findMany({
-      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
-      select: { id: true }, take: 50,
+  private async emit(eventType: string, aggregateId: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId, eventType,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
+  }
+
+  private async notifyElectoralAdmins(subjectId: string, title: string, body: string, dedupeKey: string) {
+    await this.emit('governance.admin_alarm', subjectId, {
+      audience: 'electoral_admins', title, body, key: dedupeKey,
+      targetType: 'ELECTION', targetId: subjectId,
     });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE', title, body,
-        dedupeKey: `${dedupeKey}:${a.id}`,
-      }).catch(() => undefined);
-    }
   }
 
   private async audit(actorId: string | null, action: string, targetId: string, metadata: Prisma.InputJsonValue) {

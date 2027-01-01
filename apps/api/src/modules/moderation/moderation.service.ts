@@ -75,6 +75,26 @@ export class ModerationService {
         reporterId, reason: dto.reason, source, priority,
       },
     });
+    // A fresh case alerts the sheriffs whose commissions cover the
+    // target's jurisdiction — emitted inside the case transaction so the
+    // alert can never outrun the case. The relay resolves the geo node
+    // from the target (cases carry no geo of their own) and applies
+    // notification prefs. Reporter identity stays out of the payload —
+    // sheriffs see the allegation, not who filed it.
+    await tx.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId: kase.id,
+        eventType: 'governance.case_opened',
+        payload: {
+          audience: 'commissioners',
+          target: { targetType: dto.targetType, targetId: dto.targetId },
+          title: 'New moderation case in your jurisdiction',
+          body: `A ${dto.reason.toLowerCase().replace(/_/g, ' ')} case was opened against a ${dto.targetType.toLowerCase()} in an area you cover.`,
+          key: 'gov:case-opened', targetType: dto.targetType, targetId: dto.targetId,
+          excludeUserIds: reporterId ? [reporterId] : [],
+        } as Prisma.InputJsonValue,
+      },
+    });
     return { kase, deduplicated: false };
   }
 

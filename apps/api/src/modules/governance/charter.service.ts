@@ -4,7 +4,6 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 
 export interface CharterArticle {
   ref: string;
@@ -33,7 +32,6 @@ export interface DraftInput {
 export class CharterService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   // ------------------------------------------------------------- reads
@@ -187,18 +185,12 @@ export class CharterService {
       baseVersion: base.version, title: input.title,
     });
     // Surface proposals to the deciding tier.
-    const admins = await this.prisma.user.findMany({
-      where: { role: { in: ['PLATFORM_ADMIN', 'SUPER_ADMIN'] }, status: 'ACTIVE' },
-      select: { id: true }, take: 50,
+    await this.emit('governance.charter_amendment_proposed', amendment.id, {
+      audience: 'platform_admins',
+      title: 'Charter amendment proposed',
+      body: input.title,
+      key: 'gov:amendment', targetType: 'ELECTION', targetId: amendment.id,
     });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE',
-        title: 'Charter amendment proposed',
-        body: input.title,
-        dedupeKey: `gov:amendment:${amendment.id}:${a.id}`,
-      }).catch(() => undefined);
-    }
     return { amendment };
   }
 
@@ -264,12 +256,12 @@ export class CharterService {
     await this.audit(adminId, 'governance.amendment_approved', amendmentId, {
       createdVersion: created.version, note: input.note,
     });
-    await this.dispatch.notify({
-      userId: a.proposerId, kind: 'GOVERNANCE',
+    await this.emit('governance.charter_amendment_decided', amendmentId, {
+      audience: 'users', userIds: [a.proposerId],
       title: 'Amendment approved',
       body: `Your charter amendment was approved and published as version ${created.version}.`,
-      dedupeKey: `gov:amendment-approved:${amendmentId}`,
-    }).catch(() => undefined);
+      key: 'gov:amendment-approved', targetType: 'ELECTION', targetId: amendmentId,
+    });
     return { approved: true, version: created };
   }
 
@@ -350,6 +342,15 @@ export class CharterService {
     });
     if (!a) throw new NotFoundException('Amendment not found');
     return a;
+  }
+
+  private async emit(eventType: string, aggregateId: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId, eventType,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
   }
 
   private async audit(actorId: string, action: string, targetId: string, metadata: Prisma.InputJsonValue) {

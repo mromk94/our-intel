@@ -27,6 +27,7 @@ const makePrisma = () => ({
   user: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([{ id: 'ea-1' }, { id: 'pa-1' }]) },
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
   auditLog: { create: jest.fn() },
+  outboxEvent: { create: jest.fn().mockResolvedValue({}) },
 });
 
 const electionsMock = () => ({
@@ -36,16 +37,14 @@ const electionsMock = () => ({
   })),
   finishCommissionEnd: jest.fn().mockResolvedValue({ pendingCaseIds: ['case-9'] }),
 });
-const dispMock = () => ({ notify: jest.fn().mockResolvedValue(null) });
 
 const svc = () => {
   const prisma = makePrisma();
   const elections = electionsMock();
-  const disp = dispMock();
   const s = new CommissionsService(
-    prisma as never, elections as unknown as ElectionsService, disp as never,
+    prisma as never, elections as unknown as ElectionsService,
   );
-  return { s, prisma, elections, disp };
+  return { s, prisma, elections };
 };
 
 const caretakerInput = (over = {}) => ({
@@ -111,7 +110,7 @@ describe('CommissionsService — appointCaretaker', () => {
   });
 
   it('mints a flagged, capped-term caretaker with audit + notice', async () => {
-    const { s, prisma, disp } = svc();
+    const { s, prisma } = svc();
     prisma.user.findUnique.mockResolvedValue({ id: 'u-new', status: 'ACTIVE', role: 'USER' });
     prisma.sheriffCommission.create.mockResolvedValue(commission({ isCaretaker: true }));
     prisma.platformConfig.findUnique.mockResolvedValue({ value: 30 });
@@ -130,7 +129,9 @@ describe('CommissionsService — appointCaretaker', () => {
     const span = data.termEndsAt.getTime() - data.termStartAt.getTime();
     expect(span).toBe(30 * 86400e3);
     expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.caretaker_appointed');
-    expect(disp.notify.mock.calls[0][0].title).toMatch(/caretaker/i);
+    const outbox = prisma.outboxEvent.create.mock.calls[0][0].data;
+    expect(outbox.eventType).toBe('governance.commission_issued');
+    expect(outbox.payload.title).toMatch(/caretaker/i);
   });
 
   it('refuses a second active commission for the same user', async () => {

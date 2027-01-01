@@ -11,6 +11,7 @@ import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { AccountabilityService } from './accountability.service';
+import { GovernanceAssistantService } from './governance-assistant.service';
 import { CommissionsService } from './commissions.service';
 import { ElectionsService } from './elections.service';
 import { GovernanceService } from './governance.service';
@@ -55,6 +56,11 @@ class SheriffActDto {
 
 class ReverseDto {
   @IsString() @IsNotEmpty() @MaxLength(1000) reason!: string;
+}
+
+class DraftNoticeDto {
+  @IsIn([...SHERIFF_ACTION_KINDS]) kind!: SheriffActionKind;
+  @IsOptional() @IsString() @MaxLength(1000) reason?: string;
 }
 
 class ResignDto {
@@ -107,6 +113,7 @@ export class GovernanceController {
     private readonly sheriff: SheriffService,
     private readonly commissions: CommissionsService,
     private readonly accountabilitySvc: AccountabilityService,
+    private readonly assistant: GovernanceAssistantService,
   ) {}
 
   @Get('sheriff/mine')
@@ -281,5 +288,32 @@ export class GovernanceController {
   @ApiOperation({ summary: 'Active commissions + open elections on a geo node' })
   jurisdictions(@Query() q: JurisdictionsQuery) {
     return this.elections.jurisdictions(q);
+  }
+
+  // ---- AI assistant (PROMPT 19) — advisory payloads only. Access is
+  // enforced inside the service: the exact caller must hold an ACTIVE
+  // commission covering the case/jurisdiction — a CONNECT link to a
+  // sheriff confers nothing.
+
+  @Get('sheriff/assist/cases/:id/brief')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'AI case brief — categorize, evidence, duplicates, charter provisions, conflicts, escalation advice (advisory)' })
+  assistCaseBrief(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.assistant.caseBrief(user.id, id);
+  }
+
+  @Post('sheriff/assist/cases/:id/notice')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'AI-drafted moderation notice — text only; posting it is the sheriff’s act (advisory)' })
+  assistNotice(@CurrentUser() user: User, @Param('id') id: string, @Body() dto: DraftNoticeDto) {
+    return this.assistant.draftNotice(user.id, id, { kind: dto.kind, reason: dto.reason });
+  }
+
+  @Get('sheriff/assist/community-health')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'AI community health summary — aggregate governance signals for the caller’s jurisdiction' })
+  assistHealth(@CurrentUser() user: User, @Query('days') days?: string) {
+    const d = Math.min(Math.max(parseInt(days ?? '30', 10) || 30, 1), 365);
+    return this.assistant.communityHealth(user.id, d);
   }
 }

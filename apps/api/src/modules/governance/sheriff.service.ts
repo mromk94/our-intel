@@ -8,7 +8,6 @@ import type {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ModerationService } from '../moderation/moderation.service';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { GovernanceService, type SheriffTarget } from './governance.service';
 import { JurisdictionService, type JurisdictionChain, type JurisdictionSnapshot } from './jurisdiction.service';
 import {
@@ -41,7 +40,6 @@ export class SheriffService {
     private readonly governance: GovernanceService,
     private readonly jurisdiction: JurisdictionService,
     private readonly moderation: ModerationService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   // ------------------------------------------------------------ queue
@@ -555,7 +553,7 @@ export class SheriffService {
         },
       });
       await this.notifyElectoralAdmins(
-        'Sheriff rate limit tripped',
+        covering.id, 'Sheriff rate limit tripped',
         `Commission ${covering.id.slice(0, 8)} recorded ${recentActions} actions in ${SHERIFF_RATE_LIMIT.windowMinutes}m — mass-enforcement brake engaged until the window drains.`,
         `rate_limit:${covering.id}`,
       );
@@ -724,11 +722,11 @@ export class SheriffService {
       return { compensating };
     });
 
-    await this.dispatch.notify({
-      userId: link.commission.userId,
-      kind: 'GOVERNANCE',
+    await this.emit('governance.action_reversed', link.commissionId, {
+      audience: 'users', userIds: [link.commission.userId],
       title: 'A sheriff action was reversed',
       body: `Oversight reversed your ${link.action.kind.toLowerCase().replace(/_/g, ' ')} action: ${reason}`,
+      key: 'gov:action-reversed', targetType: 'COMMISSION', targetId: link.commissionId,
     });
     return { reversed: true, compensatingAction: outcome.compensating };
   }
@@ -932,18 +930,21 @@ export class SheriffService {
 
   // ---------------------------------------------------------- internals
 
+  private async emit(eventType: string, aggregateId: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId, eventType,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
+  }
+
   /** Electoral-admin alarm — mirrors ElectionsService.notifyElectoralAdmins. */
-  private async notifyElectoralAdmins(title: string, body: string, dedupeKey: string) {
-    const admins = await this.prisma.user.findMany({
-      where: { role: 'ELECTORAL_ADMIN', status: 'ACTIVE' },
-      select: { id: true }, take: 50,
+  private async notifyElectoralAdmins(subjectId: string, title: string, body: string, dedupeKey: string) {
+    await this.emit('governance.admin_alarm', subjectId, {
+      audience: 'electoral_admins', title, body, key: dedupeKey,
+      targetType: 'ELECTION', targetId: subjectId,
     });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE', title, body,
-        dedupeKey: `${dedupeKey}:${a.id}`,
-      }).catch(() => undefined);
-    }
   }
 
   /** The account a case's sanctions land on — content targets judge their author. */

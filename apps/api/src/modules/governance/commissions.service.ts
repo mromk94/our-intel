@@ -3,10 +3,9 @@ import {
   Injectable, NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import type { JurisdictionLevel, UserRole } from '@prisma/client';
+import { Prisma, type JurisdictionLevel, type UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PLATFORM } from '../../common/auth/staff-roles';
-import { NotificationDispatchService } from '../notifications/dispatch.service';
 import { ElectionsService } from './elections.service';
 
 const DAY_MS = 86400e3;
@@ -35,7 +34,6 @@ export class CommissionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly elections: ElectionsService,
-    private readonly dispatch: NotificationDispatchService,
   ) {}
 
   /**
@@ -141,13 +139,22 @@ export class CommissionsService {
         },
       },
     });
-    await this.dispatch.notify({
-      userId: input.userId, kind: 'GOVERNANCE',
+    await this.emit('governance.commission_issued', commission.id, {
+      audience: 'users', userIds: [input.userId],
       title: 'Caretaker sheriff appointment',
       body: `You have been appointed caretaker sheriff until ${termEnds.toDateString()}. A successor election is required.`,
-      dedupeKey: `gov:caretaker:${commission.id}`,
+      key: 'gov:caretaker', targetType: 'COMMISSION', targetId: commission.id,
     });
     return { commission, requiresFollowUpElection: true, termDays };
+  }
+
+  private async emit(eventType: string, aggregateId: string, payload: Record<string, unknown>) {
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'GOVERNANCE', aggregateId, eventType,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    }).catch(() => undefined);
   }
 
   private async configInt(key: string, fallback: number): Promise<number> {
