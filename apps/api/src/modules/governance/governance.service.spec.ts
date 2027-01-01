@@ -13,6 +13,7 @@ const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission =>
   appointedById: 'admin-1', revokedById: null, revokedAt: null, revokeReason: null,
   suspendedById: null, suspendedAt: null, suspendReason: null,
   resignedAt: null, resignReason: null, isCaretaker: false,
+  commissionRef: null, certificationRef: null,
   caretakerJustification: null, followUpElectionId: null,
   createdAt: new Date(NOW - DAY),
   ...over,

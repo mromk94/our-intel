@@ -2060,6 +2060,8 @@ enum CommissionStatus {
   REVOKED
   EXPIRED
   RESIGNED
+  /// Replaced by a successor commission (renewal / elected successor).
+  SUPERSEDED
 }
 
 enum ChallengeStatus {
@@ -2245,6 +2247,13 @@ model SheriffCommission {
   caretakerJustification String?  @map("caretaker_justification")
   /// The election scheduled to succeed this caretaker — mandatory follow-up.
   followUpElectionId     String?  @map("follow_up_election_id") @db.Uuid
+  /// Official appointment reference on the public record —
+  /// OI-C-{election8}-{holder8} for elected sheriffs, OI-C-{random} for
+  /// direct/caretaker appointments.
+  commissionRef          String?  @unique @map("commission_ref")
+  /// The certified election's resultRef this commission was issued under
+  /// (null for direct/caretaker appointments).
+  certificationRef       String?  @map("certification_ref")
   createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
 
   user        User                @relation("commission_holder", fields: [userId], references: [id])

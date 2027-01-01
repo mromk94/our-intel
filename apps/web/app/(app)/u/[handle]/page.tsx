@@ -45,6 +45,7 @@ interface SheriffComm {
   termStartAt: string; termEndsAt: string;
   country: string | null; adminArea: string | null; locality: string | null;
   electionName: string | null;
+  commissionRef: string | null; certificationRef: string | null;
 }
 
 type ProfileReport = IntelLike & {
@@ -253,6 +254,7 @@ export default function PublicProfilePage() {
                   {c.status === 'ACTIVE'
                     ? ` (term to ${new Date(c.termEndsAt).toLocaleDateString()})`
                     : ` (${c.status.toLowerCase()})`}
+                  {c.commissionRef ? ` — ${c.commissionRef}` : ''}
                 </span>
               ))}
             </span>

@@ -24,14 +24,18 @@ const election = (over: Partial<CommunityElection> = {}): CommunityElection => (
 const makePrisma = () => ({
   communityElection: {
     findMany: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn().mockResolvedValue(null),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
   electionCandidacy: { count: jest.fn().mockResolvedValue(2) },
   electionBallot: { groupBy: jest.fn().mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 4 } }]) },
   sheriffCommission: {
     findMany: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn().mockResolvedValue(null),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
+  sheriffAction: { findMany: jest.fn().mockResolvedValue([]) },
+  moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
   geoFollow: { findMany: jest.fn().mockResolvedValue([]) },
   user: { findMany: jest.fn().mockResolvedValue([{ id: 'ea-1' }]) },
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
@@ -40,9 +44,10 @@ const makePrisma = () => ({
 
 const svc = () => {
   const prisma = makePrisma();
-  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService, { notify: jest.fn() } as never);
+  const electionsDispatch = { notify: jest.fn().mockResolvedValue(null) };
+  const elections = new ElectionsService(prisma as never, {} as unknown as GovernanceService, electionsDispatch as never);
   const dispatch = { notify: jest.fn().mockResolvedValue(null) };
-  return { s: new GovernanceSweepService(prisma as never, elections, dispatch as never), prisma, dispatch };
+  return { s: new GovernanceSweepService(prisma as never, elections, dispatch as never), prisma, dispatch, electionsDispatch };
 };
 
 describe('GovernanceSweepService — phase transitions', () => {
@@ -112,13 +117,17 @@ describe('GovernanceSweepService — phase transitions', () => {
   });
 
   it('expires commissions past their term and notifies the holder', async () => {
-    const { s, prisma, dispatch } = svc();
+    const { s, prisma, electionsDispatch } = svc();
     prisma.sheriffCommission.findMany
-      .mockResolvedValueOnce([{ id: 'c1', userId: 'u9' }]) // expireCommissions
+      .mockResolvedValueOnce([{
+        id: 'c1', userId: 'u9',
+        level: 'LOCALITY', countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos',
+      }]) // expireCommissions
       .mockResolvedValue([]);                            // caretaker follow-up scan
     await s.tick();
     expect(prisma.sheriffCommission.updateMany.mock.calls[0][0].data.status).toBe('EXPIRED');
-    expect(dispatch.notify).toHaveBeenCalledWith(
+    // The end ritual notifies the holder through ElectionsService's dispatch.
+    expect(electionsDispatch.notify).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'u9', kind: 'GOVERNANCE' }));
   });
 

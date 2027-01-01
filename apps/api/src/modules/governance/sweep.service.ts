@@ -101,7 +101,6 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
   private async expireCommissions(now: Date) {
     const due = await this.prisma.sheriffCommission.findMany({
       where: { status: 'ACTIVE', termEndsAt: { lte: now } },
-      select: { id: true, userId: true },
       take: 200,
     });
     for (const c of due) {
@@ -111,12 +110,8 @@ export class GovernanceSweepService implements OnModuleInit, OnModuleDestroy {
       });
       if (moved.count === 0) continue;
       await this.audit(null, 'governance.commission_expired', c.id, { userId: c.userId });
-      await this.dispatch.notify({
-        userId: c.userId, kind: 'GOVERNANCE',
-        title: 'Sheriff term ended',
-        body: 'Your sheriff commission reached its term end and is now expired.',
-        dedupeKey: `gov:expired:${c.id}`,
-      }).catch(() => undefined);
+      // The end ritual — holder notified, cases handed back, succession fired.
+      await this.elections.finishCommissionEnd(null, c, 'EXPIRED', {});
     }
   }
 

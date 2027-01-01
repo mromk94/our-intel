@@ -5,7 +5,8 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type {
-  ChallengeKind, CommunityElection, ElectionStatus, JurisdictionLevel, User, UserRole,
+  ChallengeKind, CommissionStatus, CommunityElection, ElectionStatus,
+  JurisdictionLevel, SheriffCommission, User, UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationDispatchService } from '../notifications/dispatch.service';
@@ -246,7 +247,7 @@ export class ElectionsService {
     return {
       commissions: commissions.map((c) => ({
         id: c.id, level: c.level, termEndsAt: c.termEndsAt,
-        isCaretaker: c.isCaretaker,
+        isCaretaker: c.isCaretaker, commissionRef: c.commissionRef,
         holder: c.user,
       })),
       elections: elections.map((e) => this.publicElection(e)),
@@ -712,18 +713,7 @@ export class ElectionsService {
         },
         data: { status: 'EXPIRED', followUpElectionId: electionId },
       });
-      const rows = [];
-      for (const w of winners) {
-        rows.push(await tx.sheriffCommission.create({
-          data: {
-            userId: w.userId, electionId,
-            level: election.level, countryId: election.countryId,
-            adminAreaId: election.adminAreaId, localityId: election.localityId,
-            status: 'ACTIVE', termStartAt: now, termEndsAt: termEnds,
-            appointedById: adminId,
-          },
-        }));
-      }
+      const rows = await this.issueFromElection(tx, election, winners, adminId, resultRef, now, termEnds);
       await tx.communityElection.update({
         where: { id: electionId },
         data: {
@@ -737,21 +727,193 @@ export class ElectionsService {
     await this.audit(adminId, 'governance.election_certified', electionId, {
       seats: election.seats, winners: winners.map((w) => ({ candidacyId: w.id, userId: w.userId, votes: w.votes })),
       reviewerId: reviewerId ?? null, resultRef, tallyDigest: snapshot.digest ?? null,
+      skipped: commissions.skipped, superseded: commissions.superseded,
     });
+    // A skipped winner leaves the seat vacant — succession is required.
+    if (commissions.skipped.length) {
+      await this.audit(adminId, 'governance.succession_required', electionId, {
+        reason: 'winner_ineligible_at_commissioning', skipped: commissions.skipped,
+      });
+      await this.notifyElectoralAdmins(
+        'Certified seat left vacant',
+        `A certified election could not commission ${commissions.skipped.length} winner(s) — a succession path (re-run or appointment) is needed.`,
+        `gov:vacant-seat:${electionId}`,
+      );
+    }
     const label = await this.nodeLabel(election);
-    for (const w of winners) {
+    for (const c of commissions.rows) {
       await this.dispatch.notify({
-        userId: w.userId, kind: 'GOVERNANCE',
+        userId: c.userId, kind: 'GOVERNANCE',
         title: 'You have been commissioned as Sheriff',
-        body: `The ${label} election is certified — your commission runs until ${termEnds.toDateString()}.`,
+        body: `The ${label} election is certified — commission ${c.commissionRef} runs until ${termEnds.toDateString()}.`,
         targetType: 'ELECTION', targetId: electionId,
-        dedupeKey: `gov:commissioned:${electionId}:${w.userId}`,
+        dedupeKey: `gov:commissioned:${electionId}:${c.userId}`,
       });
     }
     await this.notifyFollowers(election, 'Sheriff commissioned',
-      `The ${label} election is certified and sheriff commission${winners.length > 1 ? 's are' : ' is'} active.`,
+      `The ${label} election is certified and sheriff commission${commissions.rows.length > 1 ? 's are' : ' is'} active.`,
       `gov:certified:${electionId}`);
-    return { certified: true, resultRef, commissions };
+    return { certified: true, resultRef, commissions: commissions.rows, skipped: commissions.skipped };
+  }
+
+  /**
+   * Formal commissioning (PROMPT 11) — issues commissions to certified
+   * winners inside the certification transaction. Every gate re-verifies:
+   *   · candidacy is an ACCEPTED winner of THIS election (caller's query)
+   *   · jurisdiction = the election's validated node (never client input)
+   *   · seats: winners.length ≤ election.seats (caller's slice)
+   *   · candidate still eligible (ACTIVE account, USER role, no ALL_WRITE)
+   *   · no conflicting active appointment — a same-node ACTIVE commission
+   *     is SUPERSEDED (renewal); a cross-node one skips the winner
+   *   · term bounds were resolved by the caller (7–730d or default)
+   * Skips are audited — a winner who can't serve leaves a vacant seat,
+   * which certify then flags for succession.
+   */
+  async issueFromElection(
+    tx: Prisma.TransactionClient,
+    election: CommunityElection,
+    winners: { id: string; userId: string; createdAt: Date; votes: number }[],
+    adminId: string, resultRef: string, termStart: Date, termEnds: Date,
+  ) {
+    const rows: SheriffCommission[] = [];
+    const skipped: { userId: string; reason: string }[] = [];
+    const superseded: string[] = [];
+    for (const w of winners) {
+      // Still-eligible gate — a winner suspended or sanctioned between the
+      // ballot and certification cannot hold the office.
+      const user = await tx.user.findUnique({
+        where: { id: w.userId }, select: { status: true, role: true },
+      });
+      const restricted = await tx.userRestriction.findFirst({
+        where: {
+          userId: w.userId, kind: 'ALL_WRITE', liftedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: termStart } }],
+        },
+        select: { id: true },
+      });
+      if (!user || user.status !== 'ACTIVE' || user.role !== 'USER' || restricted) {
+        skipped.push({ userId: w.userId, reason: 'no longer eligible' });
+        continue;
+      }
+      // Conflicting active appointment — a sheriff holds exactly one office.
+      const live = await tx.sheriffCommission.findMany({
+        where: { userId: w.userId, status: 'ACTIVE', termEndsAt: { gt: termStart } },
+      });
+      const sameNode = live.find((c) =>
+        c.level === election.level && c.countryId === election.countryId &&
+        c.adminAreaId === election.adminAreaId && c.localityId === election.localityId);
+      if (live.some((c) => c.id !== sameNode?.id)) {
+        skipped.push({ userId: w.userId, reason: 'holds an active commission in another jurisdiction' });
+        continue;
+      }
+      if (sameNode) {
+        await tx.sheriffCommission.update({
+          where: { id: sameNode.id }, data: { status: 'SUPERSEDED' },
+        });
+        superseded.push(sameNode.id);
+      }
+      rows.push(await tx.sheriffCommission.create({
+        data: {
+          userId: w.userId, electionId: election.id,
+          level: election.level, countryId: election.countryId,
+          adminAreaId: election.adminAreaId, localityId: election.localityId,
+          status: 'ACTIVE', termStartAt: termStart, termEndsAt: termEnds,
+          appointedById: adminId,
+          commissionRef: `OI-C-${election.id.slice(0, 8)}-${w.userId.slice(0, 8)}`.toUpperCase(),
+          certificationRef: resultRef,
+        },
+      }));
+    }
+    if (skipped.length || superseded.length) {
+      await tx.auditLog.create({
+        data: {
+          actorId: adminId, action: 'governance.commission_issued',
+          targetType: 'ELECTION', targetId: election.id,
+          metadata: {
+            issued: rows.map((c) => c.commissionRef),
+            skipped, superseded,
+          },
+        },
+      });
+    }
+    return { rows, skipped, superseded };
+  }
+
+  /**
+   * The end-of-commission ritual (PROMPT 11) — run after any terminal
+   * status write (REVOKE/RESIGN/EXPIRE/SUPERSEDE): collects the
+   * commission's still-open cases (they stay in the jurisdiction queue —
+   * the handback is structural), audits `commission_ended`, notifies the
+   * holder, and fires the succession workflow when no live election or
+   * other active commission covers the node. Records are never deleted.
+   */
+  async finishCommissionEnd(
+    actorId: string | null,
+    commission: SheriffCommission,
+    to: 'REVOKED' | 'EXPIRED' | 'RESIGNED' | 'SUPERSEDED',
+    opts: { reason?: string; reviewerId?: string } = {},
+  ) {
+    // Pending cases the ended commission touched — handed back to the
+    // jurisdiction queue for the successor.
+    const links = await this.prisma.sheriffAction.findMany({
+      where: { commissionId: commission.id, reversedAt: null },
+      select: { caseId: true },
+    });
+    const pendingCases = links.length
+      ? await this.prisma.moderationCase.findMany({
+          where: { id: { in: links.map((l) => l.caseId) }, status: { in: ['OPEN', 'TRIAGED'] } },
+          select: { id: true },
+        })
+      : [];
+    const pendingCaseIds = pendingCases.map((c) => c.id);
+
+    await this.audit(actorId, 'governance.commission_ended', commission.id, {
+      to, userId: commission.userId, reason: opts.reason ?? null,
+      reviewerId: opts.reviewerId ?? null, pendingCaseIds,
+    });
+    await this.dispatch.notify({
+      userId: commission.userId, kind: 'GOVERNANCE',
+      title: `Sheriff commission ${to.toLowerCase()}`,
+      body: `Your sheriff commission is now ${to.toLowerCase()}${opts.reason ? `: ${opts.reason}` : ''}${pendingCaseIds.length ? ` — ${pendingCaseIds.length} open case(s) return to the jurisdiction queue.` : '.'}`,
+      dedupeKey: `gov:commission-ended:${commission.id}`,
+    });
+
+    // Succession — if no live election and no other active commission
+    // covers this node, the seat is vacant: electoral must schedule one.
+    const now = new Date();
+    const [cover, successor] = await Promise.all([
+      this.prisma.sheriffCommission.findFirst({
+        where: {
+          level: commission.level, countryId: commission.countryId,
+          adminAreaId: commission.adminAreaId, localityId: commission.localityId,
+          status: 'ACTIVE', termEndsAt: { gt: now }, id: { not: commission.id },
+        },
+        select: { id: true },
+      }),
+      this.prisma.communityElection.findFirst({
+        where: {
+          level: commission.level, countryId: commission.countryId,
+          adminAreaId: commission.adminAreaId, localityId: commission.localityId,
+          status: { in: ['SCHEDULED', 'NOMINATIONS', 'VOTING', 'TALLYING', 'CHALLENGED'] },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (!cover && !successor) {
+      await this.audit(actorId, 'governance.succession_required', commission.id, {
+        node: {
+          level: commission.level, countryId: commission.countryId,
+          adminAreaId: commission.adminAreaId, localityId: commission.localityId,
+        },
+        reason: `commission_${to.toLowerCase()}`,
+      });
+      await this.notifyElectoralAdmins(
+        'Sheriff seat vacant — successor election needed',
+        `The ${commission.level.toLowerCase().replace('_', ' ')} seat is vacant (${to.toLowerCase()})${pendingCaseIds.length ? ` and ${pendingCaseIds.length} case(s) await a successor` : ''}. Schedule a replacement election.`,
+        `gov:succession:${commission.id}`,
+      );
+    }
+    return { pendingCaseIds };
   }
 
   /**
@@ -787,6 +949,7 @@ export class ElectionsService {
         status: 'ACTIVE', termStartAt: now,
         termEndsAt: new Date(now.getTime() + termDays * DAY_MS),
         appointedById: adminId,
+        commissionRef: `OI-C-${randomBytes(4).toString('hex').toUpperCase()}`,
       },
     });
     await this.audit(adminId, 'governance.commission_appointed', commission.id, {
@@ -829,12 +992,18 @@ export class ElectionsService {
     await this.audit(adminId, `governance.commission_${to.toLowerCase()}`, commissionId, {
       userId: commission.userId, reason, reviewerId: reviewerId ?? null,
     });
-    await this.dispatch.notify({
-      userId: commission.userId, kind: 'GOVERNANCE',
-      title: `Sheriff commission ${to.toLowerCase()}`,
-      body: `Your sheriff commission was ${to.toLowerCase()}. ${reason}`,
-      dedupeKey: `gov:commission-${to.toLowerCase()}:${commissionId}`,
-    });
+    if (to === 'REVOKED') {
+      // Terminal — the full end ritual: case handback + holder + succession.
+      await this.finishCommissionEnd(adminId, commission, 'REVOKED', { reason, reviewerId });
+    } else {
+      // Suspension blocks actions but isn't an end — no succession trigger.
+      await this.dispatch.notify({
+        userId: commission.userId, kind: 'GOVERNANCE',
+        title: 'Sheriff commission suspended',
+        body: `Your sheriff commission was suspended. ${reason}`,
+        dedupeKey: `gov:commission-suspended:${commissionId}`,
+      });
+    }
     return { commission: updated };
   }
 

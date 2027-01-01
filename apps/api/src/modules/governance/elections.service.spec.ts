@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { CommunityElection } from '@prisma/client';
+import type { CommunityElection, SheriffCommission } from '@prisma/client';
 import { ElectionsService, TALLY_VERSION, type TallySnapshot } from './elections.service';
 import { GovernanceService } from './governance.service';
 
@@ -61,9 +61,17 @@ const makePrisma = () => {
   locality: { findUnique: jest.fn().mockResolvedValue({ countryId: 'ng', adminAreaId: 'lagos-state' }) },
   geoFollow: { findMany: jest.fn().mockResolvedValue([]) },
   platformConfig: { findUnique: jest.fn().mockResolvedValue(null) },
+  sheriffAction: { findMany: jest.fn().mockResolvedValue([]) },
+  moderationCase: { findMany: jest.fn().mockResolvedValue([]) },
   auditLog: { create: jest.fn() },
   $transaction: jest.fn().mockImplementation((fn: (tx: unknown) => unknown) =>
-    fn(Object.keys(prismaTx).length ? prismaTx : p)),
+    fn(Object.fromEntries(
+      [...Object.keys(p), ...Object.keys(prismaTx)].map((key) => {
+        const base = (p as Record<string, unknown>)[key];
+        const over = (prismaTx as Record<string, unknown>)[key];
+        return [key, base && typeof base === 'object' ? { ...(base as object), ...(over as object ?? {}) } : over ?? base];
+      }),
+    ))),
   };
   return p;
 };
@@ -355,6 +363,10 @@ describe('ElectionsService — lifecycle', () => {
       prisma.electionCandidacy.findMany.mockResolvedValue([
         { id: 'cand-1', userId: 'winner-1' }, { id: 'cand-2', userId: 'loser-1' },
       ]);
+      // Winners re-verify eligibility at commissioning — ACTIVE USER by
+      // default; reviewer specs override this implementation for rev-*.
+      prisma.user.findUnique.mockImplementation((args: { where: { id: string } }) =>
+        Promise.resolve({ id: args.where.id, status: 'ACTIVE', role: 'USER' }));
     };
 
     it('mints a commission for the winner and certifies', async () => {
@@ -435,7 +447,10 @@ describe('ElectionsService — lifecycle', () => {
       setupTally(s, prisma);
       prisma.platformConfig.findUnique.mockImplementation((args: { where: { key: string } }) =>
         Promise.resolve(args.where.key === 'governance.secondReviewer.required' ? { value: true } : null));
-      prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
+      prisma.user.findUnique.mockImplementation((args: { where: { id: string } }) =>
+        Promise.resolve(args.where.id === 'rev-1'
+          ? { id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' }
+          : { id: args.where.id, role: 'USER', status: 'ACTIVE' }));
       const update = jest.fn();
       prismaTx = {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
@@ -485,7 +500,10 @@ describe('ElectionsService — lifecycle', () => {
       it('certifies with an independent electoral reviewer — audit records both', async () => {
         const { s, prisma } = svc();
         setupTally(s, prisma); withReview(prisma);
-        prisma.user.findUnique.mockResolvedValue({ id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' });
+        prisma.user.findUnique.mockImplementation((args: { where: { id: string } }) =>
+          Promise.resolve(args.where.id === 'rev-1'
+            ? { id: 'rev-1', role: 'ELECTORAL_ADMIN', status: 'ACTIVE' }
+            : { id: args.where.id, role: 'USER', status: 'ACTIVE' }));
         prismaTx = {
           sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
           communityElection: { update: jest.fn() },
@@ -560,6 +578,7 @@ describe('ElectionsService — lifecycle', () => {
         Promise.resolve(args.where.key === 'governance.secondReviewer.required' ? { value: true } : null));
       prisma.sheriffCommission.findUnique.mockResolvedValue({
         id: 'c1', status: 'ACTIVE', appointedById: 'admin-1', userId: 'u-sheriff',
+        level: 'LOCALITY', countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos',
       });
       // no reviewer → refused
       await expect(s.setCommissionStatus(admin, 'c1', 'REVOKED', 'abuse')).rejects.toThrow(/second electoral reviewer/);
@@ -637,7 +656,10 @@ describe('ElectionsService — lifecycle', () => {
   describe('setCommissionStatus', () => {
     it('revokes with reason + audit', async () => {
       const { s, prisma } = svc();
-      prisma.sheriffCommission.findUnique = jest.fn().mockResolvedValue({ id: 'c1', status: 'ACTIVE', userId: 'u9' });
+      prisma.sheriffCommission.findUnique = jest.fn().mockResolvedValue({
+        id: 'c1', status: 'ACTIVE', userId: 'u9',
+        level: 'LOCALITY', countryId: 'ng', adminAreaId: 'lagos-state', localityId: 'lagos',
+      });
       prisma.sheriffCommission.update.mockResolvedValue({ id: 'c1', status: 'REVOKED' });
       await s.setCommissionStatus(admin, 'c1', 'REVOKED', 'abuse of office');
       const data = prisma.sheriffCommission.update.mock.calls[0][0].data;
@@ -761,6 +783,7 @@ describe('ElectionsService — lifecycle', () => {
         { id: 'u-young', createdAt: new Date(NOW - 10 * DAY) },
         { id: 'u-old', createdAt: new Date(NOW - 400 * DAY) },
       ]);
+      eligibleUser(prisma);
       prismaTx = {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
         communityElection: { update: jest.fn() },
@@ -777,6 +800,7 @@ describe('ElectionsService — lifecycle', () => {
         election({ status: 'TALLYING', tallySnapshot: snap(s, e, { c1: 3 }), termDays: 45 }));
       prisma.electionBallot.groupBy.mockResolvedValue([{ candidacyId: 'c1', _count: { _all: 3 } }]);
       prisma.electionCandidacy.findMany.mockResolvedValue([{ id: 'c1', userId: 'u1', createdAt: new Date() }]);
+      eligibleUser(prisma);
       prismaTx = {
         sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
         communityElection: { update: jest.fn() },
@@ -801,6 +825,114 @@ describe('ElectionsService — lifecycle', () => {
       prisma.electionCandidacy.findFirst.mockResolvedValue({ id: 'c1' });
       prisma.user.findUnique.mockResolvedValue({ status: 'ACTIVE', createdAt: new Date(NOW - 100 * DAY) });
       await expect(s.vote('u1', 'e1', 'c1')).rejects.toThrow(/at least 365 days/);
+    });
+  });
+
+  describe('commissioning + succession (PROMPT 11)', () => {
+    // Same shape as the certify suite's setupTally — a verified TALLYING
+    // election with a 5–3 winner and eligibility mocked per user id.
+    const tallyReady = (s: ElectionsService, prisma: ReturnType<typeof makePrisma>) => {
+      const e = election({ status: 'TALLYING' });
+      prisma.communityElection.findUnique.mockResolvedValue(
+        election({ status: 'TALLYING', tallySnapshot: snap(s, e, { 'cand-1': 5, 'cand-2': 3 }) }));
+      prisma.electionBallot.groupBy.mockResolvedValue([
+        { candidacyId: 'cand-1', _count: { _all: 5 } },
+        { candidacyId: 'cand-2', _count: { _all: 3 } },
+      ]);
+      prisma.electionCandidacy.findMany.mockResolvedValue([
+        { id: 'cand-1', userId: 'winner-1' }, { id: 'cand-2', userId: 'loser-1' },
+      ]);
+      eligibleUser(prisma);
+    };
+    const txShell = () => {
+      prismaTx = {
+        sheriffCommission: { create: jest.fn().mockResolvedValue({ id: 'comm-1' }), updateMany: jest.fn() },
+        communityElection: { update: jest.fn() },
+      };
+    };
+
+    it('a winner who lost eligibility before certification is skipped — seat left vacant', async () => {
+      const { s, prisma } = svc();
+      tallyReady(s, prisma);
+      prisma.user.findUnique.mockResolvedValue({ id: 'winner-1', status: 'SUSPENDED', role: 'USER' });
+      txShell();
+      const out = await s.certify(admin, 'e1');
+      expect(out.certified).toBe(true);
+      expect((prismaTx.sheriffCommission as { create: jest.Mock }).create).not.toHaveBeenCalled();
+      expect(out.skipped).toEqual([{ userId: 'winner-1', reason: 'no longer eligible' }]);
+      const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
+      expect(actions).toContain('governance.commission_issued');
+      expect(actions).toContain('governance.succession_required');
+    });
+
+    it('a same-node active commission is SUPERSEDED by the certified renewal', async () => {
+      const { s, prisma } = svc();
+      tallyReady(s, prisma);
+      prisma.sheriffCommission.findMany.mockResolvedValue([{
+        id: 'comm-old', userId: 'winner-1', status: 'ACTIVE',
+        level: 'ADMIN_AREA', countryId: 'ng', adminAreaId: 'lagos-state', localityId: null,
+      }]);
+      txShell();
+      const out = await s.certify(admin, 'e1');
+      expect(prisma.sheriffCommission.update).toHaveBeenCalledWith({
+        where: { id: 'comm-old' }, data: { status: 'SUPERSEDED' },
+      });
+      expect(out.commissions).toHaveLength(1);
+      const issued = prisma.auditLog.create.mock.calls.find(
+        (c) => c[0].data.action === 'governance.commission_issued');
+      expect(issued[0].data.metadata.superseded).toEqual(['comm-old']);
+    });
+
+    it('a winner holding an active commission in another jurisdiction is skipped', async () => {
+      const { s, prisma } = svc();
+      tallyReady(s, prisma);
+      prisma.sheriffCommission.findMany.mockResolvedValue([{
+        id: 'comm-x', userId: 'winner-1', status: 'ACTIVE',
+        level: 'COUNTRY', countryId: 'ng', adminAreaId: null, localityId: null,
+      }]);
+      txShell();
+      const out = await s.certify(admin, 'e1');
+      expect((prismaTx.sheriffCommission as { create: jest.Mock }).create).not.toHaveBeenCalled();
+      expect(out.skipped[0].reason).toMatch(/another jurisdiction/);
+    });
+  });
+
+  describe('end-of-commission ritual', () => {
+    const comm = (over: Partial<SheriffCommission> = {}): SheriffCommission => ({
+      id: 'c1', userId: 'u9', electionId: 'e1', level: 'LOCALITY', countryId: 'ng',
+      adminAreaId: 'lagos-state', localityId: 'lagos', status: 'REVOKED',
+      termStartAt: new Date(NOW - 30 * DAY), termEndsAt: new Date(NOW + 60 * DAY),
+      appointedById: 'admin-1', revokedById: null, revokedAt: null, revokeReason: null,
+      suspendedById: null, suspendedAt: null, suspendReason: null,
+      resignedAt: null, resignReason: null, isCaretaker: false,
+      commissionRef: 'OI-C-TEST-0001', certificationRef: null,
+      caretakerJustification: null, followUpElectionId: null,
+      createdAt: new Date(NOW - 30 * DAY),
+      ...over,
+    });
+
+    it('hands pending cases back, audits the end, notifies the holder — no vacancy while covered', async () => {
+      const { s, prisma, dispatch } = svc();
+      prisma.sheriffAction.findMany.mockResolvedValue([{ caseId: 'case-1' }, { caseId: 'case-2' }]);
+      prisma.moderationCase.findMany.mockResolvedValue([{ id: 'case-1' }, { id: 'case-2' }]);
+      prisma.sheriffCommission.findFirst.mockResolvedValue({ id: 'other-comm' }); // seat still covered
+      const out = await s.finishCommissionEnd('admin-1', comm(), 'REVOKED', { reason: 'abuse of office' });
+      expect(out.pendingCaseIds).toEqual(['case-1', 'case-2']);
+      const audits = prisma.auditLog.create.mock.calls.map((c) => c[0].data);
+      expect(audits[0].action).toBe('governance.commission_ended');
+      expect(audits[0].metadata.pendingCaseIds).toEqual(['case-1', 'case-2']);
+      expect(audits.map((a) => a.action)).not.toContain('governance.succession_required');
+      expect(dispatch.notify).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u9' }));
+    });
+
+    it('fires the succession workflow when the seat is left vacant', async () => {
+      const { s, prisma, dispatch } = svc();
+      prisma.user.findMany.mockResolvedValue([{ id: 'ea-1' }, { id: 'ea-2' }]);
+      await s.finishCommissionEnd('admin-1', comm({ status: 'RESIGNED' }), 'RESIGNED', { reason: 'moving away' });
+      const actions = prisma.auditLog.create.mock.calls.map((c) => c[0].data.action);
+      expect(actions).toEqual(expect.arrayContaining(['governance.commission_ended', 'governance.succession_required']));
+      expect(dispatch.notify).toHaveBeenCalledWith(expect.objectContaining({
+        userId: 'ea-1', title: expect.stringMatching(/vacant/i) }));
     });
   });
 });

@@ -127,6 +127,12 @@ export class SheriffService {
     if (!covering) {
       throw new ForbiddenException('No active commission covers this case’s jurisdiction');
     }
+    // Caretaker rule (Article XV) — temporary officers never issue
+    // permanent administrative sanctions; account restrictions are
+    // reserved for elected commissions.
+    if (covering.isCaretaker && dto.kind === 'ACCOUNT_RESTRICTION') {
+      throw new ForbiddenException('Caretaker commissions cannot issue account restrictions — elected sheriffs only');
+    }
 
     // The invariant matrix applies to the sanctioned user — for content
     // targets that's the author; incidents carry no user to judge.
@@ -304,6 +310,7 @@ export class SheriffService {
       commissions: commissions.map((c) => ({
         id: c.id, level: c.level, status: c.status,
         isCaretaker: c.isCaretaker,
+        commissionRef: c.commissionRef, certificationRef: c.certificationRef,
         termStartAt: c.termStartAt, termEndsAt: c.termEndsAt,
         country: c.country?.name ?? null, countryIso: c.country?.iso2 ?? null,
         adminArea: c.adminArea?.name ?? null, locality: c.locality?.name ?? null,

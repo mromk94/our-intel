@@ -279,6 +279,10 @@ export class GovernanceService {
         termStartAt: c.termStartAt,
         termEndsAt: c.termEndsAt,
         electionId: c.electionId,
+        status: c.status,
+        isCaretaker: c.isCaretaker,
+        commissionRef: c.commissionRef,
+        certificationRef: c.certificationRef,
       })),
     };
   }

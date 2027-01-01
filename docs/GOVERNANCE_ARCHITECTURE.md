@@ -335,6 +335,13 @@ model SheriffCommission {
   revokedById  String?         @map("revoked_by_id") @db.Uuid
   revokedAt    DateTime?       @map("revoked_at") @db.Timestamptz
   revokeReason String?         @map("revoke_reason")
+  suspendedById/At/Reason      // SUSPENDED record
+  resignedAt/Reason            // holder-initiated resignation
+  isCaretaker  Boolean         // temporary officer — publicly flagged
+  caretakerJustification String?
+  followUpElectionId String?   // caretaker successor obligation
+  commissionRef    String?     // public appointment ref — OI-C-…
+  certificationRef String?     // the election resultRef that minted it
   createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz
 
   election CommunityElection? @relation(fields: [electionId], references: [id], onDelete: SetNull)
@@ -788,6 +795,38 @@ active commission (read-only). Mobile follows.
     names) — caretakers flagged publicly. accountability() is now
     public-read for transparency. Mobile (Flutter) parity remains a
     follow-up workstream.
+
+**Phase 3b — formal commissioning + succession (PROMPT 11)** ✅ landed
+9b. `issueFromElection` (inside the certification tx) re-verifies every
+    gate at mint time: ACCEPTED winning candidacy of this election,
+    election-validated node, `winners ≤ seats`, candidate still
+    eligible (ACTIVE account, USER role, no live ALL_WRITE
+    restriction), no conflicting active appointment — a same-node
+    ACTIVE commission is SUPERSEDED (renewal), a cross-node one skips
+    the winner — and caller-resolved term bounds. Skips are audited
+    (`governance.commission_issued`) and a skipped winner triggers
+    `governance.succession_required` + an electoral-admin alarm — a
+    certified seat can never silently sit vacant. Each row carries the
+    **public appointment record**: `commissionRef` (`OI-C-{election}-
+    {user}`), `certificationRef` (= the election's `resultRef`), term
+    bounds, jurisdiction, and status — surfaced via `record`, `mine`,
+    jurisdictions, and the admin registry.
+10. `finishCommissionEnd` is the single end-of-commission ritual —
+    invoked by resign, revoke, and sweep expiry (supersession is a
+    same-holder renewal and needs none): the
+    commission's still-open cases are handed back to the jurisdiction
+    queue (`pendingCaseIds` audited), `governance.commission_ended` is
+    written, the holder is notified (authority dies with the status
+    flip — `activeCommissions` is evaluated fresh per call), and when
+    no live election or other active commission covers the node the
+    succession workflow fires (`governance.succession_required` +
+    electoral notify) — the constitutional "no vacant seat" rule.
+    Caretaker rule enforced in `act`: caretaker commissions cannot
+    issue `ACCOUNT_RESTRICTION` — permanent administrative sanctions
+    are reserved for elected sheriffs (and filtered from the web act
+    modal). Live-verified: resign → RESIGNED + audit trio → holder
+    notified → vacant seat → succession alarm; `mine` →
+    `isSheriff:false` instantly.
 
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,

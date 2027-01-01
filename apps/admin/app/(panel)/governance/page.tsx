@@ -39,6 +39,7 @@ interface Commission {
   id: string; level: string; status: string; isCaretaker: boolean;
   termStartAt: string; termEndsAt: string; createdAt: string;
   countryId: string; adminAreaId: string | null; localityId: string | null;
+  commissionRef: string | null; certificationRef: string | null;
   user?: { handle: string; profile: { displayName: string | null } | null };
   election?: { id: string; certifiedAt: string | null } | null;
 }
@@ -392,7 +393,7 @@ export default function GovernancePage() {
           ))}
         </div>
         {!commissions ? <span className="oi-spin" /> : commissions.length === 0 ? <Empty>No commissions in this state.</Empty> : (
-          <Table head={['Holder', 'Level', 'Node', 'Status', 'Term ends', 'Source', 'Actions']}>
+          <Table head={['Holder', 'Level', 'Node', 'Status', 'Ref', 'Term ends', 'Source', 'Actions']}>
             {commissions.map((c) => (
               <tr key={c.id}>
                 <Td>
@@ -402,6 +403,7 @@ export default function GovernancePage() {
                 <Td><Badge tone="info">{c.level}</Badge></Td>
                 <Td mono style={{ fontSize: 11 }}>{c.localityId ?? c.adminAreaId ?? c.countryId.slice(0, 8)}</Td>
                 <Td><Badge tone={TONE[c.status]}>{c.status}</Badge></Td>
+                <Td mono style={{ fontSize: 11 }}>{c.commissionRef ?? '—'}{c.certificationRef ? <div style={{ fontSize: 10, color: 'var(--oi-text-tertiary, #888)' }}>{c.certificationRef}</div> : null}</Td>
                 <Td mono>{fmtD(c.termEndsAt)}</Td>
                 <Td mono>{c.election ? `election ${c.election.id.slice(0, 8)}` : 'direct'}</Td>
                 <Td>{allowed && c.status === 'ACTIVE' ? (

@@ -14,6 +14,7 @@ const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission =>
   appointedById: 'admin-1', revokedById: null, revokedAt: null, revokeReason: null,
   suspendedById: null, suspendedAt: null, suspendReason: null,
   resignedAt: null, resignReason: null, isCaretaker: false,
+  commissionRef: null, certificationRef: null,
   caretakerJustification: null, followUpElectionId: null,
   createdAt: new Date(NOW - 10 * 86400e3),
   ...over,
@@ -191,6 +192,24 @@ describe('SheriffService — act', () => {
     prisma.moderationCase.findUnique.mockResolvedValue(modCase());
     jur.routeCase.mockResolvedValue(routed({ snapshot: { ...routed().snapshot, node: null } }));
     await expect(s.act('sheriff-1', 'case-1', { kind: 'NOTE' })).rejects.toThrow(/no resolvable jurisdiction/);
+  });
+
+  it('caretakers cannot issue account restrictions but keep non-permanent tools', async () => {
+    const { s, prisma, jur, mod } = svc();
+    prisma.moderationCase.findUnique.mockResolvedValue(modCase());
+    jur.routeCase.mockResolvedValue(routed({ primary: commission({ isCaretaker: true }) }));
+    await expect(
+      s.act('sheriff-1', 'case-1', { kind: 'ACCOUNT_RESTRICTION', restrictionKind: 'ALL_WRITE' }),
+    ).rejects.toThrow(/caretaker/i);
+    // Non-permanent actions remain available to caretaker commissions.
+    prisma.intelReport.findUnique.mockResolvedValue({ authorId: 'author-1' });
+    prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+    prisma.userProfile.findUnique.mockResolvedValue({ residencyLevel: 'RESIDENT' });
+    prisma.sheriffAction.create.mockResolvedValue({ id: 'sa-1' });
+    await s.act('sheriff-1', 'case-1', { kind: 'VISIBILITY_RESTRICTION' });
+    expect(mod.takeAction).toHaveBeenCalledWith(
+      'sheriff-1', 'case-1', expect.objectContaining({ kind: 'VISIBILITY_RESTRICTION' }), expect.anything(),
+    );
   });
 });
 

@@ -13,6 +13,7 @@ const commission = (over: Partial<SheriffCommission> = {}): SheriffCommission =>
   appointedById: 'admin-1', revokedById: null, revokedAt: null, revokeReason: null,
   suspendedById: null, suspendedAt: null, suspendReason: null,
   resignedAt: null, resignReason: null, isCaretaker: false,
+  commissionRef: null, certificationRef: null,
   caretakerJustification: null, followUpElectionId: null,
   createdAt: new Date(NOW - 86400e3),
   ...over,
@@ -33,6 +34,7 @@ const electionsMock = () => ({
     level: n.level, countryId: n.countryId,
     adminAreaId: n.adminAreaId ?? null, localityId: n.localityId ?? null,
   })),
+  finishCommissionEnd: jest.fn().mockResolvedValue({ pendingCaseIds: ['case-9'] }),
 });
 const dispMock = () => ({ notify: jest.fn().mockResolvedValue(null) });
 
@@ -54,7 +56,7 @@ const caretakerInput = (over = {}) => ({
 
 describe('CommissionsService — resign', () => {
   it('marks RESIGNED with timestamp + reason, audits, notifies electoral', async () => {
-    const { s, prisma, disp } = svc();
+    const { s, prisma, elections: svc_elections } = svc();
     prisma.sheriffCommission.findUnique.mockResolvedValue(commission());
     prisma.sheriffCommission.update.mockResolvedValue(commission({ status: 'RESIGNED' }));
 
@@ -65,9 +67,12 @@ describe('CommissionsService — resign', () => {
     expect(data.resignedAt).toBeInstanceOf(Date);
     expect(data.resignReason).toBe('moving away');
     expect(prisma.auditLog.create.mock.calls[0][0].data.action).toBe('governance.commission_resigned');
-    // Succession signal → every electoral-tier admin
-    expect(disp.notify).toHaveBeenCalledTimes(2);
-    expect(disp.notify.mock.calls[0][0].title).toMatch(/successor/i);
+    // The end ritual runs — pending cases + succession are ElectionsService's job.
+    const end = (svc_elections.finishCommissionEnd as jest.Mock).mock.calls[0];
+    expect(end[0]).toBe('u-sheriff');
+    expect(end[2]).toBe('RESIGNED');
+    expect(end[3]).toEqual({ reason: 'moving away' });
+    expect(out.pendingCaseIds).toEqual(['case-9']);
     expect(out.succession).toBe('electoral_notified');
   });
 

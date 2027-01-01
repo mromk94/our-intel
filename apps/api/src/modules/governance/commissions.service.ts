@@ -2,6 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException,
   Injectable, NotFoundException,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import type { JurisdictionLevel, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PLATFORM } from '../../common/auth/staff-roles';
@@ -68,13 +69,12 @@ export class CommissionsService {
         },
       },
     });
-    // Succession — electoral administration is told a seat is vacant.
-    await this.notifyElectoral(
-      'Sheriff seat vacant — successor needed',
-      `The sheriff for this ${commission.level.toLowerCase().replace('_', ' ')} node resigned${reason ? `: ${reason}` : '.'} A successor election should be scheduled.`,
-      `gov:resigned:${commissionId}`,
+    // The end ritual — holder notified, open cases handed back, and the
+    // succession workflow fires when the node has no successor lined up.
+    const { pendingCaseIds } = await this.elections.finishCommissionEnd(
+      userId, commission, 'RESIGNED', { reason },
     );
-    return { commission: updated, succession: 'electoral_notified' };
+    return { commission: updated, pendingCaseIds, succession: 'electoral_notified' };
   }
 
   /**
@@ -126,6 +126,7 @@ export class CommissionsService {
         appointedById: actor.id,
         isCaretaker: true,
         caretakerJustification: input.justification.trim(),
+        commissionRef: `OI-C-${randomBytes(4).toString('hex').toUpperCase()}`,
       },
     });
     await this.prisma.auditLog.create({
@@ -147,21 +148,6 @@ export class CommissionsService {
       dedupeKey: `gov:caretaker:${commission.id}`,
     });
     return { commission, requiresFollowUpElection: true, termDays };
-  }
-
-  /** Notify every ACTIVE electoral-tier admin — the succession signal. */
-  private async notifyElectoral(title: string, body: string, dedupeKey: string) {
-    const admins = await this.prisma.user.findMany({
-      where: { role: { in: ['ELECTORAL_ADMIN', 'PLATFORM_ADMIN', 'SUPER_ADMIN'] }, status: 'ACTIVE' },
-      select: { id: true },
-      take: 20,
-    });
-    for (const a of admins) {
-      await this.dispatch.notify({
-        userId: a.id, kind: 'GOVERNANCE', title, body,
-        dedupeKey: `${dedupeKey}:${a.id}`,
-      });
-    }
   }
 
   private async configInt(key: string, fallback: number): Promise<number> {

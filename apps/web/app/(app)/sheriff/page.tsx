@@ -9,9 +9,10 @@ interface Mine {
   isSheriff: boolean;
   permissions: string[];
   commissions: {
-    id: string; level: string;
+    id: string; level: string; status: string; isCaretaker: boolean;
     countryId: string; adminAreaId: string | null; localityId: string | null;
     termStartAt: string; termEndsAt: string; electionId: string | null;
+    commissionRef: string | null; certificationRef: string | null;
   }[];
 }
 
@@ -21,7 +22,7 @@ interface QueueItem {
     status: string; priority: number; createdAt: string;
     reporter?: { handle: string } | null;
   };
-  commission: { id: string; level: string };
+  commission: { id: string; level: string; isCaretaker: boolean };
   primaryCommissionId: string | null;
   conflict: boolean;
 }
@@ -135,6 +136,10 @@ export default function SheriffConsolePage() {
             {mine.commissions.map((c) => (
               <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="oi-badge">{c.level}</span>
+                {c.isCaretaker ? (
+                  <span className="oi-badge" style={{ color: 'var(--oi-warn, #d9a441)', borderColor: 'currentColor' }}>caretaker</span>
+                ) : null}
+                {c.commissionRef ? <span className="oi-meta" style={{ fontFamily: 'monospace' }}>{c.commissionRef}</span> : null}
                 <span className="oi-meta">term {fmtD(c.termStartAt)} → {fmtD(c.termEndsAt)}</span>
                 <Button size="sm" variant="ghost" style={{ marginLeft: 'auto' }} onClick={() => { setResign(c); setResignReason(''); }}>
                   Resign
@@ -218,7 +223,8 @@ export default function SheriffConsolePage() {
           <Select
             value={form.kind}
             onChange={(e) => setForm({ ...form, kind: e.target.value })}
-            options={KINDS.map((k) => ({ value: k.value, label: k.label }))}
+            options={(actOn?.commission.isCaretaker ? KINDS.filter((k) => k.value !== 'ACCOUNT_RESTRICTION') : KINDS)
+              .map((k) => ({ value: k.value, label: k.label }))}
           />
           <textarea
             className="oi-input" placeholder="Reason — shown in the public ledger"
@@ -228,6 +234,7 @@ export default function SheriffConsolePage() {
           <p className="oi-meta">
             Your commission, jurisdiction, and the action are permanently recorded and
             can be reversed by oversight. Staff and fellow sheriffs are beyond your reach.
+            {actOn?.commission.isCaretaker ? ' Caretaker commissions cannot issue account restrictions.' : ''}
           </p>
         </div>
       </Modal>
