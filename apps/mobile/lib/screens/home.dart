@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../app/api.dart';
 import '../app/net.dart';
 import '../app/offline.dart';
+import '../app/perf.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -436,6 +437,8 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
       onRefresh: _load,
       child: ListView.separated(
         controller: _scroll,
+        // Lite devices keep a tight cache window — bounded offscreen work.
+        cacheExtent: PerfMonitor.instance.isLite ? 400 : null,
         padding: const EdgeInsets.all(AppSpacing.s5),
         itemCount: _items.length + extraRows,
         separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.s4),
@@ -498,6 +501,8 @@ class _FeedViewState extends State<_FeedView> with AutomaticKeepAliveClientMixin
                   child: Image.network(
                     (media.first['thumbnailUrl'] ?? media.first['url']) as String,
                     height: 180, fit: BoxFit.cover,
+                    // Lite profiles decode small — bounded image memory.
+                    cacheWidth: PerfMonitor.instance.imageCacheWidth,
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),

@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../app/api.dart';
 import '../app/net.dart';
+import '../app/perf.dart';
 import '../app/router.dart';
 import '../design_system/components.dart';
 import '../design_system/tokens.dart';
@@ -111,10 +112,10 @@ class _ClipsScreenState extends State<ClipsScreen> {
     if (_items.isNotEmpty) _ensureController(_index);
   }
 
-  /// Under constrained connections video waits for an explicit tap —
-  /// [force] is set by that tap.
+  /// Under constrained connections or lite devices, video waits for an
+  /// explicit tap — [force] is set by that tap.
   void _ensureController(int i, {bool force = false}) {
-    if (NetMonitor.instance.constrained && !force) return;
+    if ((NetMonitor.instance.constrained || PerfMonitor.instance.isLite) && !force) return;
     if (i < 0 || i >= _items.length || _controllers.containsKey(i)) return;
     final url = _streamUrl(_items[i]);
     if (url == null) return;

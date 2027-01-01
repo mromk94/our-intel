@@ -10,6 +10,7 @@ import type { CategoryKey } from '@our-intel/design-tokens';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint } from '../../../components/plain-ux';
 import { api } from '../../../lib/api';
+import { perf } from '../../../lib/perf';
 
 /**
  * Basemap: CARTO Dark Matter raster tiles for the dark intelligence theme.
@@ -105,11 +106,13 @@ export default function MapPage() {
   const liteRef = useRef(lite);
 
   useEffect(() => {
+    perf.install();
     const saved = typeof window !== 'undefined' && localStorage.getItem(LITE_KEY) === '1';
     const reduced = typeof window !== 'undefined'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setLite(saved || reduced);
-    liteRef.current = saved || reduced;
+    const initial = saved || reduced || perf.mapLite; // Lite profile forces lite map
+    setLite(initial);
+    liteRef.current = initial;
   }, []);
 
   const toggleLite = useCallback(() => {

@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app/api.dart';
+import '../app/perf.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/components.dart';
@@ -55,7 +56,10 @@ class _MapScreenState extends State<MapScreen> {
     super.initState();
     _loadCategories();
     SharedPreferences.getInstance().then((p) {
-      if (mounted) setState(() => _lite = p.getBool(_liteKey) ?? false);
+      if (mounted) {
+        setState(() =>
+            _lite = (p.getBool(_liteKey) ?? false) || PerfMonitor.instance.mapLite);
+      }
     });
   }
 

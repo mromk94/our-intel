@@ -1,6 +1,6 @@
 import { ScreenStub } from '../../../components/screen-stub';
 import { TourRestartLink } from '../../../components/plain-ux';
-import { DataSaverRow } from '../../../components/data-saver';
+import { DataSaverRow, PerfModeCard } from '../../../components/data-saver';
 
 /** Settings hub — account, privacy, notifications, blocked accounts. */
 export default function SettingsPage() {
@@ -16,6 +16,7 @@ export default function SettingsPage() {
     <ScreenStub title="Settings" purpose="Account, privacy and notification controls.">
       <div className="oi-stack">
         <DataSaverRow />
+        <PerfModeCard />
         {items.map(([name, meta]) => (
           <div
             key={name}

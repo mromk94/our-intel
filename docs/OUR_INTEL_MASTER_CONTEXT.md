@@ -1171,3 +1171,41 @@ same draft/media pipeline, friendlier surface.
   clean, dev restarted post-build, screenshot after/data-saver.png.
   Simulated-condition testing: `net.simulate('poor'|'offline'|null)` in
   the web console; Chrome DevTools throttling for end-to-end.
+
+## OUR INTEL 2.0 — PROMPT 10: Low-End Device Optimization (Adaptive Perf Profiles)
+
+- **Web `lib/perf.ts`** — DeviceCaps (deviceMemory GB, cores, dpr+raster
+  px, GPU renderer via WEBGL_debug_renderer_info probe, hwAccel probe,
+  platform, storage estimate, prefers-reduced-motion — never brand).
+  Scored classify: RAM≤2→+3/≤4→+1, cores≤4→+2/≤6→+1, no-hwaccel→+4,
+  weak-GPU regex→+3, >4MP raster on weak GPU→+1, reduced-motion→+2;
+  ≥4 lite / ≥2 balanced / else full. Mode persisted `oi-perf-mode`
+  (auto default), `data-perf` + `data-perf-mode` on <html>,
+  `perf.simulate()` QA hook, usePerf() via useSyncExternalStore.
+- **Web CSS** — `[data-perf='balanced']` halves glass blur radii;
+  `[data-perf='lite']` swaps `--oi-glass-bg-*` tints for the documented
+  `--oi-glass-solid-*` fallbacks, zeroes every `--oi-motion-*`/blur
+  token, flattens shadows, hard-kills residual backdrop-filter +
+  vignette/ambient layers — profile is a pure CSS switch.
+- **Web wiring** — PerfModeCard (Auto/High/Balanced/Lite + detected-caps
+  line + honest lite explanation) in settings; map auto-enters lite on
+  lite profile; feed treats lite as constrained (2 thumbs, no discovery).
+- **Mobile `lib/app/perf.dart`** — PerfMonitor: RAM from /proc/meminfo
+  (no plugin), cores from Platform.numberOfProcessors, raster px +
+  reduceMotion from PlatformDispatcher; same scoring; `oi_perf_mode`.
+- **Mobile wiring** — GlassConfig.blurAllowed now consults perf
+  (lite → never blurs; GlassPanel sigma × blurScale 1/0.55/0);
+  AmbientBackground skips its controller unless FULL; map `_lite`
+  auto-on; clips tap-to-play under lite; feed `cacheWidth` decode cap
+  (lite 480 / balanced 720) + tight `cacheExtent` 400; settings
+  SegmentedButton + detected-caps caption. PerfMonitor installs in
+  main() with WidgetsFlutterBinding.ensureInitialized.
+- **Degradation honesty** — every keeps information: no-GPU →
+  lite automatically; map fail → glass fallback panel; video →
+  tap-to-play; GPS/camera → manual paths (unchanged).
+- **Report** — docs/design/PERF-PROFILES.md: signals, scoring, profile
+  matrix, representative-device table (A03s/Redmi A2 → LITE … flagships
+  → FULL), verification recipe.
+- **Verified**: web tsc + next build (30 routes), flutter analyze,
+  headless screenshot verifies the chain live (detected "no hardware
+  GPU → lite" under --disable-gpu — correct classification).

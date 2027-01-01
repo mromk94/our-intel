@@ -12,6 +12,7 @@ import { api, getToken } from '../../lib/api';
 import { friendlyError } from '../../lib/plain';
 import { onEvent } from '../../lib/realtime';
 import { useNetwork } from '../../lib/net';
+import { usePerf } from '../../lib/perf';
 import { cacheSet, cacheGet, cacheAge, cacheKeys } from '../../lib/offline';
 
 interface FeedCard {
@@ -107,6 +108,9 @@ export default function HomePage() {
   const [scopeLabel, setScopeLabel] = useState('Global intelligence');
   const [staleAt, setStaleAt] = useState<number | null>(null);
   const netState = useNetwork();
+  const perfState = usePerf();
+  /** Constrained = weak link OR a lite device profile — same economizing. */
+  const constrained = netState.constrained || perfState.profile === 'lite';
   const loadingRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const segRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -136,7 +140,7 @@ export default function HomePage() {
   // Discovery strip — public trends + pulse geo drill-down (no auth needed).
   // Skipped entirely on constrained connections — it's nonessential.
   useEffect(() => {
-    if (netState.constrained) return;
+    if (constrained) return;
     void api.get<{ items: TrendItem[] }>('/v1/trends?windowHours=24')
       .then((r) => r.ok && r.data && setTrends(r.data.items ?? []));
     void api.get<{ children: PulseChild[] }>('/v1/pulse')
@@ -145,7 +149,7 @@ export default function HomePage() {
         if (r.ok) setAreas(kids.slice(0, 6));
         if (kids[0]?.name) setScopeLabel(`Global · ${kids.length} active regions`);
       });
-  }, [netState.constrained]);
+  }, [constrained]);
 
   const load = useCallback(async (seg: string, reset: boolean, cur?: string | null) => {
     if (loadingRef.current) return;
@@ -430,8 +434,8 @@ export default function HomePage() {
       <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }} data-tour="feed-cards">
         {items.map((c) => {
           const images = (c.media ?? []).filter((m) => m.kind === 'IMAGE');
-          // Constrained connections: fewer images, thumbnails only.
-          const cap = netState.constrained ? 2 : 4;
+          // Constrained connections / lite devices: fewer images, thumbnails only.
+          const cap = constrained ? 2 : 4;
           const gallery = images.length > 0 ? (
             <div className={`oi-intel-gallery oi-intel-gallery--${Math.min(images.length, cap)}`}>
               {images.slice(0, cap).map((m, i) => (

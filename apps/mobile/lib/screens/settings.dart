@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/net.dart';
+import '../app/perf.dart';
 import '../app/router.dart';
 import '../app/states.dart';
 import '../design_system/tokens.dart';
@@ -41,6 +42,61 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 value: net.dataSaver,
                 onChanged: (v) => net.setDataSaver(v),
+              );
+            },
+          ),
+          // Performance mode (Prompt 10) — Auto / High / Balanced / Lite.
+          ListenableBuilder(
+            listenable: PerfMonitor.instance,
+            builder: (context, _) {
+              final p = PerfMonitor.instance;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.s3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.speed, color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: AppSpacing.s4),
+                        const Text('Performance', style: AppTypography.titleCard),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 40, top: 4),
+                      child: Text(
+                        'Using ${p.profile.name}${p.mode == PerfMode.auto ? ' (auto)' : ''} · detected: ${p.caps.describe()}',
+                        style: AppTypography.caption.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 40, top: AppSpacing.s3),
+                      child: SegmentedButton<PerfMode>(
+                        segments: const [
+                          ButtonSegment(value: PerfMode.auto, label: Text('Auto')),
+                          ButtonSegment(value: PerfMode.full, label: Text('High')),
+                          ButtonSegment(value: PerfMode.balanced, label: Text('Balanced')),
+                          ButtonSegment(value: PerfMode.lite, label: Text('Lite')),
+                        ],
+                        selected: {p.mode},
+                        onSelectionChanged: (s) => p.setMode(s.first),
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                    if (p.profile == PerfProfile.lite)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 40, top: 4),
+                        child: Text(
+                          'Some effects are off — maps still work, just simpler. Switch back any time.',
+                          style: AppTypography.caption.copyWith(
+                              color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        ),
+                      ),
+                  ],
+                ),
               );
             },
           ),

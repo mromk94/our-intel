@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useNetwork } from '../lib/net';
+import { perf } from '../lib/perf';
 import { outboxList, installOutboxFlush } from '../lib/offline';
 
 /**
@@ -13,6 +14,9 @@ export function NetStatus() {
   const { quality, dataSaver } = useNetwork();
   const [pending, setPending] = useState(0);
   const [wasOffline, setWasOffline] = useState(false);
+
+  // Boot the device-capability assessment — sets <html data-perf>.
+  useEffect(() => { perf.install(); }, []);
 
   useEffect(() => {
     installOutboxFlush(() => setPending(outboxList().filter((i) => i.status !== 'published').length));

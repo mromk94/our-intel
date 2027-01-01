@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'app/api.dart';
 import 'app/net.dart';
 import 'app/offline.dart';
+import 'app/perf.dart';
 import 'app/router.dart';
 import 'design_system/theme.dart';
 
@@ -19,8 +20,10 @@ const String kApiBaseUrl = String.fromEnvironment(
 );
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   AuthState.instance.load();
   NetMonitor.instance.install();
+  PerfMonitor.instance.install(); // device capability → perf profile
   installOutboxFlush(); // queued reports recover on launch + reconnect
   runApp(const OurIntelApp());
 }

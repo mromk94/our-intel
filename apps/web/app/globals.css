@@ -1007,3 +1007,79 @@ body {
   transition: transform var(--oi-motion-micro) var(--oi-ease-emphasized);
 }
 .oi-saver__switch[aria-checked='true']::after { transform: translateX(18px); }
+
+/* ---- Prompt 10: adaptive performance profiles ------------------------ */
+/* Set by lib/perf.ts on <html data-perf="full|balanced|lite">.           */
+
+/* BALANCED — halve blur radii, soften shadows, slightly shorter motion. */
+[data-perf='balanced'] {
+  --oi-glass-blur-primary: 8px;
+  --oi-glass-blur-secondary: 5px;
+  --oi-glass-blur-floating: 10px;
+  --oi-glass-blur-ambient: 0px;
+  --oi-motion-stagger-step: 12ms;
+  --oi-motion-live-pulse: 2400ms;
+  --oi-motion-live-ring: 2600ms;
+}
+
+/* LITE — solid surfaces (reuse the documented solid fallbacks), no blur,
+   near-instant motion, flat shadows, no decorative layers. */
+[data-perf='lite'] {
+  --oi-glass-bg-primary: var(--oi-glass-solid-primary);
+  --oi-glass-bg-secondary: var(--oi-glass-solid-secondary);
+  --oi-glass-bg-floating: var(--oi-glass-solid-floating);
+  --oi-glass-blur-primary: 0px;
+  --oi-glass-blur-secondary: 0px;
+  --oi-glass-blur-floating: 0px;
+  --oi-glass-blur-ambient: 0px;
+  --oi-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --oi-shadow-2: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --oi-shadow-3: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --oi-shadow-4: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --oi-dur-instant: 1ms;
+  --oi-dur-fast: 1ms;
+  --oi-dur-normal: 1ms;
+  --oi-dur-slow: 1ms;
+  --oi-dur-slower: 1ms;
+  --oi-motion-button-press: 1ms;
+  --oi-motion-card-press: 1ms;
+  --oi-motion-nav-transition: 1ms;
+  --oi-motion-nav-indicator: 1ms;
+  --oi-motion-screen-enter: 1ms;
+  --oi-motion-card-enter: 1ms;
+  --oi-motion-stagger-step: 1ms;
+  --oi-motion-fab-present: 1ms;
+  --oi-motion-sheet-present: 1ms;
+  --oi-motion-modal-present: 1ms;
+  --oi-motion-success-pop: 1ms;
+  --oi-motion-error-nudge: 1ms;
+  --oi-motion-live-pulse: 0ms;
+  --oi-motion-live-ring: 0ms;
+  --oi-motion-feed-refresh: 1ms;
+  --oi-motion-media-fade: 1ms;
+  --oi-motion-skeleton-shimmer: 0ms;
+}
+/* Hard guarantees beyond the token layer: no residual backdrop filter,
+   no decorative ambient/vignette layers, no infinite pulses. */
+[data-perf='lite'] *,
+[data-perf='lite'] *::before,
+[data-perf='lite'] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+[data-perf='lite'] .map-vignette,
+[data-perf='lite'] .oi-ambient,
+[data-perf='lite'] .composer-done__ring { display: none !important; }
+
+/* Performance mode picker (settings) */
+.oi-perfmodes { display: flex; gap: 8px; flex-wrap: wrap; }
+.oi-perfmode {
+  padding: 8px 14px; border-radius: var(--oi-radius-pill);
+  border: 1px solid var(--oi-border-subtle); cursor: pointer;
+  background: var(--oi-glass-bg-secondary); color: var(--oi-text-secondary);
+  font-size: 12.5px; font-weight: 600;
+}
+.oi-perfmode--on {
+  border-color: var(--oi-accent-primary); color: var(--oi-accent-primary);
+  background: rgba(57, 167, 255, 0.12);
+}

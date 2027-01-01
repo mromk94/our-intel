@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
+import '../app/perf.dart';
 import 'tokens.dart';
 
 /// Atmospheric Intelligence — glass surface + ambient background layer.
@@ -20,7 +21,7 @@ class GlassConfig extends InheritedWidget {
   static bool blurAllowed(BuildContext context) {
     final cfg = context.dependOnInheritedWidgetOfExactType<GlassConfig>();
     final disabled = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    return (cfg?.blurEnabled ?? true) && !disabled;
+    return (cfg?.blurEnabled ?? true) && !disabled && PerfMonitor.instance.blurAllowed;
   }
 
   @override
@@ -108,7 +109,10 @@ class GlassPanel extends StatelessWidget {
       borderRadius: r,
       child: blur
           ? BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: _blur, sigmaY: _blur),
+              filter: ImageFilter.blur(
+                sigmaX: _blur * PerfMonitor.instance.blurScale,
+                sigmaY: _blur * PerfMonitor.instance.blurScale,
+              ),
               child: panel,
             )
           : panel,
@@ -143,7 +147,7 @@ class _AmbientBackgroundState extends State<AmbientBackground>
     super.initState();
     final reduce = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
         .reduceMotion;
-    if (widget.animate && !reduce) {
+    if (widget.animate && !reduce && PerfMonitor.instance.ambientAnimate) {
       _ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 40))
         ..repeat(reverse: true);
     }
