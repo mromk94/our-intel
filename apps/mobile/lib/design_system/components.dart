@@ -344,7 +344,16 @@ class IntelCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
+        side: BorderSide(
+          color: (dark ? const Color(0xFF94BEE9) : const Color(0xFF0B1220))
+              .withValues(alpha: dark ? 0.14 : 0.08),
+        ),
+      ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),

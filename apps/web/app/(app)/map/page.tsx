@@ -275,10 +275,9 @@ export default function MapPage() {
       <div style={{ position: 'relative' }}>
         <div ref={mapRef} style={{ height: '62vh', minHeight: 420, borderRadius: 'var(--oi-radius-md)', overflow: 'hidden' }} />
         {hotspots.length > 0 && (
-          <div style={{
+          <div className="oi-glass oi-glass--floating" style={{
             position: 'absolute', top: 12, left: 12, zIndex: 5, maxWidth: 280,
-            background: 'var(--oi-bg-secondary)', borderRadius: 'var(--oi-radius-md)',
-            padding: 'var(--oi-space-3)', boxShadow: 'var(--oi-elevation-2, 0 4px 16px rgba(0,0,0,.3))',
+            borderRadius: 'var(--oi-radius-md)', padding: 'var(--oi-space-3)',
           }}>
             <div className="oi-caption" style={{ fontWeight: 700, marginBottom: 6 }}>
               Hotspots <span title="Report volume — not confirmed severity" style={{ opacity: .7 }}>ⓘ volume</span>

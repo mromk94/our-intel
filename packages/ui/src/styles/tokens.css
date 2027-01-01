@@ -67,6 +67,35 @@
   --oi-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.32);
   --oi-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.36);
   --oi-shadow-3: 0 12px 40px rgba(0, 0, 0, 0.48);
+  --oi-shadow-4: 0 24px 64px rgba(0, 0, 0, 0.56);
+
+  /* ── Atmospheric Intelligence — glass surfaces (dark) ─────────── */
+  /* Solid fallbacks (used when backdrop-filter is unsupported or
+     reduced-transparency is requested). */
+  --oi-glass-solid-primary: rgba(17, 24, 36, 0.98);
+  --oi-glass-solid-secondary: rgba(24, 35, 51, 0.98);
+  --oi-glass-solid-floating: rgba(24, 35, 51, 0.99);
+  /* Translucent tints — applied over the ambient background. */
+  --oi-glass-bg-primary: rgba(17, 24, 36, 0.72);
+  --oi-glass-bg-secondary: rgba(24, 35, 51, 0.55);
+  --oi-glass-bg-floating: rgba(24, 35, 51, 0.82);
+  --oi-glass-bg-ambient: rgba(9, 13, 20, 0.4);
+  /* Blur radii per variant. */
+  --oi-glass-blur-primary: 18px;
+  --oi-glass-blur-secondary: 10px;
+  --oi-glass-blur-floating: 24px;
+  --oi-glass-blur-ambient: 2px;
+  /* Delicate border illumination — light edge on translucent surfaces. */
+  --oi-glass-border: rgba(148, 190, 233, 0.14);
+  --oi-glass-edge: inset 0 1px 0 rgba(244, 247, 251, 0.06);
+  --oi-glass-edge-strong: inset 0 1px 0 rgba(244, 247, 251, 0.1);
+
+  /* ── Ambient atmosphere ───────────────────────────────────────── */
+  --oi-ambient-hue-primary: rgba(57, 167, 255, 0.16);
+  --oi-ambient-hue-secondary: rgba(84, 214, 200, 0.1);
+  --oi-ambient-hue-violet: rgba(142, 123, 255, 0.1);
+  --oi-ambient-hue-warm: rgba(244, 184, 74, 0.05);
+  --oi-ambient-fade: linear-gradient(180deg, rgba(9, 13, 20, 0) 0%, rgba(9, 13, 20, 0.55) 100%);
 }
 
 [data-oi-theme='light'] {
@@ -133,6 +162,29 @@
   --oi-shadow-1: 0 1px 2px rgba(15, 23, 36, 0.06);
   --oi-shadow-2: 0 4px 16px rgba(15, 23, 36, 0.1);
   --oi-shadow-3: 0 12px 40px rgba(15, 23, 36, 0.16);
+  --oi-shadow-4: 0 24px 64px rgba(15, 23, 36, 0.22);
+
+  /* ── Atmospheric Intelligence — glass surfaces (light) ────────── */
+  --oi-glass-solid-primary: rgba(255, 255, 255, 0.98);
+  --oi-glass-solid-secondary: rgba(255, 255, 255, 0.98);
+  --oi-glass-solid-floating: rgba(255, 255, 255, 0.99);
+  --oi-glass-bg-primary: rgba(255, 255, 255, 0.72);
+  --oi-glass-bg-secondary: rgba(255, 255, 255, 0.58);
+  --oi-glass-bg-floating: rgba(255, 255, 255, 0.85);
+  --oi-glass-bg-ambient: rgba(244, 247, 251, 0.4);
+  --oi-glass-blur-primary: 18px;
+  --oi-glass-blur-secondary: 10px;
+  --oi-glass-blur-floating: 24px;
+  --oi-glass-blur-ambient: 2px;
+  --oi-glass-border: rgba(11, 18, 32, 0.08);
+  --oi-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --oi-glass-edge-strong: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  --oi-ambient-hue-primary: rgba(11, 116, 209, 0.1);
+  --oi-ambient-hue-secondary: rgba(14, 140, 127, 0.08);
+  --oi-ambient-hue-violet: rgba(108, 92, 231, 0.08);
+  --oi-ambient-hue-warm: rgba(180, 123, 18, 0.05);
+  --oi-ambient-fade: linear-gradient(180deg, rgba(244, 247, 251, 0) 0%, rgba(244, 247, 251, 0.6) 100%);
 }
 
 :root {

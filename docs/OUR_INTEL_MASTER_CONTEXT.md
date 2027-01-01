@@ -797,3 +797,41 @@ same anonymized retrieval core (`pro/data.service.ts`).
 - Tests 170/170 (15 pro specs). API tsc+eslint, web next build (/pro
   routes), flutter analyze clean. Deferred: plan-level quota enforcement,
   Stripe wiring, mobile Pro screens.
+
+## OUR INTEL 2.0 — PROMPT 01: Atmospheric Intelligence Design (commit pending)
+
+Complete visual transformation — layered glass surfaces over a living
+ambient atmosphere, inside the established palette. No business logic,
+API contracts or navigation architecture touched.
+
+- **Tokens**: `glass` + `ambient` groups added to tokens.json; CSS vars
+  `--oi-glass-{bg,solid,blur,border,edge}-*` + `--oi-ambient-*` in
+  tokens.css (dark + light); `glass`/`ambient` exports in index.ts.
+- **Glass system** (ui.css): `.oi-glass--primary/secondary/floating/
+  ambient` — 18/10/24/2px blur, translucent fills, delicate border
+  illumination (rgba(148,190,233,.14)), inset top-edge light.
+  Progressive enhancement ONLY: solid fallback default, translucency
+  inside @supports(backdrop-filter), hard solid under
+  prefers-reduced-transparency.
+- **Ambient layer**: `.oi-ambient` fixed under everything — 3 radial
+  light fields (cyan/violet/teal at 10–16% alpha) + horizon fade;
+  36/44/52s transform-only drift; frozen under prefers-reduced-motion.
+- **Cards**: edge-light + shadow-1, interactive hover = -1px lift +
+  shadow-2 + stronger border. New --oi-shadow-4.
+- **Shells**: glass left rail + glass bottom nav (web); ambient +
+  blurred AppBar + glass BottomAppBar (mobile, extendBody+BackdropFilter).
+- **Screens**: sticky glass page-head via ScreenStub (all screens);
+  auth = floating glass card + brand over full ambient; map hotspot
+  panel floating glass; clips action rail/comments/FAB; live cards +
+  chat rail + pins; AI chat bubbles/input bar/cites; pro cards/stats/
+  key-reveal; profile edit sheet floating glass.
+- **Mobile**: lib/design_system/glass.dart — GlassPanel (4 variants,
+  GlassConfig blur kill-switch + reduce-motion honor), AmbientBackground
+  (controller never starts when reduceMotion). ScreenScaffold body
+  ambient — every screen inherits.
+- Accent CTAs → 135° gradient + colored ambient glow (sparingly).
+- Docs: docs/design/ATMOSPHERIC-INTELLIGENCE.md; before/after shots in
+  docs/design/{before,after}.
+- Verified: next build 28 routes clean, web tsc clean, flutter analyze
+  clean. Caveat: headless screenshots can't do backdrop-blur/WebGL —
+  glass translucency + map tiles verify in a real browser.

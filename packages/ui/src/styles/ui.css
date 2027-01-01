@@ -649,3 +649,186 @@
 .oi-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .oi-grid { display: grid; gap: 12px; }
 .oi-grid--2 { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+
+/* ==========================================================================
+   ATMOSPHERIC INTELLIGENCE — glass surfaces, ambient backgrounds, depth
+   Progressive enhancement: solid elevated fallback first; backdrop blur only
+   when supported AND transparency is welcome.
+   ========================================================================== */
+
+/* ── Glass variants — base = high-contrast solid fallback ──────────────── */
+.oi-glass {
+  border: 1px solid var(--oi-glass-border);
+  border-radius: var(--oi-radius-lg);
+  box-shadow: var(--oi-glass-edge);
+}
+.oi-glass--primary  { background: var(--oi-glass-solid-primary); }
+.oi-glass--secondary { background: var(--oi-glass-solid-secondary); }
+.oi-glass--floating {
+  background: var(--oi-glass-solid-floating);
+  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-3);
+}
+.oi-glass--ambient  { background: var(--oi-bg-secondary); }
+
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-glass--primary {
+    background: var(--oi-glass-bg-primary);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+    backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+  }
+  .oi-glass--secondary {
+    background: var(--oi-glass-bg-secondary);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-secondary)) saturate(1.2);
+    backdrop-filter: blur(var(--oi-glass-blur-secondary)) saturate(1.2);
+  }
+  .oi-glass--floating {
+    background: var(--oi-glass-bg-floating);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+    backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+  }
+  .oi-glass--ambient {
+    background: var(--oi-glass-bg-ambient);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-ambient));
+    backdrop-filter: blur(var(--oi-glass-blur-ambient));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .oi-glass--primary   { background: var(--oi-glass-solid-primary);   backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .oi-glass--secondary { background: var(--oi-glass-solid-secondary); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .oi-glass--floating  { background: var(--oi-glass-solid-floating);  backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .oi-glass--ambient   { background: var(--oi-bg-secondary);          backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ── Ambient background layer ────────────────────────────────────────────
+   Fixed, pointer-events-none atmosphere behind the app shell. Two drifting
+   light fields (cyan + violet) plus a horizon fade. Contrast stays intact —
+   the layer sits under all content and stays out of dense-text regions. */
+.oi-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(18, 38, 60, 0.5), transparent 60%),
+    var(--oi-bg-primary);
+}
+.oi-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  will-change: transform;
+}
+.oi-orb--a {
+  width: 52vmax; height: 52vmax;
+  top: -28vmax; left: -14vmax;
+  background: radial-gradient(circle at 40% 40%, var(--oi-ambient-hue-primary), transparent 65%);
+  animation: oi-drift-a 36s ease-in-out infinite alternate;
+}
+.oi-orb--b {
+  width: 44vmax; height: 44vmax;
+  bottom: -24vmax; right: -16vmax;
+  background: radial-gradient(circle at 60% 60%, var(--oi-ambient-hue-violet), transparent 65%);
+  animation: oi-drift-b 44s ease-in-out infinite alternate;
+}
+.oi-orb--c {
+  width: 34vmax; height: 34vmax;
+  top: 30%; left: 55%;
+  background: radial-gradient(circle at 50% 50%, var(--oi-ambient-hue-secondary), transparent 62%);
+  animation: oi-drift-c 52s ease-in-out infinite alternate;
+}
+.oi-ambient__fade {
+  position: absolute;
+  inset: 0;
+  background: var(--oi-ambient-fade);
+}
+@keyframes oi-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to   { transform: translate3d(6vmax, 4vmax, 0) scale(1.08); }
+}
+@keyframes oi-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.05); }
+  to   { transform: translate3d(-5vmax, -4vmax, 0) scale(1); }
+}
+@keyframes oi-drift-c {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-6vmax, 5vmax, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oi-orb { animation: none !important; }
+}
+
+/* ── Depth-aware card upgrade ──────────────────────────────────────────── */
+.oi-card {
+  position: relative;
+  box-shadow: var(--oi-glass-edge), var(--oi-shadow-1);
+  transition:
+    border-color var(--oi-dur-fast) var(--oi-ease-standard),
+    box-shadow var(--oi-dur-normal) var(--oi-ease-standard),
+    transform var(--oi-dur-normal) var(--oi-ease-decelerate);
+}
+.oi-card--interactive:hover {
+  border-color: var(--oi-border-strong);
+  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-2);
+  transform: translateY(-1px);
+}
+
+/* ── Glass navigation surfaces ─────────────────────────────────────────── */
+.oi-topnav,
+.oi-bottomnav {
+  background: var(--oi-glass-solid-primary);
+  border-color: var(--oi-glass-border);
+  box-shadow: var(--oi-glass-edge);
+}
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-topnav,
+  .oi-bottomnav {
+    background: var(--oi-glass-bg-primary);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+    backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oi-topnav, .oi-bottomnav { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ── Floating glass: sheets, modals, toasts ────────────────────────────── */
+.oi-sheet,
+.oi-modal,
+.oi-toast {
+  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-3);
+}
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-sheet,
+  .oi-modal,
+  .oi-toast {
+    background: var(--oi-glass-bg-floating);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+    backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oi-sheet, .oi-modal, .oi-toast { background: var(--oi-glass-solid-floating); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ── Page header — floating contextual title band ──────────────────────── */
+.oi-page-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--oi-z-sticky);
+  margin: calc(var(--oi-page-gutter) * -1) calc(var(--oi-page-gutter) * -1) 0;
+  padding: 14px var(--oi-page-gutter) 12px;
+  background: var(--oi-glass-solid-primary);
+  border-bottom: 1px solid var(--oi-glass-border);
+}
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-page-head {
+    background: var(--oi-glass-bg-primary);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+    backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .oi-page-head { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}

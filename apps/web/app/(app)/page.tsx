@@ -207,7 +207,7 @@ export default function HomePage() {
         />
       )}
 
-      <div className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
+      <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
         {items.map((c) => (
           <div key={c.id}>
             <IntelCard

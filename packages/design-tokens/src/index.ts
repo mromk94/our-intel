@@ -99,3 +99,5 @@ export const typography = tokens.typography;
 export const elevation = tokens.elevation;
 export const breakpoints = tokens.breakpoints;
 export const zIndex = tokens.zIndex;
+export const glass = tokens.glass;
+export const ambient = tokens.ambient;

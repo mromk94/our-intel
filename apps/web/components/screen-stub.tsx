@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 
 /**
- * Screen stub — every navigable route renders purpose + content now;
- * data surfaces arrive in their feature prompts. `purpose` documents the
- * screen's job in the information architecture.
+ * Screen scaffold — shared page frame for every navigable route.
+ * Atmospheric Intelligence: the title band floats as a primary-glass
+ * sticky header over the ambient background; content lives beneath.
  */
 export function ScreenStub({
   title,
@@ -21,10 +21,13 @@ export function ScreenStub({
       style={{
         maxWidth: 'var(--oi-container-md)',
         margin: '0 auto',
-        padding: 'var(--oi-space-8) var(--oi-page-gutter)',
+        padding: '0 var(--oi-page-gutter) var(--oi-space-8)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+      <div
+        className="oi-page-head"
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}
+      >
         <div>
           <h1 className="oi-title">{title}</h1>
           <p className="oi-meta" style={{ marginTop: 4 }}>

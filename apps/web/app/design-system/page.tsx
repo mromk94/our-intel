@@ -100,6 +100,33 @@ export default function DesignSystemPage() {
         }
       />
 
+      <Section title="Glass surfaces — Atmospheric Intelligence">
+        <div className="oi-grid oi-grid--2">
+          {(
+            [
+              ['primary', 'Primary glass — navigation, sticky headers, major overlays'],
+              ['secondary', 'Secondary glass — cards, contextual controls'],
+              ['floating', 'Floating glass — popovers, sheets, quick actions'],
+              ['ambient', 'Ambient glass — large atmospheric background surfaces'],
+            ] as const
+          ).map(([variant, label]) => (
+            <div
+              key={variant}
+              className={`oi-glass oi-glass--${variant}`}
+              style={{ padding: 'var(--oi-space-5)' }}
+            >
+              <p className="oi-card-title">{variant}</p>
+              <p className="oi-caption" style={{ marginTop: 4 }}>{label}</p>
+            </div>
+          ))}
+        </div>
+        <p className="oi-caption" style={{ marginTop: 8 }}>
+          Translucent + backdrop-blur when supported; high-contrast solid fallback
+          otherwise and under prefers-reduced-transparency. Ambient orbs respect
+          prefers-reduced-motion.
+        </p>
+      </Section>
+
       <Section title="Typography">
         <h1 className="oi-display">Display — The world, reported by the people living in it.</h1>
         <h2 className="oi-title">Screen title — Lagos election watch</h2>

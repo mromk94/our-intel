@@ -39,27 +39,52 @@ export function WebShell({ children }: { children: React.ReactNode }) {
       <style>{`
         .oi-web-shell { display: flex; min-height: 100vh; }
         .oi-web-rail {
-          width: 240px; flex: none; padding: 20px 12px;
-          border-right: 1px solid var(--oi-border-subtle);
-          display: flex; flex-direction: column; gap: 4px;
+          width: 248px; flex: none; padding: 20px 12px;
+          display: flex; flex-direction: column; gap: 3px;
           position: sticky; top: 0; height: 100vh;
+          background: var(--oi-glass-solid-primary);
+          border-right: 1px solid var(--oi-glass-border);
+          box-shadow: var(--oi-glass-edge);
+        }
+        @supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+          .oi-web-rail {
+            background: var(--oi-glass-bg-primary);
+            -webkit-backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+            backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
+          }
+        }
+        @media (prefers-reduced-transparency: reduce) {
+          .oi-web-rail { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
         }
         .oi-web-rail a {
           display: flex; align-items: center; gap: 12px;
           padding: 10px 12px; border-radius: var(--oi-radius-md);
           color: var(--oi-text-secondary); text-decoration: none;
           font-size: 14px; font-weight: 500;
-          transition: background var(--oi-dur-fast) var(--oi-ease-standard);
+          transition:
+            background var(--oi-dur-fast) var(--oi-ease-standard),
+            color var(--oi-dur-fast) var(--oi-ease-standard);
         }
-        .oi-web-rail a:hover { background: var(--oi-bg-elevated); }
-        .oi-web-rail a.active { color: var(--oi-accent-primary); background: var(--oi-bg-accent-subtle); }
-        .oi-web-content { flex: 1; min-width: 0; padding-bottom: 80px; }
+        .oi-web-rail a:hover { background: var(--oi-bg-elevated); color: var(--oi-text-primary); }
+        .oi-web-rail a.active {
+          color: var(--oi-accent-primary);
+          background: var(--oi-bg-accent-subtle);
+          box-shadow: var(--oi-glass-edge);
+        }
+        .oi-web-content { flex: 1; min-width: 0; padding-bottom: 96px; }
         .oi-web-bottomnav { display: none; }
         @media (max-width: 1023px) {
           .oi-web-rail { display: none; }
-          .oi-web-bottomnav { display: block; }
+          .oi-web-bottomnav { display: block; position: fixed; inset: auto 0 0 0; z-index: var(--oi-z-nav); }
         }
       `}</style>
+
+      <div className="oi-ambient" aria-hidden="true">
+        <div className="oi-orb oi-orb--a" />
+        <div className="oi-orb oi-orb--b" />
+        <div className="oi-orb oi-orb--c" />
+        <div className="oi-ambient__fade" />
+      </div>
 
       <div className="oi-web-shell">
         <nav className="oi-web-rail" aria-label="Primary">

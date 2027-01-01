@@ -1,6 +1,9 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../design_system/glass.dart';
 import '../design_system/tokens.dart';
 import 'router.dart';
 
@@ -17,7 +20,9 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final index = navigationShell.currentIndex;
+    final blur = GlassConfig.blurAllowed(context);
     return Scaffold(
+      extendBody: blur,
       body: navigationShell,
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       floatingActionButton: FloatingActionButton(
@@ -29,8 +34,13 @@ class AppShell extends StatelessWidget {
         shape: const CircleBorder(),
         child: const Icon(Icons.add, size: 30),
       ),
-      bottomNavigationBar: BottomAppBar(
-        color: scheme.surface,
+      bottomNavigationBar: ClipRect(
+        child: BackdropFilter(
+          filter: blur ? ImageFilter.blur(sigmaX: 18, sigmaY: 18) : ImageFilter.blur(),
+          child: BottomAppBar(
+        color: blur
+            ? scheme.surface.withValues(alpha: 0.72)
+            : scheme.surface,
         height: 64,
         padding: EdgeInsets.zero,
         child: Row(
@@ -45,6 +55,8 @@ class AppShell extends StatelessWidget {
             _NavItem(icon: Icons.person_outline, activeIcon: Icons.person, label: 'Profile',
                 active: index == 3, onTap: () => _go(3)),
           ],
+        ),
+      ),
         ),
       ),
     );

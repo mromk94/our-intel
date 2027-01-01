@@ -142,7 +142,7 @@ export default function ProfilePage() {
       <Button variant="ghost" onClick={logout}>Sign out</Button>
 
       {editing && (
-        <div className="oi-card oi-stack" style={{ gap: 'var(--oi-space-3)', position: 'fixed', inset: 'auto 0 0 0', padding: 'var(--oi-space-5)', zIndex: 50 }}>
+        <div className="oi-glass oi-glass--floating oi-stack" style={{ gap: 'var(--oi-space-3)', position: 'fixed', inset: 'auto 0 0 0', padding: 'var(--oi-space-5)', zIndex: 50, borderRadius: 'var(--oi-radius-xl) var(--oi-radius-xl) 0 0' }}>
           <span className="oi-card-title">Edit profile</span>
           <input
             className="oi-input"

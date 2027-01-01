@@ -1,7 +1,10 @@
+import 'dart:ui';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../design_system/components.dart';
+import '../design_system/glass.dart';
 import '../design_system/tokens.dart';
 
 /// The four states every screen must render. `ready` splits into
@@ -52,7 +55,19 @@ class ScreenScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
+        backgroundColor: GlassConfig.blurAllowed(context)
+            ? scheme.surface.withValues(alpha: 0.72)
+            : scheme.surface,
+        flexibleSpace: GlassConfig.blurAllowed(context)
+            ? ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                  child: const SizedBox.expand(),
+                ),
+              )
+            : null,
         title: Text(title, style: AppTypography.titleSection),
         actions: [
           ...?actions,
@@ -67,7 +82,10 @@ class ScreenScaffold extends StatelessWidget {
             ),
         ],
       ),
-      body: Column(
+      body: Stack(
+        children: [
+          const AmbientBackground(),
+          Column(
         children: [
           if (offline)
             Container(
@@ -99,6 +117,8 @@ class ScreenScaffold extends StatelessWidget {
                 ),
               ScreenPhase.ready => empty ?? child,
             },
+          ),
+        ],
           ),
         ],
       ),
