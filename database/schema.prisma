@@ -523,6 +523,8 @@ model User {
   connectTasks            ConnectTask[]
   connectApprovals        ConnectApproval[]  @relation("connect_approval_user")
   connectApprovalsDecided ConnectApproval[]  @relation("connect_approval_decider")
+  connectAuthCodes        ConnectAuthCode[]  @relation("connect_authcode_user")
+  connectDeviceCodes      ConnectDeviceCode[] @relation("connect_devicecode_user")
 
   @@index([status])
   @@map("users")
@@ -3885,6 +3887,11 @@ model ConnectAgent {
   agentType   ConnectAgentType   @default(ASSISTANT) @map("agent_type")
   /// Public identifier — 'agt_' prefixed, unique, safe to log.
   clientId    String             @unique @map("client_id")
+  /// sha256 of the developer-issued client secret (oi_sk_…) — plaintext
+  /// shown once, never stored. Null = public client (PKCE-only).
+  clientSecretHash   String?     @map("client_secret_hash") @db.Char(64)
+  /// Exact-match allowlist for OAuth redirect targets — no wildcards.
+  redirectUris String[]
   developerId String             @map("developer_id") @db.Uuid
   status      ConnectAgentStatus @default(ACTIVE)
   /// Suspension/revocation bookkeeping.
@@ -3901,6 +3908,8 @@ model ConnectAgent {
   activities  ConnectActivity[]
   tasks       ConnectTask[]
   approvals   ConnectApproval[]
+  authCodes   ConnectAuthCode[]
+  deviceCodes ConnectDeviceCode[]
 
   @@index([developerId])
   @@index([status])
@@ -3933,6 +3942,8 @@ model ConnectConnection {
   activities  ConnectActivity[]
   tasks       ConnectTask[]
   approvals   ConnectApproval[]
+  authCodes   ConnectAuthCode[]
+  deviceCodes ConnectDeviceCode[]
 
   @@unique([userId, agentId])
   @@index([agentId])
@@ -4061,4 +4072,69 @@ model ConnectApproval {
   @@index([agentId, status])
   @@index([status, expiresAt])
   @@map("connect_approvals")
+}
+
+enum ConnectDeviceCodeStatus {
+  PENDING
+  APPROVED
+  DENIED
+  EXPIRED
+}
+
+/// OAuth authorization code — short-lived, single-use, PKCE-bound.
+/// The approved grant exists BEFORE the code exchanges: decide() creates
+/// the connection; the exchange only mints credentials on it.
+model ConnectAuthCode {
+  id                  String    @id @default(uuid()) @db.Uuid
+  agentId             String    @map("agent_id") @db.Uuid
+  userId              String    @map("user_id") @db.Uuid
+  connectionId        String?   @map("connection_id") @db.Uuid
+  /// sha256 of the code — never stored raw.
+  codeHash            String    @unique @map("code_hash") @db.Char(64)
+  scopes              String[]
+  redirectUri         String    @map("redirect_uri")
+  codeChallenge       String    @map("code_challenge")
+  codeChallengeMethod String    @default("S256") @map("code_challenge_method")
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz
+  consumedAt          DateTime? @map("consumed_at") @db.Timestamptz
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user       User               @relation("connect_authcode_user", fields: [userId], references: [id], onDelete: Cascade)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("connect_auth_codes")
+}
+
+/// RFC 8628 device authorization — short-lived, single-use, interval-
+/// rate-limited, bound to the agent + requested scope set at issuance.
+model ConnectDeviceCode {
+  id             String                   @id @default(uuid()) @db.Uuid
+  agentId        String                   @map("agent_id") @db.Uuid
+  /// sha256 of the device_code the agent polls with.
+  deviceCodeHash String                   @unique @map("device_code_hash") @db.Char(64)
+  /// Human-enterable code — 'OI-XXXX-XXXX', stored plain (lookup key,
+  /// low entropy, short-lived, single-use).
+  userCode       String                   @unique @map("user_code")
+  scopes         String[]
+  status         ConnectDeviceCodeStatus  @default(PENDING)
+  /// Set once a user looks the code up — binds the pending grant to
+  /// the reviewing user before they decide.
+  userId         String?                  @map("user_id") @db.Uuid
+  connectionId   String?                  @map("connection_id") @db.Uuid
+  pollIntervalSec Int                     @default(5) @map("poll_interval_sec")
+  lastPolledAt   DateTime?                @map("last_polled_at") @db.Timestamptz
+  pollCount      Int                      @default(0) @map("poll_count")
+  expiresAt      DateTime                 @map("expires_at") @db.Timestamptz
+  consumedAt     DateTime?                @map("consumed_at") @db.Timestamptz
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz
+
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user       User?              @relation("connect_devicecode_user", fields: [userId], references: [id], onDelete: SetNull)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([agentId, createdAt])
+  @@index([status, expiresAt])
+  @@map("connect_device_codes")
 }

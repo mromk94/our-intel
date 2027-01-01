@@ -10,9 +10,11 @@ import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
+import { ConnectOAuthService } from './oauth.service';
 import {
-  AgentStatusDto, ApprovalDecisionDto, ConnectAgentToUserDto,
-  CreateAgentDto, UpdateAgentDto, UpdatePermissionsDto,
+  AgentStatusDto, ApprovalDecisionDto, AuthorizeDecideDto, AuthorizeQueryDto,
+  ConnectAgentToUserDto, CreateAgentDto, DeviceDecideDto, DeviceLookupDto,
+  RedirectUrisDto, UpdateAgentDto, UpdatePermissionsDto,
 } from './connect.dto';
 import { CONNECT_SCOPES } from './scope-registry';
 
@@ -30,6 +32,7 @@ export class ConnectController {
     private readonly credentials: CredentialsService,
     private readonly approvals: ConnectApprovalsService,
     private readonly tasks: ConnectTasksService,
+    private readonly oauth: ConnectOAuthService,
   ) {}
 
   // ---- agent registry --------------------------------------------------
@@ -69,6 +72,68 @@ export class ConnectController {
     @Body() dto: AgentStatusDto,
   ) {
     return this.agents.setStatus(user, id, dto.status, dto.reason);
+  }
+
+  @Post('agents/:id/secret')
+  @ApiOperation({ summary: 'Mint a client secret — plaintext returned once (developer only)' })
+  mintSecret(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.oauth.mintClientSecret(user, id);
+  }
+
+  @Delete('agents/:id/secret')
+  revokeSecret(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.oauth.revokeClientSecret(user, id);
+  }
+
+  @Put('agents/:id/redirect-uris')
+  @ApiOperation({ summary: 'Set the OAuth redirect allowlist (developer only)' })
+  setRedirectUris(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RedirectUrisDto,
+  ) {
+    return this.oauth.setRedirectUris(user, id, dto.uris);
+  }
+
+  // ---- OAuth consent (session-authed — the web consent screen calls these)
+
+  @Get('oauth/authorize-info')
+  @ApiOperation({ summary: 'Consent preview — validates the request, returns agent + scopes' })
+  authorizeInfo(@CurrentUser() user: User, @Query() q: AuthorizeQueryDto) {
+    return this.oauth.authorizeInfo(user, {
+      clientId: q.client_id,
+      redirectUri: q.redirect_uri,
+      scopes: q.scopes,
+      codeChallenge: q.code_challenge,
+      codeChallengeMethod: q.code_challenge_method,
+    });
+  }
+
+  @Post('oauth/decide')
+  @ApiOperation({ summary: 'Consent decision — approve mints the grant + single-use code' })
+  authorizeDecide(@CurrentUser() user: User, @Body() dto: AuthorizeDecideDto) {
+    return this.oauth.authorizeDecide(user, {
+      clientId: dto.client_id,
+      redirectUri: dto.redirect_uri,
+      scopes: dto.scopes,
+      codeChallenge: dto.code_challenge!,
+      codeChallengeMethod: dto.code_challenge_method,
+      state: dto.state,
+      approve: dto.approve,
+    });
+  }
+
+  // ---- device authorization (user side)
+
+  @Post('device/lookup')
+  @ApiOperation({ summary: 'Preview a device user_code — binds the reviewing account' })
+  deviceLookup(@CurrentUser() user: User, @Body() dto: DeviceLookupDto) {
+    return this.oauth.deviceLookup(user, dto.userCode);
+  }
+
+  @Post('device/decide')
+  deviceDecide(@CurrentUser() user: User, @Body() dto: DeviceDecideDto) {
+    return this.oauth.deviceDecide(user, dto.userCode, dto.approve);
   }
 
   // ---- permission catalogue ---------------------------------------------

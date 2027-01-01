@@ -31,6 +31,7 @@ import {
   IProfile,
   ISearch,
   ISettings,
+  IShare,
   ISpark,
   ITrends,
 } from './icons';
@@ -70,6 +71,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/digest', label: 'Digest', icon: <IDigest /> },
     { href: '/live', label: 'Intel Live', icon: <ILive /> },
     { href: '/ai', label: 'Intel AI', icon: <ISpark /> },
+    { href: '/connect', label: 'Connect AI', icon: <IShare /> },
     { href: '/pro', label: 'Intel Pro', icon: <IPro /> },
     { href: '/notifications', label: 'Notifications', icon: <IBell /> },
     { href: '/messages', label: 'Messages', icon: <IMessages /> },

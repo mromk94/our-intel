@@ -37,6 +37,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
+      code = this.errorCodeFor(status, exception);
       const body = exception.getResponse();
       if (typeof body === 'string') {
         message = body;
@@ -46,10 +47,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
           ? 'Validation failed.'
           : (parsed.message ?? exception.message);
         details = Array.isArray(parsed.message) ? parsed.message : undefined;
+        // OAuth 2.x error bodies carry { error, error_description } — surface
+        // the RFC code verbatim so token/authorization clients can branch on
+        // it (e.g. authorization_pending vs slow_down polling semantics).
+        if (typeof parsed.error === 'string' && typeof parsed.error_description === 'string') {
+          code = parsed.error;
+          message = parsed.error_description;
+          details = { error: parsed.error, error_description: parsed.error_description };
+        }
       } else {
         message = exception.message;
       }
-      code = this.errorCodeFor(status, exception);
     } else {
       this.logger.error(
         `Unhandled exception on ${request.method} ${request.url}`,

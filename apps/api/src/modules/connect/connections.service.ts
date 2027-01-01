@@ -46,6 +46,28 @@ export class ConnectionsService {
     permissionProfile?: string;
     expiresInDays?: number;
   }) {
+    const connection = await this.establish(user, {
+      agentId: input.agentId,
+      scopes: input.scopes,
+      permissionProfile: input.permissionProfile,
+      expiresInDays: input.expiresInDays,
+    });
+    const pair = await this.credentials.issuePair(connection.id);
+    return { connection, credentials: pair };
+  }
+
+  /**
+   * Establish (or revive) a grant — the shared core used by direct
+   * connect AND the OAuth/device approval paths, which issue their
+   * credentials separately at token exchange.
+   */
+  async establish(user: User, input: {
+    agentId: string;
+    scopes?: string[];
+    permissionProfile?: string;
+    expiresInDays?: number;
+    auditAction?: string;
+  }) {
     const agent = await this.prisma.connectAgent.findUnique({ where: { id: input.agentId } });
     if (!agent) throw new NotFoundException('Agent not found');
     if (agent.status !== 'ACTIVE') throw new BadRequestException('Agent is not connectable');
@@ -113,12 +135,11 @@ export class ConnectionsService {
       return conn;
     });
 
-    const pair = await this.credentials.issuePair(connection.id);
-    await this.audit(user.id, 'connect.connection.established', connection.id, {
+    await this.audit(user.id, input.auditAction ?? 'connect.connection.established', connection.id, {
       agentId: agent.id, agentClientId: agent.clientId, scopes,
       permissionProfile: connection.permissionProfile, expiresAt,
     });
-    return { connection, credentials: pair };
+    return connection;
   }
 
   /** The user's own connections — the delegation surface. */

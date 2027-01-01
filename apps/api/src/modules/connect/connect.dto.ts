@@ -1,9 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ConnectAgentStatus, ConnectAgentType, ConnectPermissionLevel } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEnum, IsInt, IsObject,
   IsOptional, IsString, IsUUID, Max, MaxLength, Min,
 } from 'class-validator';
+
+/** Query/form clients send scopes as `a&scopes=b`, `scopes=a,b` or `a b` — normalize to an array. */
+const toScopeArray = ({ value }: { value: unknown }): string[] =>
+  (Array.isArray(value) ? value : [value])
+    .flatMap((v) => String(v).split(/[ ,]+/))
+    .filter(Boolean);
 
 export class CreateAgentDto {
   @ApiProperty() @IsString() @MaxLength(120) name!: string;
@@ -60,4 +67,53 @@ export class CreateTaskDto {
   @ApiProperty() @IsString() @MaxLength(60) taskType!: string;
   @ApiProperty() @IsObject() payload!: Record<string, unknown>;
   @ApiPropertyOptional() @IsOptional() @IsString() scheduledAt?: string;
+}
+
+// ---- OAuth / device -----------------------------------------------------
+
+export class OAuthTokenDto {
+  @ApiProperty() @IsString() grant_type!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() code?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() redirect_uri?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() client_id?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() client_secret?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() code_verifier?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() refresh_token?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() device_code?: string;
+}
+
+export class OAuthRevokeDto {
+  @ApiProperty() @IsString() token!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() client_id?: string;
+}
+
+export class DeviceCodeDto {
+  @ApiProperty() @IsString() client_id!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() client_secret?: string;
+  @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) @ArrayMaxSize(40) scopes!: string[];
+}
+
+export class AuthorizeQueryDto {
+  @ApiProperty() @IsString() client_id!: string;
+  @ApiProperty() @IsString() redirect_uri!: string;
+  @ApiProperty({ type: [String] }) @Transform(toScopeArray) @IsArray() @IsString({ each: true }) @ArrayMaxSize(40) scopes!: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() state?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() code_challenge?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() code_challenge_method?: string;
+}
+
+export class AuthorizeDecideDto extends AuthorizeQueryDto {
+  @ApiProperty() @IsBoolean() approve!: boolean;
+}
+
+export class DeviceLookupDto {
+  @ApiProperty() @IsString() @MaxLength(20) userCode!: string;
+}
+
+export class DeviceDecideDto extends DeviceLookupDto {
+  @ApiProperty() @IsBoolean() approve!: boolean;
+}
+
+export class RedirectUrisDto {
+  @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) @ArrayMaxSize(10) uris!: string[];
 }

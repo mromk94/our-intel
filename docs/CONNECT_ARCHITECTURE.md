@@ -388,3 +388,48 @@ apps/admin/app/(panel)/connect/  // oversight section
   already covers abuse) vs discounted/exempt?
 - **A6.** CONNECT is an authorization *issuer* only — OUR INTEL does
   not consume third-party IdPs for user login (unchanged).
+
+---
+
+## Shipped — CONNECT-03 (connection experience)
+
+The three grant flows + the user-facing connection surface (migration 55
+`connect_auth_flows`):
+
+- **A. Browser OAuth (2.1 + PKCE)** — `GET /v1/connect/oauth/authorize-info`
+  validates client/redirect/scopes/PKCE-S256 for the consent screen;
+  `POST /v1/connect/oauth/decide` mints a grant (or reuses a live one —
+  suspended grants are refused) plus a **single-use, 10-minute, sha256-stored**
+  `ac_` code; `POST /v1/oauth/token` exchanges it (redirect + S256 verify —
+  a wrong verifier **consumes** the code, no brute-force retries), handles
+  `refresh_token` rotation with reuse detection, and
+  `grant_type=urn:ietf:params:oauth:grant-type:device_code` polling.
+  `POST /v1/oauth/revoke` is idempotent and never reveals whether a token
+  existed; `POST /v1/oauth/introspect` reports active + scopes.
+- **B. Device authorization (RFC 8628)** — `POST /v1/oauth/device/code`
+  issues a hashed `dc_` device code + human-typable `OI-XXXX-XXXX` user code
+  (10min TTL, 5s interval enforced via `slow_down`, 120-poll cap, ≤5 pending
+  per agent). User side: `POST /v1/connect/device/lookup` binds the reviewing
+  account on first sight (wrong-user attempts are audited), `POST /v1/connect/device/decide`
+  approves (establishes/reuses the grant) or denies — the poller sees the
+  RFC-correct `access_denied`. Consumed codes return `invalid_grant`.
+- **C. Developer credentials** — `POST/DELETE /v1/connect/agents/:id/secret`
+  mint/revoke a single-show `oi_sk_` (sha256-only); agents carrying a
+  `clientSecretHash` are **confidential clients** — token/device calls require
+  the secret, mismatches are audited. `PUT …/redirect-uris` manages the
+  exact-match allowlist (https or localhost only).
+- **Frontend** — `/connect` (connected agents w/ status, last-activity,
+  expiry, permission chips + editor, disconnect/resume; agent directory with
+  a scope-picker connect flow; developer registration + secret + redirect-URI
+  tools; pending approvals; activity feed), `/connect/authorize` (consent:
+  agent identity + plain-language scope review + approve/deny → redirect
+  with `state` echoed), `/connect/device` (code entry, deep-link `?code=`,
+  review + approve/deny). Nav entry "Connect AI".
+- **Plumbing** — the global exception filter now surfaces RFC `{error,
+  error_description}` bodies verbatim (sentinel-gated — platform `ApiErrorBody`
+  contract unchanged elsewhere), and `scopes` query params normalize from
+  repeated/comma/space-delimited forms.
+- **Specs** — `oauth.service.spec.ts` (23): PKCE verify + consume-on-miss,
+  single-use/expiry/agent-binding, state echo, denied→access_denied,
+  poll-rate + cap + expiry, pending-cap, secret mint/auth/revoke, family
+  kill on refresh replay, grant reuse on both approve paths.

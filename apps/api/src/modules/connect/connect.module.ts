@@ -4,8 +4,10 @@ import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
+import { ConnectOAuthService } from './oauth.service';
 import { AgentTokenGuard } from './agent-token.guard';
 import { ConnectController } from './connect.controller';
+import { ConnectOAuthController } from './oauth.controller';
 import { ConnectAgentController, ConnectAgentAuthController } from './agent.controller';
 import { ConnectAdminController } from './admin.controller';
 
@@ -22,9 +24,10 @@ import { ConnectAdminController } from './admin.controller';
     CredentialsService,
     ConnectApprovalsService,
     ConnectTasksService,
+    ConnectOAuthService,
     AgentTokenGuard,
   ],
-  controllers: [ConnectController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController],
+  controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController],
   exports: [ConnectionsService, CredentialsService],
 })
 export class ConnectModule {}
