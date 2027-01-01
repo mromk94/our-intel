@@ -4,13 +4,15 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
-  Avatar, Button, EmptyState, LocationPill, SkeletonCard, StatCard, useToast, VerificationBadge,
+  Avatar, Button, EmptyState, LocationPill, SkeletonCard, useToast, VerificationBadge,
 } from '@our-intel/ui';
 import type { VerificationStatus } from '@our-intel/shared-types';
 import { api, getToken } from '../../../../lib/api';
 import { Menu } from '../../../../components/menu';
 import { say } from '../../../../lib/delight';
-import { ICheck, IChevronRight, IMore, IProfile, inlineIcon } from '../../../../components/icons';
+import {
+  ICheck, IChevronRight, IClock, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
+} from '../../../../components/icons';
 
 interface PublicUser {
   id: string;
@@ -25,6 +27,7 @@ interface PublicUser {
     followingCount?: number;
     reportCount?: number;
     residencyLevel?: string;
+    residencyVerified?: boolean;
     country?: { iso2: string; name: string } | null;
     homeLocality?: { name: string } | null;
   } | null;
@@ -55,10 +58,10 @@ interface ProfileReport {
 }
 
 const RESIDENCY_LABEL: Record<string, string> = {
-  TOURIST: 'Tourist', RESIDENT: 'Resident', CITIZEN: 'Citizen',
+  TOURIST: 'Tourist', RESIDENT: 'Resident', CITIZEN: 'Citizen', DIPLOMAT: 'Diplomat',
 };
 
-/** Public profile — hero, about, and the member's published reports. */
+/** Public profile — editorial hero, about, and the member's published reports. */
 export default function PublicProfilePage() {
   const params = useParams<{ handle: string }>();
   const { toast } = useToast();
@@ -115,8 +118,10 @@ export default function PublicProfilePage() {
   }
 
   const p = user.profile;
+  const isDiplomat = p?.residencyLevel === 'DIPLOMAT';
   const residency = p?.residencyLevel && p.residencyLevel !== 'UNDECLARED' ? RESIDENCY_LABEL[p.residencyLevel] : null;
   const place = p?.homeLocality?.name ?? p?.country?.name ?? null;
+  const verifiedReports = reports.filter((r) => r.verificationStatus === 'VERIFIED' || r.verificationStatus === 'CORROBORATED').length;
 
   async function toggleFollow() {
     if (!user) return;
@@ -145,23 +150,34 @@ export default function PublicProfilePage() {
   return (
     <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
       {/* Hero */}
-      <div className="oi-card oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
-        <div className="oi-row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 'var(--oi-space-3)' }}>
-          <Avatar name={p?.displayName ?? user.handle} size={72} src={p?.avatarUrl} />
-          <div className="oi-stack" style={{ flex: 1, minWidth: 200, gap: 4 }}>
-            <span className="oi-card-title" style={{ fontSize: '1.25rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <section className="oi-profile-hero">
+        <div className="oi-profile-hero__main">
+          <Avatar name={p?.displayName ?? user.handle} size={84} src={p?.avatarUrl} />
+          <div className="oi-stack" style={{ flex: 1, minWidth: 220, gap: 6 }}>
+            <h1 className="oi-profile-hero__name">
               {p?.displayName ?? user.handle}
-              {p?.isVerified && <ICheck size={15} strokeWidth={2.2} style={inlineIcon} aria-label="Verified" />}
+              {p?.isVerified && <ICheck size={16} strokeWidth={2.4} style={inlineIcon} aria-label="Verified member" />}
+            </h1>
+            <span className="oi-profile-hero__meta">
+              @{user.handle}
+              {' · '}
+              <IClock size={12} style={inlineIcon} aria-hidden="true" /> Member since{' '}
+              {new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
             </span>
-            <span className="oi-meta">@{user.handle}</span>
             <span className="oi-row" style={{ gap: 'var(--oi-space-2)', flexWrap: 'wrap' }}>
               {p?.country && <LocationPill countryCode={p.country.iso2} label={place ?? p.country.name} />}
-              {residency && <span className="oi-chip">{residency}</span>}
+              {isDiplomat ? (
+                <span className="oi-chip oi-chip--diplomat">
+                  <IGlobe size={12} style={inlineIcon} /> Diplomat
+                </span>
+              ) : (
+                residency && <span className="oi-chip">{residency}</span>
+              )}
             </span>
           </div>
           {signedIn && (
             <div className="oi-row" style={{ gap: 'var(--oi-space-2)' }}>
-              <Button variant={rel?.following ? 'secondary' : 'primary'} size="sm" onClick={toggleFollow}>
+              <Button variant={rel?.following ? 'secondary' : 'primary'} onClick={toggleFollow}>
                 {rel?.following ? 'Following' : rel?.followedBy ? 'Follow back' : 'Follow'}
               </Button>
               <Menu
@@ -178,36 +194,40 @@ export default function PublicProfilePage() {
             </div>
           )}
         </div>
-        {p?.bio && <p className="oi-body-sm oi-text-secondary" style={{ margin: 0 }}>{p.bio}</p>}
-        <span className="oi-meta">
-          Member since {new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-        </span>
-      </div>
-
-      {/* Stats */}
-      <div className="oi-grid oi-grid--3">
-        <StatCard label="Reports" value={String(p?.reportCount ?? 0)} />
-        <StatCard label="Followers" value={String(p?.followerCount ?? 0)} />
-        <StatCard label="Following" value={String(p?.followingCount ?? 0)} />
-      </div>
+        {p?.bio && <p className="oi-profile-hero__bio">{p.bio}</p>}
+        <div className="oi-profile-stats">
+          <div className="oi-profile-stat"><b>{p?.reportCount ?? reports.length}</b><span>Reports</span></div>
+          <div className="oi-profile-stat"><b>{p?.followerCount ?? 0}</b><span>Followers</span></div>
+          <div className="oi-profile-stat"><b>{p?.followingCount ?? 0}</b><span>Following</span></div>
+          {verifiedReports > 0 && (
+            <div className="oi-profile-stat"><b>{verifiedReports}</b><span>Verified reports</span></div>
+          )}
+        </div>
+      </section>
 
       {/* About */}
-      <section className="oi-card oi-stack" style={{ gap: 'var(--oi-space-2)' }}>
+      <section className="oi-card oi-stack" style={{ gap: 'var(--oi-space-3)', padding: 'var(--oi-space-4) var(--oi-space-5)' }}>
         <h2 className="oi-card-title" style={{ margin: 0 }}>About</h2>
-        <dl className="oi-stack" style={{ gap: 'var(--oi-space-2)', margin: 0 }}>
-          <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-            <dt className="oi-meta">Location</dt>
-            <dd className="oi-body-sm" style={{ margin: 0 }}>{place ?? 'Not shared'}</dd>
-          </div>
-          <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-            <dt className="oi-meta">Residency</dt>
-            <dd className="oi-body-sm" style={{ margin: 0 }}>{residency ?? 'Not shared'}</dd>
-          </div>
-          <div className="oi-row" style={{ justifyContent: 'space-between' }}>
-            <dt className="oi-meta">Status</dt>
-            <dd className="oi-body-sm" style={{ margin: 0 }}>{p?.isVerified ? 'Verified member' : 'Community member'}</dd>
-          </div>
-        </dl>
+        <div className="oi-about-row">
+          <IPin size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Location</span>
+          <span className="oi-body-sm">{place ?? 'Not shared'}</span>
+        </div>
+        <div className="oi-about-row">
+          <IGlobe size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Residency</span>
+          <span className="oi-body-sm">
+            {isDiplomat
+              ? 'Diplomat — accredited coverage across all regions'
+              : (residency ?? 'Not shared')}
+            {p?.residencyVerified && residency ? ' · verified' : ''}
+          </span>
+        </div>
+        <div className="oi-about-row">
+          <IPeople size={14} aria-hidden="true" />
+          <span className="oi-meta" style={{ minWidth: 90 }}>Status</span>
+          <span className="oi-body-sm">{p?.isVerified ? 'Verified member' : 'Community member'}</span>
+        </div>
       </section>
 
       {/* Reports */}

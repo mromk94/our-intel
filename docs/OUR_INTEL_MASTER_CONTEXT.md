@@ -1540,3 +1540,30 @@ clear, confident copy — never praise/gamification on sensitive events.
   curl of both endpoints, screenshots qc-{profile,feed,pin-menu,card-menu,
   report-dialog}.png. Note: `profile.reportCount` denorm counter reads 0
   while the reports list is populated — stale seed data, not a UI bug.
+
+## DIPLOMAT residency tier + profile v2
+
+- **`DIPLOMAT` ResidencyLevel** — new top tier (rank 4) in the diplomatic
+  access layer: clears every `CountryAccessPolicy`. Platform-granted only —
+  excluded from `UpdateProfileDto` and all self-serve UI. Never demoted by
+  `residencyVerified` in `effectiveResidency` (it's a classification, not a
+  residency claim). Migration `20270102120000_diplomat_residency`.
+- **Staff coverage** — any non-USER role passes `checkAccess` with reason
+  `staff-coverage` (regional access only; no admin surface is gated by
+  residency — diplomats remain regular users elsewhere).
+- **Seeds + backfill** — demo users + all staff granted
+  DIPLOMAT+verified in both seeds; live DB backfilled (19 accounts).
+  Verified: anon `/v1/map/around` Lagos → restricted:true; admin → false.
+- **Profile v2 (web)** — `.oi-profile-hero` (room-hero language: radial
+  accent tint, 84px avatar, 24px name + verified, handle, member-since,
+  LocationPill + `.oi-chip--diplomat` accent chip), inline stat divider
+  (reports/followers/following + verified count when present), icon-row
+  About card, reports list kept. `residencyVerified` added to
+  PUBLIC_PROFILE_SELECT.
+- **Profile v2 (mobile)** — `PublicProfileScreen` rebuilt: hero card
+  (avatar, verified name, chips incl. Diplomat, follow + block overflow),
+  stats card, icon About card, real reports list via
+  `GET /v1/users/:handle/reports` with cursor Load more. Author names in
+  intel detail + comments now tap through to `/user/:handle`.
+- **Verified** — api+web+shared-types tsc, flutter analyze, 170/170 tests,
+  live access check, screenshot qc2-profile.png.

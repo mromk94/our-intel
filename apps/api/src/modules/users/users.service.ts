@@ -12,7 +12,7 @@ const PUBLIC_PROFILE_SELECT = {
       followerCount: true, followingCount: true, reportCount: true,
       homeLocality: { select: { name: true } },
       country: { select: { iso2: true, name: true } },
-      residencyLevel: true,
+      residencyLevel: true, residencyVerified: true,
     },
   },
 } as const;

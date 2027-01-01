@@ -313,12 +313,15 @@ enum VerificationTokenKind {
 }
 
 /// Residency tiers for the diplomatic access layer — ordered weakest to
-/// strongest: UNDECLARED < TOURIST < RESIDENT < CITIZEN.
+/// strongest: UNDECLARED < TOURIST < RESIDENT < CITIZEN < DIPLOMAT.
+/// DIPLOMAT is platform-granted only (never self-assignable): it clears
+/// every country access policy — Our Intel's accredited correspondents.
 enum ResidencyLevel {
   UNDECLARED
   TOURIST
   RESIDENT
   CITIZEN
+  DIPLOMAT
 }
 
 enum ReputationEventKind {

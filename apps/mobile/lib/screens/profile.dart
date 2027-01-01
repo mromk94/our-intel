@@ -347,7 +347,14 @@ class PublicProfileScreen extends StatefulWidget {
 class _PublicProfileScreenState extends State<PublicProfileScreen> {
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _rel;
+  List<Map<String, dynamic>> _reports = [];
+  String? _reportsCursor;
+  bool _reportsLoading = false;
   String? _error;
+
+  static const _residencyLabel = {
+    'TOURIST': 'Tourist', 'RESIDENT': 'Resident', 'CITIZEN': 'Citizen', 'DIPLOMAT': 'Diplomat',
+  };
 
   @override
   void initState() {
@@ -365,11 +372,32 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     }
     final user = res.data;
     setState(() => _user = user);
+    _loadReports();
     final id = user?['id'] as String?;
     if (id != null && AuthState.instance.signedIn) {
       final rel = await AuthState.instance.call('GET', '/v1/social/relationship/$id');
       if (mounted && rel.ok) setState(() => _rel = rel.data);
     }
+  }
+
+  Future<void> _loadReports() async {
+    setState(() => _reportsLoading = true);
+    final res = await AuthState.instance.call(
+      'GET',
+      '/v1/users/${widget.userId}/reports${_reportsCursor != null ? '?cursor=$_reportsCursor' : ''}',
+      auth: false,
+    );
+    if (!mounted) return;
+    setState(() {
+      _reportsLoading = false;
+      if (res.ok) {
+        _reports = [
+          ..._reports,
+          ...((res.data?['items'] as List?) ?? []).cast<Map<String, dynamic>>(),
+        ];
+        _reportsCursor = res.data?['nextCursor'] as String?;
+      }
+    });
   }
 
   Future<void> _toggleFollow() async {
@@ -392,11 +420,62 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
     }
   }
 
+  Future<void> _toggleBlock() async {
+    final id = _user?['id'] as String?;
+    if (id == null) return;
+    final blocked = _rel?['blocked'] == true;
+    final res = await AuthState.instance
+        .call(blocked ? 'DELETE' : 'POST', '/v1/social/block/$id');
+    if (!mounted) return;
+    if (res.ok) {
+      setState(() => _rel = {...?_rel, 'blocked': !blocked, if (!blocked) 'following': false});
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(blocked ? 'Unblocked' : "Blocked — you won't see each other's content."),
+      ));
+    }
+  }
+
+  String _memberSince() {
+    final raw = _user?['createdAt'] as String?;
+    if (raw == null) return '';
+    final d = DateTime.tryParse(raw);
+    if (d == null) return '';
+    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return '${months[d.month - 1]} ${d.year}';
+  }
+
+  Widget _stat(String value, String label, ColorScheme scheme) => Expanded(
+        child: Column(children: [
+          Text(value, style: AppTypography.titleCard),
+          Text(label,
+              style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant)),
+        ]),
+      );
+
+  Widget _aboutRow(IconData icon, String label, String value, ColorScheme scheme) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.s3),
+        child: Row(children: [
+          Icon(icon, size: 15, color: scheme.onSurfaceVariant),
+          const SizedBox(width: AppSpacing.s3),
+          SizedBox(
+            width: 86,
+            child: Text(label, style: AppTypography.caption.copyWith(color: scheme.onSurfaceVariant)),
+          ),
+          Expanded(child: Text(value, style: AppTypography.bodySmall)),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final u = _user;
     final p = u?['profile'] as Map<String, dynamic>?;
     final country = p?['country'] as Map<String, dynamic>?;
+    final home = p?['homeLocality'] as Map<String, dynamic>?;
+    final residency = p?['residencyLevel'] as String?;
+    final isDiplomat = residency == 'DIPLOMAT';
+    final place = (home?['name'] ?? country?['name']) as String?;
+    final signedIn = AuthState.instance.signedIn;
     return ScreenScaffold(
       title: '@${widget.userId}',
       phase: _error != null
@@ -409,31 +488,169 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
       child: ListView(
         padding: const EdgeInsets.all(AppSpacing.s5),
         children: [
-          ProfileCard(
-            name: p?['displayName'] as String? ?? widget.userId,
-            handle: widget.userId,
-            meta: [
-              if (country?['name'] != null) country!['name'] as String,
-              '${p?['reportCount'] ?? 0} reports',
-            ].join(' · '),
-            verified: p?['residencyVerified'] == true,
-            trailing: ElevatedButton(
-              onPressed: _toggleFollow,
-              child: Text(_rel?['following'] == true ? 'Following' : 'Follow'),
+          // ---- hero ----
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.s5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    CircleAvatar(
+                      radius: 34,
+                      backgroundColor: scheme.primary.withValues(alpha: 0.15),
+                      child: Text(
+                        (p?['displayName'] as String? ?? widget.userId)[0].toUpperCase(),
+                        style: AppTypography.titleScreen.copyWith(color: scheme.primary),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.s4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Flexible(
+                              child: Text(p?['displayName'] as String? ?? widget.userId,
+                                  style: AppTypography.titleCard, overflow: TextOverflow.ellipsis),
+                            ),
+                            if (p?['isVerified'] == true) ...[
+                              const SizedBox(width: 4),
+                              Icon(Icons.verified, size: 15, color: scheme.primary),
+                            ],
+                          ]),
+                          Text('@${u?['handle'] ?? widget.userId}', style: AppTypography.caption),
+                          const SizedBox(height: AppSpacing.s2),
+                          Wrap(spacing: AppSpacing.s2, runSpacing: AppSpacing.s2, children: [
+                            if (place != null)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: const Icon(Icons.place_outlined, size: 14),
+                                label: Text(place, style: AppTypography.caption),
+                              ),
+                            if (isDiplomat)
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: Icon(Icons.public, size: 14, color: scheme.primary),
+                                label: Text('Diplomat',
+                                    style: AppTypography.caption.copyWith(
+                                        color: scheme.primary, fontWeight: FontWeight.w600)),
+                                side: BorderSide(color: scheme.primary.withValues(alpha: 0.4)),
+                              )
+                            else if (residency != null && residency != 'UNDECLARED')
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(_residencyLabel[residency] ?? residency,
+                                    style: AppTypography.caption),
+                              ),
+                          ]),
+                        ],
+                      ),
+                    ),
+                    if (signedIn)
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, size: 18),
+                        onSelected: (v) => v == 'block' ? _toggleBlock() : null,
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'block',
+                            child: Text(_rel?['blocked'] == true ? 'Unblock' : 'Block'),
+                          ),
+                        ],
+                      ),
+                  ]),
+                  if (p?['bio'] != null) ...[
+                    const SizedBox(height: AppSpacing.s3),
+                    Text(p!['bio'] as String,
+                        style: AppTypography.bodySmall
+                            .copyWith(color: scheme.onSurfaceVariant)),
+                  ],
+                  const SizedBox(height: AppSpacing.s4),
+                  if (signedIn)
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.tonal(
+                        onPressed: _toggleFollow,
+                        child: Text(_rel?['following'] == true
+                            ? 'Following'
+                            : _rel?['followedBy'] == true
+                                ? 'Follow back'
+                                : 'Follow'),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-          if (p?['bio'] != null) ...[
-            const SizedBox(height: AppSpacing.s4),
-            Text(p!['bio'] as String,
-                style: AppTypography.body.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          ],
-          const SizedBox(height: AppSpacing.s6),
-          const EmptyView(
-            icon: Icons.article_outlined,
-            title: 'Reports',
-            body: 'Public reports by this correspondent appear here.',
+          const SizedBox(height: AppSpacing.s4),
+          // ---- stats ----
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.s4),
+              child: Row(children: [
+                _stat('${p?['reportCount'] ?? _reports.length}', 'Reports', scheme),
+                _stat('${p?['followerCount'] ?? 0}', 'Followers', scheme),
+                _stat('${p?['followingCount'] ?? 0}', 'Following', scheme),
+              ]),
+            ),
           ),
+          const SizedBox(height: AppSpacing.s4),
+          // ---- about ----
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.s5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('About', style: AppTypography.titleCard),
+                  const SizedBox(height: AppSpacing.s3),
+                  _aboutRow(Icons.place_outlined, 'Location', place ?? 'Not shared', scheme),
+                  _aboutRow(
+                    Icons.public,
+                    'Residency',
+                    isDiplomat
+                        ? 'Diplomat — accredited coverage across all regions'
+                        : (_residencyLabel[residency] ?? 'Not shared') +
+                            (p?['residencyVerified'] == true ? ' · verified' : ''),
+                    scheme,
+                  ),
+                  _aboutRow(
+                    Icons.people_outline,
+                    'Status',
+                    p?['isVerified'] == true ? 'Verified member' : 'Community member',
+                    scheme,
+                  ),
+                  _aboutRow(Icons.schedule, 'Member since', _memberSince(), scheme),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.s6),
+          // ---- reports ----
+          Text('Reports', style: AppTypography.titleCard),
+          const SizedBox(height: AppSpacing.s3),
+          if (_reports.isEmpty && !_reportsLoading)
+            Text('No public reports yet.', style: AppTypography.caption),
+          for (final r in _reports)
+            Card(
+              child: ListTile(
+                title: Text(r['title'] as String? ?? '(untitled)', style: AppTypography.bodySmall),
+                subtitle: Text(
+                  '${r['publicRef']} · ${(r['category'] as Map?)?['label'] ?? 'Report'}'
+                  '${(r['locality'] as Map?)?['name'] != null || (r['adminArea'] as Map?)?['name'] != null || (r['country'] as Map?)?['name'] != null ? ' · ${(r['locality'] as Map?)?['name'] ?? (r['adminArea'] as Map?)?['name'] ?? (r['country'] as Map?)?['name']}' : ''}',
+                  style: AppTypography.caption,
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 18),
+                onTap: () => context.push('/intel/${r['publicRef'] ?? r['id']}'),
+              ),
+            ),
+          if (_reportsLoading)
+            const Padding(
+              padding: EdgeInsets.all(AppSpacing.s4),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          if (_reportsCursor != null && !_reportsLoading)
+            TextButton(onPressed: _loadReports, child: const Text('Load more')),
         ],
       ),
     );

@@ -218,12 +218,18 @@ async function main() {
     const existing = await prisma.user.findUnique({ where: { handle: u.handle } });
     if (existing) {
       await prisma.user.update({ where: { id: existing.id }, data: { passwordHash: hashPassword(PASSWORD), role } });
+      // Demo + staff accounts carry DIPLOMAT residency — accredited
+      // correspondents with access to every country's data layers.
+      await prisma.userProfile.update({
+        where: { userId: existing.id },
+        data: { residencyLevel: 'DIPLOMAT', residencyVerified: true },
+      });
       return existing.id;
     }
     const user = await prisma.user.create({
       data: { email: u.email, handle: u.handle, role, passwordHash: hashPassword(PASSWORD), emailVerifiedAt: new Date() },
     });
-    await prisma.userProfile.create({ data: { userId: user.id, displayName: u.name } });
+    await prisma.userProfile.create({ data: { userId: user.id, displayName: u.name, residencyLevel: 'DIPLOMAT', residencyVerified: true } });
     await prisma.userPreferences.create({ data: { userId: user.id } });
     return user.id;
   };

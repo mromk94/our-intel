@@ -1869,3 +1869,38 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
 
 .is-hi { outline: 2px solid var(--oi-accent-primary); outline-offset: 1px; border-radius: var(--oi-radius-sm); }
 .oi-demo-map__dot.is-hi { outline: none; box-shadow: 0 0 0 8px color-mix(in srgb, var(--oi-accent-primary) 30%, transparent); }
+
+/* ── Public profile hero ─────────────────────────────────────────────── */
+.oi-profile-hero {
+  padding: 20px; border-radius: var(--oi-radius-xl);
+  border: 1px solid var(--oi-border-subtle);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--oi-accent-primary) 10%, transparent), transparent 55%),
+    var(--oi-glass-bg-secondary);
+  backdrop-filter: blur(var(--oi-glass-blur-secondary));
+  display: flex; flex-direction: column; gap: 14px;
+}
+.oi-profile-hero__main { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.oi-profile-hero__name {
+  margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -.01em;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.oi-profile-hero__meta { font-size: 13px; color: var(--oi-text-secondary); display: inline-flex; align-items: center; gap: 4px; }
+.oi-profile-hero__bio { margin: 0; font-size: 14px; color: var(--oi-text-secondary); line-height: 1.55; }
+.oi-profile-stats {
+  display: flex; border-top: 1px solid var(--oi-border-subtle); padding-top: 14px;
+}
+.oi-profile-stat { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.oi-profile-stat b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.oi-profile-stat span { font-size: 12px; color: var(--oi-text-tertiary); }
+.oi-chip--diplomat {
+  border-color: color-mix(in srgb, var(--oi-accent-primary) 45%, transparent) !important;
+  color: var(--oi-accent-primary) !important; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.oi-about-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.oi-about-row svg { color: var(--oi-text-tertiary); flex-shrink: 0; }
+@media (max-width: 560px) {
+  .oi-profile-hero__main { align-items: flex-start; }
+  .oi-profile-hero__name { font-size: 20px; }
+}

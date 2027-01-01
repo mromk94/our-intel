@@ -123,7 +123,12 @@ async function seedUsers() {
       data: { email: u.email, handle: u.handle, role: u.role, passwordHash: devPassword() },
     });
     await prisma.userProfile.create({
-      data: { userId: user.id, displayName: u.name },
+      data: {
+        userId: user.id,
+        displayName: u.name,
+        // Staff carry DIPLOMAT residency — regional coverage for ops/review.
+        ...(u.role !== 'USER' ? { residencyLevel: 'DIPLOMAT' as const, residencyVerified: true } : {}),
+      },
     });
     await prisma.userPreferences.create({ data: { userId: user.id } });
   }

@@ -197,6 +197,7 @@ export const ResidencyLevel = {
   Tourist: 'TOURIST',
   Resident: 'RESIDENT',
   Citizen: 'CITIZEN',
+  Diplomat: 'DIPLOMAT',
 } as const;
 export type ResidencyLevel = (typeof ResidencyLevel)[keyof typeof ResidencyLevel];
 

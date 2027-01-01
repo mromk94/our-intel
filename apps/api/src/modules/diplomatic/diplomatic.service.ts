@@ -3,12 +3,18 @@ import type { User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ResidencyLevel } from '@prisma/client';
 
-/** Residency tier ranking — UNDECLARED < TOURIST < RESIDENT < CITIZEN. */
+/**
+ * Residency tier ranking — UNDECLARED < TOURIST < RESIDENT < CITIZEN <
+ * DIPLOMAT. DIPLOMAT is platform-granted: accredited correspondents clear
+ * every country policy while remaining regular users elsewhere (no admin
+ * surface is gated by residency).
+ */
 const RANK: Record<ResidencyLevel, number> = {
   UNDECLARED: 0,
   TOURIST: 1,
   RESIDENT: 2,
   CITIZEN: 3,
+  DIPLOMAT: 4,
 };
 
 export interface AccessResult {
@@ -38,6 +44,9 @@ export class DiplomaticService {
     profile: { countryId: string | null; residencyLevel: ResidencyLevel; residencyVerified: boolean } | null,
   ): ResidencyLevel {
     if (!profile) return 'UNDECLARED';
+    // DIPLOMAT is a platform-granted classification, not a self-declared
+    // residency claim — it never demotes on residencyVerified.
+    if (profile.residencyLevel === 'DIPLOMAT') return 'DIPLOMAT';
     // Unverified residency claims can't claim RESIDENT/CITIZEN strength —
     // a declared-but-unverified user is treated as TOURIST at best.
     if (!profile.residencyVerified && RANK[profile.residencyLevel] > RANK.TOURIST) {
@@ -52,6 +61,13 @@ export class DiplomaticService {
       where: { countryId },
     });
     if (!policy) return { allowed: true, reason: 'open-country', required: null, effective: 'UNDECLARED' };
+
+    // Staff hold diplomatic coverage by default — moderation, review and
+    // operations can't be blind to a restricted country's data. This grants
+    // regional access only; it confers no extra admin surface.
+    if (user && user.role !== 'USER') {
+      return { allowed: true, reason: 'staff-coverage', required: policy.requiredResidency, effective: 'DIPLOMAT' };
+    }
 
     const profile = user
       ? await this.prisma.userProfile.findUnique({ where: { userId: user.id } })

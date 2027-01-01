@@ -327,10 +327,17 @@ class _IntelDetailScreenState extends State<IntelDetailScreen> {
             Text(r['title'] as String, style: AppTypography.titleScreen),
             const SizedBox(height: AppSpacing.s3),
           ],
-          Text(
-            '${author == null ? 'Anonymous report' : ((author['profile'] as Map?)?['displayName'] ?? '@${author['handle']}')}'
-            ' · ${_rel((r['publishedAt'] ?? r['createdAt']) as String?)} · ${r['publicRef']}',
-            style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant),
+          GestureDetector(
+            onTap: author?['handle'] != null
+                ? () => context.push('/user/${author!['handle']}')
+                : null,
+            child: Text(
+              '${author == null ? 'Anonymous report' : ((author['profile'] as Map?)?['displayName'] ?? '@${author['handle']}')}'
+              ' · ${_rel((r['publishedAt'] ?? r['createdAt']) as String?)} · ${r['publicRef']}',
+              style: AppTypography.meta.copyWith(
+                color: author != null ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+            ),
           ),
           const SizedBox(height: AppSpacing.s4),
           Wrap(
@@ -659,8 +666,13 @@ class _CommentTileState extends State<_CommentTile> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$name · ${widget.rel(c['createdAt'] as String?)}',
-              style: AppTypography.meta),
+          GestureDetector(
+            onTap: author['handle'] != null
+                ? () => context.push('/user/${author['handle']}')
+                : null,
+            child: Text('$name · ${widget.rel(c['createdAt'] as String?)}',
+                style: AppTypography.meta),
+          ),
           Text((c['body'] ?? '') as String, style: AppTypography.bodySmall),
           const SizedBox(height: AppSpacing.s2),
           Wrap(

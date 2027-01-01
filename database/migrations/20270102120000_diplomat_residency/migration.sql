@@ -1,0 +1,1 @@
+ALTER TYPE "ResidencyLevel" ADD VALUE 'DIPLOMAT';
