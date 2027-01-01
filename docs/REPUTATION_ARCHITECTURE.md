@@ -1,0 +1,473 @@
+# Civic Reputation & Recognition Economy — Architecture Audit
+
+Date: 2027-02-01 · Status: **plan only — no implementation**
+Scope: `apps/api` (NestJS + Prisma/Postgres), `apps/web`, `apps/admin`.
+Method: full codebase inspection; every integration point below names the
+real file/model — nothing is invented.
+
+---
+
+## 1. Current architecture map — what already exists
+
+The codebase already contains a **dormant reputation substrate** built in an
+early prompt. This is the single most important finding: the economy does
+not start from zero.
+
+### 1a. Existing reputation substrate (live but latent)
+
+| Asset | Location | State |
+|---|---|---|
+| `ReputationEvent` model | `database/schema.prisma:1785` | Append-only ledger: `userId`, `kind`, `subjectType/Id`, signed `weight`, `note`. Indexed `[userId,kind]`, `[subjectType,subjectId]` |
+| `ReputationEventKind` enum | `schema.prisma:359` | `ORIGINAL_REPORT`, `EVIDENCE_CONTRIBUTION`, `CORROBORATED_REPORT`, `VERIFIED_CONTRIBUTION`, `CORRECTION`, `MODERATION_ACTION` |
+| `recordReputation()` helper | `apps/api/src/common/reputation.ts` | Tx-aware ledger writer — **already called from 5 modules** |
+| `ReputationService` | `modules/reputation/reputation.service.ts` | Read-only: `breakdown()` (groupBy kind), `recent()` — "deliberately NOT a public popularity score" |
+| `ReputationController` | `modules/reputation/reputation.controller.ts` | `GET /reputation/me`, `GET /reputation/me/recent` |
+| `UserProfile.trustScore` | `schema.prisma:571` | `Int @default(0)` — **reserved field, never computed today** |
+| `ReputationModule` | registered in `app.module.ts` | Container exists — extend, don't create |
+
+### 1b. Ledger emission sites (already wired)
+
+| Site | File | Event written |
+|---|---|---|
+| Report submit | `intel.service.ts:136,324` | `ORIGINAL_REPORT` |
+| Report correction | `intel.service.ts:358,503` | `CORRECTION` |
+| Evidence attach | `evidence.service.ts:98` | `EVIDENCE_CONTRIBUTION` |
+| Corroboration | `interactions.service.ts:321` | `CORROBORATED_REPORT` |
+| Verification decision | `verification.service.ts:136-150` | `CORROBORATED_REPORT` (w2) + `VERIFIED_CONTRIBUTION` for the verifier |
+| Moderation action | `moderation.service.ts` | `MODERATION_ACTION` |
+
+### 1c. Report validation lifecycle
+
+`IntelReport.verificationStatus`:
+`UNVERIFIED → CORROBORATED → VERIFIED | DISPUTED | FALSE_OR_RETRACTED`.
+Driven by `VerificationReview` queue + `verification.service.ts` decisions.
+Content rejection is soft-delete (`deletedAt`/`deletedBy`/`deletionReason`)
+or moderation `CONTENT_REMOVAL`. `incidentStatus` is a separate dimension.
+
+### 1d. Identity & profile surface
+
+`User` (handle, role, status) + `UserProfile` (displayName, bio, avatar,
+homeLocality, countryId, `residencyLevel` UNDECLARED/CITIZEN/DIPLOMAT,
+`isVerified`, `trustScore`, follower/report counters). Public profile
+page: `/u/[handle]` — already renders live `SheriffBadge` chips.
+
+### 1e. Geography hierarchy
+
+`Country → AdministrativeArea (self-parenting tree) → Locality → Landmark`.
+Jurisdiction resolution: `JurisdictionService.snapshot()` +
+`ancestorAreaIds` walk. Geo-scoping pattern is established everywhere.
+
+### 1f. Community governance (strictly separate per doctrine)
+
+Sheriff commissions (`SheriffCommission`), elections (`CommunityElection`),
+commissions are per-user records — **sheriffs keep `role: USER`**.
+Role sets live in `staff-roles.ts`; governance permissions in
+`governance.policy.ts`. Reputation must NEVER gate any of these.
+
+### 1g. Moderation & restrictions
+
+`ModerationCase`, `ModerationAction`, `UserRestriction`,
+`CommunityRestriction` — enforced by `assertNotRestricted`. Appeals with
+independence rules. These generate `MODERATION_ACTION` ledger rows today.
+
+### 1h. Event/outbox infrastructure
+
+`OutboxEvent` (`aggregateType`/`eventType`/payload/`attempts`/
+`processedAt`) → `OutboxRelayService` dispatch →
+`NotificationDispatchService` (prefs/quiet-hours/dedupe).
+Live aggregate types: `INTEL_REPORT`, `INCIDENT`, `CONTENT_REPORT`,
+`USER`, `GOVERNANCE`, `BRIEFING`. Reputation will add `REPUTATION`.
+`NotificationKind` enum needs a `REPUTATION` value.
+
+### 1i. Frontend surfaces
+
+Shell rail (`web-shell.tsx`: primary + secondary nav), `/u/[handle]`
+profile (badge chip pattern established via `SheriffBadge`),
+`/community` governance page, `/missions` page (`CommunityMission` model
+exists — geo-scoped community goals = cultural-programme substrate),
+`/trends`, `/preferences`.
+
+### 1j. Admin
+
+`apps/admin` panel — role-gated shell (pathname NAV sets, P18), users
+management (role grants/status), governance command surface,
+`/admin/users`, `/admin/appeals`, `/admin/config` (PlatformConfig upserts,
+audited). Analytics module exists (`modules/analytics`).
+
+---
+
+## 2. Doctrine mapping — six distinct concepts, never conflated
+
+| Concept | Nature | Home | Source of truth |
+|---|---|---|---|
+| **A. Intel Points** | Accumulated contribution rewards — spendable-feeling but non-transferable | `ReputationAccount.points` (cached) + `reputation_events` (truth) | Derived from ledger weights; rebuild-able |
+| **B. Trust Score** | Reliability — accuracy ratio of contributions over time | `UserProfile.trustScore` (existing dormant field, 0-100 scale) | Verification outcomes + corrections + moderation events |
+| **C. Civic Rank** | Achievement classification tier | `ReputationAccount.rankId` + `CivicRank` config rows | Points AND trust AND tenure criteria — configured, not hardcoded |
+| **D. Leaderboard Position** | Time-windowed competitive placement | `LeaderboardEntry` snapshots (7d/30d windows per geo scope) | Point deltas within the window, geo-scoped |
+| **E. Badges** | Earned distinctions with lifecycle | `Badge` definition + `UserBadge` grant | Specific criteria; grant/revoke audited; expiry possible |
+| **F. Historical Recognition** | Immutable record of past holdings | `RecognitionRecord` (append-only) | Snapshots written on every transition — rank gained/lost, badge granted/revoked/expired, leaderboard placement |
+
+**Hard separation rule** (mirrors the sheriff doctrine): reputation objects
+confer *recognition only*. No `ReputationEvent`/rank/badge may appear in
+`hasGovernancePermission`, `assertSheriffTargetable`, role sets, or any
+authorization path. A `security spec` will assert the zero-dependency
+invariant — the audit pipeline already proved this pattern works.
+
+---
+
+## 3. Proposed module boundaries
+
+Extend `ReputationModule` (exists) — **do not** create a parallel module:
+
+```
+modules/reputation/
+  reputation.module.ts            — extend providers/exports
+  reputation.controller.ts        — extend: public + self reads
+  reputation.service.ts           — existing reads (keep)
+  points.service.ts               — ledger → balance + quality evaluation
+  trust.service.ts                — reliability computation
+  rank.service.ts                 — tier evaluation vs config
+  badge.service.ts                — definition + grant/revoke lifecycle
+  recognition.service.ts          — immutable history records
+  leaderboard.service.ts          — windowed snapshots + queries
+  reputation-engine.service.ts    — orchestrates recompute on new events
+  reputation-sweep.service.ts     — interval: windows, expiries, snapshots
+  reputation-admin.controller.ts  — config + analytics + manual actions
+```
+
+Why one module: the substrate is already there; all six concepts share
+the same ledger and the same fraud gates. Splitting across modules would
+only duplicate the event plumbing.
+
+**Do NOT put**: any of this in `governance/` or `admin/` — the module is
+standalone civic recognition, joined to the platform only through the
+ledger, outbox notifications, and profile reads.
+
+---
+
+## 4. Database model plan
+
+New models (all new — zero changes to existing tables except one enum
+value + one relation):
+
+```prisma
+/// B — Civic rank definitions (admin-configured tiers).
+model CivicRank {
+  id          String  @id @default(uuid())
+  key         String  @unique            // 'observer','correspondent','chronicler',…
+  name        String
+  position    Int                        // ordinal — higher = senior tier
+  criteria    Json                       // {minPoints,minTrust,minAccountDays,minVerified}
+  icon        String?
+  active      Boolean @default(true)
+}
+
+/// Per-user computed reputation state — the derived cache, never truth.
+model ReputationAccount {
+  userId          String   @id
+  points          Int      @default(0)         // A — lifetime accrued
+  pointsAvailable Int      @default(0)         // reserved for future sinks
+  trustScore      Int      @default(0)         // B — mirrors profile.trustScore
+  rankId          String?                      // C — current classification
+  rankSince       DateTime?
+  lastEvaluatedAt DateTime?
+  version         Int      @default(0)         // optimistic-concurrency for recompute
+  user  User @relation(...); rank CivicRank? @relation(...)
+}
+
+/// D — Windowed leaderboard snapshots (computed, replaceable).
+model LeaderboardEntry {
+  id        String   @id
+  window    String                    // '7d' | '30d' | 'all'
+  scopeKey  String                    // 'global' | 'country:<id>' | 'area:<id>' | 'locality:<id>'
+  userId    String
+  points    Int                       // delta within window
+  position  Int
+  computedAt DateTime
+  @@unique([window, scopeKey, userId])
+  @@index([window, scopeKey, position])
+}
+
+/// E — Badge definitions + grants.
+model Badge {
+  id        String  @id
+  key       String  @unique            // 'first-verified','century-club',…
+  name      String
+  description String
+  icon      String
+  kind      BadgeKind                  // EARNED | TITLE | SPECIAL
+  criteria  Json?                      // machine-evaluable spec
+  uniquePerGeo Boolean @default(false) // title badges (one holder per scope)
+  active    Boolean @default(true)
+}
+enum BadgeKind { EARNED TITLE SPECIAL }
+
+model UserBadge {
+  id        String    @id
+  badgeId   String
+  userId    String
+  scopeKey  String?                    // for geo-unique titles
+  grantedBy String?                    // null = engine
+  grantReason String
+  expiresAt DateTime?
+  revokedAt DateTime?
+  revokedBy String?
+  revokeReason String?
+  @@unique([badgeId, userId, scopeKey])
+  @@index([userId, revokedAt])
+}
+
+/// F — Immutable recognition history. Append-only, never updated.
+model RecognitionRecord {
+  id        String   @id
+  userId    String
+  kind      RecognitionKind            // RANK_HELD | BADGE_HELD | LEADERBOARD_PLACED
+  refType   String                     // 'civic_rank'|'badge'|'leaderboard'
+  refId     String
+  label     String                     // human-readable snapshot ('Chronicler (tier 3)')
+  scopeKey  String?
+  startedAt DateTime
+  endedAt   DateTime?                  // null while current
+  metadata  Json?
+  @@index([userId, kind])
+  @@index([refType, refId])
+}
+enum RecognitionKind { RANK_HELD BADGE_HELD LEADERBOARD_PLACED }
+
+/// Points evaluation config — versioned, admin-editable.
+model ReputationRule {
+  key        String  @id               // 'points.ORIGINAL_REPORT', 'trust.verified_rate.window', …
+  value      Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+```
+
+Schema changes to existing models: **one enum value**
+(`NotificationKind.REPUTATION`) and the `User`/`UserProfile` back-relations.
+Nothing else is touched — the doctrine's "preserve existing" holds.
+
+## 5. Event integration plan
+
+**Ledger ingestion — extend, don't replace.** `recordReputation` already
+fires at every contribution moment. Additions needed:
+
+| New emission | Site | Kind |
+|---|---|---|
+| Report removed/false | moderation `takeAction` CONTENT_REMOVAL + verification `FALSE_OR_RETRACTED` | `MODERATION_ACTION` (negative weight) — enum sufficient |
+| Appeal outcome | `decideAppeal` OVERTURNED | restore-adjustment row |
+| Election participation? | vote/candidacy — **deliberately excluded**: civic duty ≠ farmable points |
+
+**Engine trigger**: `ReputationEngineService` recomputes the account in the
+same transaction when the ledger row lands (write-path synchronous for
+A/C/E), while heavy windowed work (D, expiry sweeps) rides the interval.
+
+**Recognition notifications**: engine emits `REPUTATION/*` outbox events
+(`reputation.rank_achieved`, `reputation.badge_awarded`,
+`reputation.leaderboard_placed`) → new `onReputation` handler in
+`OutboxRelayService` → `NotificationDispatchService` (prefs/dedupe
+inherited free — the governance conversion proved the pattern).
+Payloads carry `targetType: 'USER'`; recipients = the recognized user
+(+ followers audience optional for rank announcements).
+
+**Dedupe**: `dedupeKey` = `rep:{kind}:{refId}:{userId}` — recognition
+notifications are once-ever per grant.
+
+## 6. Point calculation architecture
+
+Two-layer design — the audit doctrine applied to scoring:
+
+1. **Raw ledger** (`reputation_events`, existing) — append-only facts,
+   `weight` hints. Immutable, recomputable.
+2. **Evaluated points** — `ReputationEngine.evaluate(userId)`:
+   ```
+   points = Σ(weight_of(kind) × quality_multiplier(subject))
+   ```
+   where `points.<kind>` base values come from `ReputationRule` config
+   (defaults: ORIGINAL_REPORT 10, EVIDENCE 5, CORROBORATED 15,
+   VERIFIED_CONTRIBUTION 20, CORRECTION -8, MODERATION_ACTION per kind)
+   and `quality_multiplier` derives from the subject's terminal state:
+   verified report ×1.5, disputed ×0.5, removed/false ×0 (plus the
+   negative event). **Quality evaluation is terminal-state-aware — a
+   report counts once its verification story ends, not on submission.**
+3. **Write discipline**: recompute is incremental-by-subject — a new
+   event adjusts the affected subject's contribution, not the whole
+   ledger. `version` field + `updateMany where version` guards
+   concurrent recomputes (the sweep's status-guard pattern).
+4. **Trust Score** (B) — separate computation, NOT points:
+   `trustScore = f(verified_rate, correction_rate, moderation_rate,
+   account_age_weight)` over a rolling 90-day window, 0–100. Stored on
+   `ReputationAccount.trustScore` AND mirrored to the existing
+   `UserProfile.trustScore` (the field's original intent — activate it).
+5. **Anti-gaming invariant**: self-interactions never score (existing
+   corroboration dedupe covers most), moderation-negative events
+   outweigh positives asymmetrically (one false report can erase many
+   verified ones — configurable `trust.penalty_multiplier`).
+
+## 7. Leaderboard architecture
+
+- **Windows**: rolling 7d / 30d + all-time. `ReputationSweepService`
+  (30s–5min tick, same single-flight pattern) recomputes entries per
+  (window × scope).
+- **Scopes**: `global` + per-geo (`country:<id>`, `area:<id>`,
+  `locality:<id>`) — reuse `JurisdictionService` ancestor walk for
+  geo-membership (a user's score appears in every containing scope).
+- **Window points**: sum of ledger-derived point deltas in window —
+  NOT cumulative balance (a veteran can't coast on history).
+- **Snapshot**: `LeaderboardEntry` rows upserted per recompute;
+  `position` assigned by `ORDER BY points DESC` window function or
+  app-side rank on ≤N rows. Entries for position ≤ top-K persist;
+  placements mint `RecognitionRecord` + outbox notification on entry.
+- **Fairness**: accounts < minAccountAge or with active
+  `MODERATION_ACTION` penalties in-window are excluded (anti-brag-rights
+  for bad actors — the "avoid metrics that incentivize bad behaviour"
+  principle from the sheriff transparency work).
+- **Query**: `GET /reputation/leaderboard?window=30d&country=<id>` —
+  snapshot read, position + delta + user mini.
+
+## 8. Badge lifecycle architecture
+
+```
+definition (Badge, admin or seeded)
+  → criterion evaluated by engine on trigger events
+  → grant: UserBadge + RecognitionRecord(BADGE_HELD) + audit + notify
+  → held (active, possibly expiring)
+  → revoke (admin/manual or criteria-loss) | expire (expiresAt sweep)
+  → terminal: RecognitionRecord.endedAt stamped — history preserved
+```
+
+- **Kinds**: `EARNED` (any count — first verified report, 100 verified,
+  streaks), `TITLE` (geo-unique — "Lagos Correspondent"; on revoke the
+  title frees and a vacancy emits), `SPECIAL` (admin-granted honours —
+  no criteria).
+- **Sheriff badges are NOT in this system** — `SheriffBadge`/`badge`
+  derivation stays in governance; the two namespaces never touch.
+- **Revocation**: criteria-loss revocation is engine-automatic (badge
+  requires ACTIVE standing); admin revocation always audited +
+  `governance`-style audit rows (`reputation.badge_revoked`).
+- **Current + historical holders**: `UserBadge` (live) +
+  `RecognitionRecord` (forever) — satisfies "current and historical
+  badge holders" literally.
+
+## 9. Fraud prevention architecture
+
+| Vector | Defence |
+|---|---|
+| Self-corroboration rings | Corroboration already requires distinct users + dedupe; engine excludes same-IP/device cohorts (existing `UserSession.deviceId` signal) |
+| Submission spam | `assertNotRestricted` caps exist; per-user daily points ceiling (`points.daily_cap` rule); diminishing returns after N submissions/day |
+| Verification farming | Verifier credit requires non-author + VERIFIED verdict; verifier is staff (role-gated) — users can't self-award |
+| Sockpuppet corroboration | Ring detection: flag accounts whose >60% of ledger comes from one counterparty (sweep heuristic → `reputation.fraud_flagged` audit + hold points) |
+| Rank/badge exploitation | Criteria require `trustScore` floors — points alone can't buy rank |
+| Appeal-driven gaming | Points on removed content stay zeroed; OVERTURNED appeals restore via adjustment row, not ledger rewrite |
+| Leaderboard sniping | Window deltas + min-participation floor; fraud-flagged accounts excluded pending review |
+
+All flags write `reputation.*` audit rows — admin reviewable, never
+silent. Fraud hold = points frozen, account still functional.
+
+## 10. API inventory
+
+**Member/public** (`/api/v1/reputation`):
+- `GET /me` — balance, trust, rank, badges, history (exists — extend)
+- `GET /me/ledger` — event history (exists as `/me/recent` — keep)
+- `GET /users/:id` — public recognition profile (rank, badges, trust band — never raw ledger)
+- `GET /leaderboard?window&countryId&adminAreaId&localityId` — snapshot
+- `GET /ranks` — published tier definitions
+- `GET /badges` — published badge catalogue + current holders per badge
+- `GET /badges/:key/holders` — current + historical (RecognitionRecord)
+
+**Admin** (`/api/v1/admin/reputation`, PLATFORM or new `REPUTATION` role set? → use PLATFORM ∪ TRUST_SAFETY for fraud tools; config is PLATFORM):
+- `GET /analytics` — distribution, fraud flags, economy health
+- `PUT /rules/:key` — point/trust config (audited)
+- `POST /badges`, `PATCH /badges/:id` — catalogue management
+- `POST /users/:id/badges` — special grants (audited)
+- `POST /users/:id/badges/:badgeId/revoke` — revocations (audited)
+- `GET /fraud` — flagged accounts queue
+- `POST /fraud/:userId/resolve` — clear or confirm hold
+- `POST /users/:id/recompute` — force re-evaluation
+
+## 11. Frontend component inventory
+
+- `ReputationChip` — rank badge next to handle (feed cards, comments,
+  `/u/[handle]` header) — same component family as `SheriffBadge`,
+  visually distinct (not a shield — civic laurel/star treatment)
+- `/u/[handle]` additions — rank card, badge shelf, trust band display,
+  recognition timeline (historical titles)
+- `/profile` additions — own points balance, trust, next-rank progress
+- `/community` additions — jurisdiction leaderboard + local badge holders
+- `/leaderboard` page — global/geo-filtered standings
+- `/badges` page — catalogue + holders
+- Nav: secondary rail gains `Recognition` (or fold into Community)
+- Notifications: `REPUTATION` kind renders in `/notifications`
+
+## 12. Admin functionality inventory
+
+- `/admin/reputation` section — analytics dashboard, rule config,
+  badge catalogue manager, fraud queue, manual grant/revoke, recompute
+- Role gating: config PLATFORM; fraud TRUST_SAFETY ∪ PLATFORM; read
+  STAFF_READ — all route-protected like P18's pathname gating
+
+## 13. Migration strategy
+
+- **One additive migration**: new tables + `NotificationKind.REPUTATION`
+  + back-relations. Zero destructive changes.
+- **Backfill**: `ReputationEngine` backfill job — replay
+  `reputation_events` into `ReputationAccount` (dev has ~N events;
+  replay is bounded and idempotent via `version` guard).
+- **Rollout**: reuse the governance gate pattern — `REPUTATION_ENABLED`
+  env flag (404 when off) + `reputation.pilot` PlatformConfig if
+  geographic piloting is wanted.
+- **Rollback**: flag off = surface gone; tables remain (additive).
+
+## 14. Test strategy
+
+- **Unit**: point evaluation matrix (each kind × each terminal state),
+  trust formula edges (0 events, all-negative, recovery), rank criteria
+  boundaries, badge grant/revoke/expire, leaderboard windowing,
+  recognition append-only invariant (no update/delete path exists),
+  fraud-ring detection.
+- **Separation spec** (mirror security-audit.spec.ts): reputation data
+  never enters `hasGovernancePermission`, `RolesGuard` sets,
+  `assertSheriffTargetable`, or any `@Roles` requirement — assert the
+  imports/call-graph directly.
+- **Idempotency**: double-fire events → `version`-guarded single
+  recompute; replay-safe ledger replay.
+- **Live matrix**: anon/USER/staff on member + admin routes.
+
+## 15. Deployment strategy
+
+Flagged (`REPUTATION_ENABLED`, off in prod default) → migrate → backfill →
+enable → monitor via a reputation section on the monitoring endpoint or
+dedicated analytics → unflag. Same doctrine as governance P21.
+
+## 16. Conflicts & smallest-safe-integration findings
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | `UserProfile.trustScore` exists but uncomputed | Activate it as the mirror field — no schema change, honour original intent |
+| 2 | `ReputationEvent.weight` hints already carry signs | Engine treats ledger `weight` as *evidence*, rules apply the real math — don't change write sites |
+| 3 | `ReputationService` deliberately avoids public scores | Keep `/reputation/me` raw; public surfaces read the *evaluated* models — no contract break |
+| 4 | `CommunityMission` already does geo goals | Milestones/cultural programmes EXTEND missions — badges earned via mission completion reference `missionId` in grant metadata |
+| 5 | `SheriffBadge` name overlap | Reputation badges use different component + `Badge`/`UserBadge` tables — zero collision |
+| 6 | Existing `role: USER` sheriffs | Sheriffs earn reputation like any member; rank confers zero commission authority (doctrine) |
+| 7 | Outbox relay handler registry | Add `onReputation` — same forwardRef-free pattern (Reputation doesn't depend on Jurisdiction) |
+| 8 | Two scoring truths risk | `ReputationAccount` is *derived cache*; ledger is truth; `recompute` endpoint + sweep reconciles drift |
+
+## 17. Implementation sequence — proposed prompt split
+
+| Prompt | Scope | Depends |
+|---|---|---|
+| **02** | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`Badge`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + trust computation + `/reputation/me` upgrade | — |
+| **03** | Civic ranks: config catalogue, evaluation, `RecognitionRecord` writes, rank-change outbox → notification | 02 |
+| **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
+| **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |
+| **06** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |
+| **07** | Fraud: ring detection, caps, holds, admin queue, resolve flow | 02 |
+| **08** | Admin: reputation section (analytics, rules, badges, fraud), audits | 04,07 |
+| **09** | Milestones/cultural programmes on CommunityMission + mission-linked badges | 04 |
+| **10** | Security audit + production gate + monitoring + deployment doc | all |
+
+**Ordering rationale**: the ledger and points engine are the foundation
+everything reads; ranks/badges/leaderboards are independent of each
+other once points+trust exist; surfaces and fraud harden after the
+computation core is verifiably correct — mirroring how governance built
+entities → enforcement → transparency → oversight.
