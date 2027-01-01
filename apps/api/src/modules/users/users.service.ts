@@ -64,6 +64,12 @@ export class UsersService {
     country: { select: { iso2: true, name: true } },
     adminArea: { select: { name: true } },
     locality: { select: { name: true } },
+    media: {
+      where: { processingStatus: 'READY' },
+      orderBy: { position: 'asc' },
+      take: 1,
+      select: { kind: true },
+    },
     _count: { select: { confirmations: true, comments: true, updates: true } },
   } satisfies Prisma.IntelReportSelect;
 

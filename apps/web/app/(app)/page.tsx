@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, EmptyState, IconButton, IntelCard, SkeletonCard } from '@our-intel/ui';
-import type { IntelCardVariant } from '@our-intel/ui';
-import type { CategoryKey } from '@our-intel/design-tokens';
 import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../components/screen-stub';
+import { flagEmoji as libFlagEmoji, intelVariant, toCardData } from '../../lib/intel';
 import { Brand } from '../../components/logo';
 import { VariantImg } from '../../components/media';
 import {
@@ -65,32 +64,7 @@ const SEGMENTS = [
   { key: 'global', label: 'Global', path: '/v1/feed/global' },
 ] as const;
 
-function relTime(iso?: string) {
-  if (!iso) return '';
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return `${Math.floor(s)}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
-
-function flagEmoji(iso2?: string) {
-  if (!iso2 || iso2.length !== 2) return '🏳️';
-  return String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
-}
-
-/** Content-driven layout variant — hierarchy follows the intelligence, not decoration. */
-function cardVariant(c: FeedCard): IntelCardVariant {
-  const media = (c.media ?? []).filter((m) => m.kind === 'IMAGE' || m.kind === 'VIDEO');
-  const fresh = c.publishedAt ? Date.now() - new Date(c.publishedAt).getTime() < 30 * 60_000 : false;
-  if (c.incidentStatus === 'ACTIVE' || c.incidentStatus === 'DEVELOPING') {
-    return (c.stats.updates ?? 0) >= 2 ? 'incident' : 'developing';
-  }
-  if (fresh && c.stats.confirmations >= 3) return 'breaking';
-  if (media.length >= 2) return 'media-rich';
-  if (media.length === 0 && c.description.length < 200 && !c.title) return 'compact';
-  return 'standard';
-}
+const flagEmoji = (iso2?: string) => libFlagEmoji(iso2, '🏳️');
 
 /** Persisted feed state — survives back/forward navigation for 10 min. */
 const FEED_CACHE_MS = 10 * 60_000;
@@ -576,38 +550,8 @@ export default function HomePage() {
             <div key={c.id} className="oi-feed-slot"
               onMouseEnter={() => router.prefetch(`/intel/${c.id}`)}>
               <IntelCard
-                variant={cardVariant(c)}
-                intel={{
-                  id: c.id,
-                  countryCode: c.country?.iso2 ?? 'UN',
-                  country: c.country?.name ?? 'Unknown',
-                  region: c.adminArea?.name,
-                  locality: c.locality?.name,
-                  category: c.category
-                    ? { key: c.category.key as CategoryKey, label: c.category.label }
-                    : undefined,
-                  author: c.author
-                    ? {
-                        username: c.author.handle,
-                        displayName: c.author.profile?.displayName,
-                        avatarUrl: c.author.profile?.avatarUrl,
-                        verified: c.author.profile?.isVerified,
-                      }
-                    : null,
-                  relativeTime: relTime(c.publishedAt ?? c.createdAt),
-                  title: c.title,
-                  description: c.description,
-                  verificationStatus: c.verificationStatus,
-                  incidentStatus: c.incidentStatus,
-                  evidence: (c.media ?? []).length,
-                  stats: {
-                    confirmations: c.stats.confirmations,
-                    updates: c.stats.updates,
-                    comments: c.stats.comments,
-                    reactions: c.stats.reactions,
-                  },
-                  media: gallery,
-                }}
+                variant={intelVariant(c)}
+                intel={{ ...toCardData(c), media: gallery }}
                 onPress={(id) => { router.prefetch(`/intel/${id}`); router.push(`/intel/${id}`); }}
                 actions={
                   <>

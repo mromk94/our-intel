@@ -7,6 +7,17 @@ import '../app/states.dart';
 import '../design_system/components.dart';
 import '../design_system/tokens.dart';
 
+String _relTimePub(String? iso) {
+  if (iso == null || iso.isEmpty) return '';
+  final at = DateTime.tryParse(iso);
+  if (at == null) return '';
+  final s = DateTime.now().difference(at).inSeconds.clamp(0, 1 << 31);
+  if (s < 60) return '${s}s ago';
+  if (s < 3600) return '${s ~/ 60}m ago';
+  if (s < 86400) return '${s ~/ 3600}h ago';
+  return '${s ~/ 86400}d ago';
+}
+
 /// Own profile — real /v1/users/me data, stats, edit + followers/following.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -632,15 +643,26 @@ class _PublicProfileScreenState extends State<PublicProfileScreen> {
           if (_reports.isEmpty && !_reportsLoading)
             Text('No public reports yet.', style: AppTypography.caption),
           for (final r in _reports)
-            Card(
-              child: ListTile(
-                title: Text(r['title'] as String? ?? '(untitled)', style: AppTypography.bodySmall),
-                subtitle: Text(
-                  '${r['publicRef']} · ${(r['category'] as Map?)?['label'] ?? 'Report'}'
-                  '${(r['locality'] as Map?)?['name'] != null || (r['adminArea'] as Map?)?['name'] != null || (r['country'] as Map?)?['name'] != null ? ' · ${(r['locality'] as Map?)?['name'] ?? (r['adminArea'] as Map?)?['name'] ?? (r['country'] as Map?)?['name']}' : ''}',
-                  style: AppTypography.caption,
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.s4),
+              child: IntelCard(
+                locationHeader: LocationHeader(
+                  countryCode: ((r['country'] as Map?)?['iso2'] ?? 'UN') as String,
+                  country: ((r['country'] as Map?)?['name'] ?? 'Unknown') as String,
+                  region: (r['adminArea'] as Map?)?['name'] as String?,
+                  locality: (r['locality'] as Map?)?['name'] as String?,
+                  categoryLabel: (r['category'] as Map?)?['label'] as String?,
+                  categoryKey: (r['category'] as Map?)?['key'] as String?,
                 ),
-                trailing: const Icon(Icons.chevron_right, size: 18),
+                author: (p?['displayName'] as String?) ?? '@${_user?['handle'] ?? ''}',
+                relativeTime: _relTimePub((r['publishedAt'] ?? r['createdAt']) as String?),
+                title: r['title'] as String?,
+                description: (r['description'] ?? '') as String,
+                verificationStatus:
+                    (r['verificationStatus'] as String?)?.toLowerCase(),
+                incidentStatus: (r['incidentStatus'] as String?)?.toLowerCase(),
+                stats:
+                    '✓ ${(r['_count'] as Map?)?['confirmations'] ?? 0} confirmations · 💬 ${(r['_count'] as Map?)?['comments'] ?? 0}',
                 onTap: () => context.push('/intel/${r['publicRef'] ?? r['id']}'),
               ),
             ),

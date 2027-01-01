@@ -1,14 +1,13 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Button, EmptyState, FilterChip, SkeletonCard, StatCard, VerificationBadge } from '@our-intel/ui';
+import { Button, EmptyState, FilterChip, IntelCard, SkeletonCard, StatCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
+import { intelVariant, toCardData, type IntelLike } from '../../../lib/intel';
 import { ILive } from '../../../components/icons';
 import { IAlert, IArrowUp, IChevronRight, IFeed, IGlobe, inlineIcon } from '../../../components/icons';
-import type { VerificationStatus } from '@our-intel/shared-types';
 
 interface Scope {
   level: 'global' | 'country' | 'adminArea' | 'locality';
@@ -57,19 +56,7 @@ interface SummaryData {
   limitations: string[];
 }
 
-interface FeedReport {
-  id: string;
-  publicRef: string;
-  title: string;
-  verificationStatus: VerificationStatus | null;
-  publishedAt: string | null;
-  createdAt: string;
-  category?: { key: string; label: string } | null;
-  country?: { iso2: string; name: string } | null;
-  adminArea?: { name: string } | null;
-  locality?: { name: string } | null;
-  _count?: { confirmations: number; comments: number };
-}
+type FeedReport = IntelLike & { publicRef: string };
 
 const WINDOWS = [
   { key: 24, label: '24h' },
@@ -247,7 +234,23 @@ function TrendsPageInner() {
             >
               <span className="oi-stat-value" style={{ fontSize: 20, width: 32 }}>{i + 1}</span>
               <div className="oi-stack" style={{ flex: 1, gap: 2 }}>
-                <span className="oi-card-title">{t.topic}</span>
+                <span className="oi-row" style={{ gap: 'var(--oi-space-2)', alignItems: 'center' }}>
+                  {t.categoryKey ? (
+                    <span
+                      className="oi-badge"
+                      style={{
+                        color: `var(--oi-cat-${t.categoryKey})`,
+                        background: 'var(--oi-bg-elevated)',
+                        border: '1px solid var(--oi-border-default)',
+                        fontSize: 13, fontWeight: 650,
+                      }}
+                    >
+                      {t.topic}
+                    </span>
+                  ) : (
+                    <span className="oi-card-title">{t.topic}</span>
+                  )}
+                </span>
                 <span className="oi-caption">
                   {flagEmoji(t.country)} {t.area ?? t.country ?? 'Worldwide'} · {t.reports} reports from {t.distinctAuthors} sources
                   {t.acceptedEvidence > 0 ? ` · ${t.acceptedEvidence} evidence` : ''}
@@ -300,30 +303,13 @@ function TrendsPageInner() {
         )}
         <div className="oi-stack" style={{ gap: 'var(--oi-space-3)' }}>
           {reports.map((r) => (
-            <Link
-              key={r.id}
-              href={`/intel/${r.id}`}
-              className="oi-card oi-row"
-              style={{ alignItems: 'center', gap: 'var(--oi-space-3)', textDecoration: 'none', color: 'inherit' }}
-            >
-              <div className="oi-stack" style={{ flex: 1, gap: 4, minWidth: 0 }}>
-                <span className="oi-row" style={{ gap: 'var(--oi-space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span className="oi-card-title" style={{ fontSize: '0.95rem' }}>{r.title}</span>
-                  {r.verificationStatus && <VerificationBadge status={r.verificationStatus} compact />}
-                </span>
-                <span className="oi-meta">
-                  {r.publicRef} · {r.category?.label ?? 'Report'}
-                  {(r.locality?.name ?? r.adminArea?.name ?? r.country?.name) && ` · ${r.locality?.name ?? r.adminArea?.name ?? r.country?.name}`}
-                  {' · '}{new Date(r.publishedAt ?? r.createdAt).toLocaleDateString()}
-                </span>
-                {r._count && (
-                  <span className="oi-meta">
-                    {r._count.confirmations} confirmations · {r._count.comments} comments
-                  </span>
-                )}
-              </div>
-              <IChevronRight size={14} aria-hidden="true" />
-            </Link>
+            <div key={r.id} onMouseEnter={() => router.prefetch(`/intel/${r.id}`)}>
+              <IntelCard
+                variant={intelVariant(r)}
+                intel={toCardData(r)}
+                onPress={(id) => { router.prefetch(`/intel/${id}`); router.push(`/intel/${id}`); }}
+              />
+            </div>
           ))}
           {reportsLoading && reports.length > 0 && <SkeletonCard />}
           {reportsCursor && !reportsLoading && (

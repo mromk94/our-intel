@@ -1,17 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import {
-  Avatar, Button, EmptyState, LocationPill, SkeletonCard, useToast, VerificationBadge,
+  Avatar, Button, EmptyState, IntelCard, LocationPill, SkeletonCard, useToast,
 } from '@our-intel/ui';
-import type { VerificationStatus } from '@our-intel/shared-types';
+import type { IncidentStatus, VerificationStatus } from '@our-intel/shared-types';
 import { api, getToken } from '../../../../lib/api';
+import { intelVariant, toCardData, type IntelLike } from '../../../../lib/intel';
 import { Menu } from '../../../../components/menu';
 import { say } from '../../../../lib/delight';
 import {
-  ICheck, IChevronRight, IClock, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
+  ICheck, IClock, IGlobe, IMore, IPeople, IPin, IProfile, inlineIcon,
 } from '../../../../components/icons';
 
 interface PublicUser {
@@ -40,22 +40,12 @@ interface Rel {
   muted: boolean;
 }
 
-interface ProfileReport {
-  id: string;
+type ProfileReport = IntelLike & {
   publicRef: string;
-  title: string;
-  description?: string | null;
   reportType?: string;
   verificationStatus?: VerificationStatus;
-  incidentStatus?: string;
-  publishedAt?: string | null;
-  createdAt: string;
-  category?: { key: string; label: string } | null;
-  country?: { iso2: string; name: string } | null;
-  adminArea?: { name: string } | null;
-  locality?: { name: string } | null;
-  _count?: { confirmations: number; comments: number; updates: number };
-}
+  incidentStatus?: IncidentStatus;
+};
 
 const RESIDENCY_LABEL: Record<string, string> = {
   TOURIST: 'Tourist', RESIDENT: 'Resident', CITIZEN: 'Citizen', DIPLOMAT: 'Diplomat',
@@ -64,6 +54,7 @@ const RESIDENCY_LABEL: Record<string, string> = {
 /** Public profile — editorial hero, about, and the member's published reports. */
 export default function PublicProfilePage() {
   const params = useParams<{ handle: string }>();
+  const router = useRouter();
   const { toast } = useToast();
   const [user, setUser] = useState<PublicUser | null>(null);
   const [rel, setRel] = useState<Rel | null>(null);
@@ -244,30 +235,18 @@ export default function PublicProfilePage() {
           <p className="oi-caption">{say.nothingHere} No public reports yet.</p>
         )}
         {reports.map((r) => (
-          <Link
-            key={r.id}
-            href={`/intel/${r.publicRef ?? r.id}`}
-            className="oi-card oi-row"
-            style={{ alignItems: 'center', gap: 'var(--oi-space-3)', textDecoration: 'none', color: 'inherit' }}
-          >
-            <div className="oi-stack" style={{ flex: 1, gap: 4, minWidth: 0 }}>
-              <span className="oi-row" style={{ gap: 'var(--oi-space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-                <span className="oi-card-title" style={{ fontSize: '0.95rem' }}>{r.title}</span>
-                {r.verificationStatus && <VerificationBadge status={r.verificationStatus} compact />}
-              </span>
-              <span className="oi-meta">
-                {r.publicRef} · {r.category?.label ?? 'Report'}
-                {(r.locality?.name ?? r.adminArea?.name ?? r.country?.name) && ` · ${r.locality?.name ?? r.adminArea?.name ?? r.country?.name}`}
-                {' · '}{new Date(r.publishedAt ?? r.createdAt).toLocaleDateString()}
-              </span>
-              {r._count && (
-                <span className="oi-meta">
-                  {r._count.confirmations} confirmations · {r._count.comments} comments
-                </span>
-              )}
-            </div>
-            <IChevronRight size={14} aria-hidden="true" />
-          </Link>
+          <div key={r.id} onMouseEnter={() => router.prefetch(`/intel/${r.id}`)}>
+            <IntelCard
+              variant={intelVariant(r)}
+              intel={toCardData(r, {
+                username: user!.handle,
+                displayName: p?.displayName,
+                avatarUrl: p?.avatarUrl ?? undefined,
+                verified: p?.isVerified,
+              })}
+              onPress={(id) => { router.prefetch(`/intel/${id}`); router.push(`/intel/${id}`); }}
+            />
+          </div>
         ))}
         {reportsLoading && <SkeletonCard />}
         {reportsCursor && !reportsLoading && (

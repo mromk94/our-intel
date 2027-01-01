@@ -1609,3 +1609,26 @@ clear, confident copy — never praise/gamification on sensitive events.
 - **Verified** — api+web+ui tsc, flutter analyze, 170/170 tests, live
   `/v1/trends` 200 + filtered `/v1/feed/global`, CDP console clean on `/`,
   screenshots qc3-{trends,trends-filtered,profile}.png.
+
+## QC round 4 — Global-standard card uniformity
+
+- **`lib/intel.ts` (web)** — shared `IntelLike` row type + `relTime`,
+  `flagEmoji`, `intelVariant` (the feed's content-driven variant rules) and
+  `toCardData` mapper. Feed, trends and profile pages all render the same
+  `IntelCard` now — no more bespoke bare-card lists.
+- **Trends page** — reports list renders real `IntelCard`s (LocationHeader
+  flag + geo + category badge, author row, verification/status badges,
+  plain-language hint, icon stats, incident/breaking/media variants).
+  Trend rows show the platform `.oi-badge` category chip (colored via
+  `var(--oi-cat-*)`) instead of plain text titles.
+- **Profile `/u/[handle]`** — reports render `IntelCard` with the profile
+  owner as author; `PUBLIC_REPORT_SELECT` gained `media` (READY, take 1)
+  so evidence counts drive variants.
+- **Mobile** — `PublicProfileScreen` reports swapped from bare ListTiles to
+  the shared `IntelCard` (LocationHeader + status hint + stats), matching
+  the TopicReportsScreen pattern.
+- **Feed page dedupe** — dropped the local `relTime`/`cardVariant`/
+  `flagEmoji`/inline card mapping in favor of `lib/intel`.
+- **Verified** — web tsc, api tsc, flutter analyze clean; CDP screenshots
+  qc4-{trends,trends-filtered,profile}.png show the standard card on all
+  three surfaces.
