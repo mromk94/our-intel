@@ -621,6 +621,23 @@ active commission (read-only). Mobile follows.
     ELECTORAL_ADMIN can never mint staff roles even if a route were
     mis-guarded (rank check alone would have allowed MODERATOR grants).
 
+**Phase 1d — jurisdiction engine (PROMPT 04)** ✅ landed
+6d. `JurisdictionService` — the canonical resolution layer on the
+    existing geo models: `resolveReport` (stored cols; landmark-only
+    reports fold via landmark→locality/area), `resolveComment` (parent
+    report), `resolveIncident` (caps at ADMIN_AREA — PostGIS
+    `incident_locations` pins are never selected: the privacy boundary),
+    `resolveUser` (homeLocality chain → verified-country fallback),
+    `resolveTarget`/`snapshot` (audit-grade: chain + smallest node +
+    resolvedVia + missing links). `applicableCommissions` returns
+    smallest-first covering commissions (LOCALITY<AREA<COUNTRY) via the
+    bounded `ancestorAreaIds` walk — first entry is the primary handler,
+    rest are escalations. `overlappingCommissions` detects co-held turf
+    (both-directions subtree/ancestor relation). `routeCase` resolves +
+    routes a moderation case, unrouted flag for cross-jurisdiction cases.
+    Wider-commission COI bypass is structural: every invariant in
+    `assertSheriffTargetable` is user-keyed, not node-keyed.
+
 **Phase 2 — sheriff operations**
 7. `SheriffService`: scoped queue, `assertSheriffTargetable`,
    `sheriffAct` → `ModerationService.takeAction` + `SheriffAction`

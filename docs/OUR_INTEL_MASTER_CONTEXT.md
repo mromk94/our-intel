@@ -1809,3 +1809,27 @@ clear, confident copy — never praise/gamification on sensitive events.
   window, policy gate, active-sheriff target, COI).
 - **Live verified** — sheriff resolves [read, participate,
   sheriff.moderate]; electoral resolves the full manage/oversight set.
+
+## Governance — PROMPT 04: JurisdictionService (jurisdiction engine)
+- **`jurisdiction.service.ts`** — canonical geo resolution on existing
+  models (no parallel geography): resolveReport (stored cols + landmark
+  fold via landmark→locality/area), resolveComment (→parent report),
+  resolveIncident (caps at ADMIN_AREA — PostGIS `incident_locations`
+  pins never selected: privacy boundary), resolveUser (homeLocality
+  chain → verified-country fallback when only countryId exists).
+- **`snapshot(targetType,targetId)`** — audit-grade: full chain + smallest
+  applicable node + resolvedVia (stored/parent_report/home_locality/
+  country_fallback/unresolved) + missing links + timestamp.
+- **`applicableCommissions(geo)`** — ACTIVE+in-window commissions covering
+  the geo, smallest-first (LOCALITY<ADMIN_AREA<COUNTRY); ancestor walk
+  (`ancestorAreaIds`, bounded 20) decides area→descendant coverage;
+  first = primary handler, rest = escalations.
+- **`overlappingCommissions(node)`** — both-directions subtree/ancestor
+  overlap detection for co-held turf. **`routeCase(caseId)`** — resolves,
+  routes to primary + escalations; cross-jurisdiction → unrouted +
+  snapshot attached.
+- **Spoof-proof**: no client hints exist — chains rebuilt from stored rows.
+  Wider-commission COI bypass is impossible: assertSheriffTargetable's
+  invariants are user-keyed, not node-keyed.
+- **316/316 tests** (19 new jurisdiction specs covering containment,
+  landmarks, missing data, overlap, routing), api tsc clean.
