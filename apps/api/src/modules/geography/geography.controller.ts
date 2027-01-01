@@ -23,6 +23,8 @@ class PathDto {
 class RepresentativePointDto {
   @IsOptional() @IsUUID() localityId?: string;
   @IsOptional() @IsUUID() adminAreaId?: string;
+  @IsOptional() @IsUUID() countryId?: string;
+  @IsOptional() @IsUUID() landmarkId?: string;
 }
 
 @ApiTags('geography')

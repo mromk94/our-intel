@@ -3,15 +3,19 @@
 Prompt 09 decision record. Nothing here is invented: both providers below are
 real, publicly documented services with known terms.
 
-## Tile provider (chosen for dev): OpenStreetMap raster tiles
+## Tile provider (chosen for dev): CARTO Dark Matter raster tiles
 
-- **Endpoint:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png`
-- **License:** map data © OpenStreetMap contributors, ODbL; tiles © OSM
-  Foundation. **Attribution is mandatory** — rendered in-app via the
-  attribution control (`© OpenStreetMap contributors`).
-- **Cost:** free for light/dev usage under the OSM Tile Usage Policy —
-  which explicitly forbids heavy/scraping/production-scale use without a
-  CDN-level arrangement. This is a *development* choice.
+- **Endpoint:** `https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`
+  (override via `NEXT_PUBLIC_MAP_TILE_URL`).
+- **Why:** the 2.0 "Atmospheric Intelligence" design needs a dark basemap;
+  Dark Matter is purpose-built for data overlays — roads, labels and
+  boundaries stay readable while markers/clusters pop. No API key.
+- **License:** basemap © CARTO, map data © OpenStreetMap contributors
+  (ODbL). Attribution rendered in-app: `© OpenStreetMap contributors ©
+  CARTO`. CARTO's free basemap terms permit app use with attribution.
+- **Fallback:** plain OSM raster (`https://tile.openstreetmap.org/{z}/{x}
+  /{y}.png`) remains available via the env var; OSM's tile policy is
+  dev-scale only.
 - **Client:** MapLibre GL JS 5.x (web), flutter_map 8.x (mobile) — both
   render raster tiles natively; no provider SDK or vendor lock-in.
 

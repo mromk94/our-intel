@@ -263,7 +263,50 @@ export class GeographyService {
    * Privacy-preserving location for a report: the centroid of the chosen
    * locality/area. Users never have to expose precise GPS.
    */
-  async representativePoint(opts: { localityId?: string; adminAreaId?: string }) {
+  async representativePoint(opts: {
+    localityId?: string;
+    adminAreaId?: string;
+    countryId?: string;
+    landmarkId?: string;
+  }) {
+    if (opts.countryId) {
+      const [row] = await this.prisma.$queryRaw<
+        Array<{ lng: number; lat: number }>
+      >`SELECT ST_X(ST_Centroid(boundary::geometry)) AS lng,
+               ST_Y(ST_Centroid(boundary::geometry)) AS lat
+        FROM countries WHERE id = ${opts.countryId}::uuid
+        AND boundary IS NOT NULL`;
+      if (row) return { lng: row.lng, lat: row.lat, source: 'COUNTRY_CENTROID' };
+      // Many countries have no imported boundary — fall back to the
+      // centroid of their admin-area centres / locality points.
+      const [fallback] = await this.prisma.$queryRaw<
+        Array<{ lng: number; lat: number }>
+      >`WITH pts AS (
+          SELECT COALESCE(a.center::geometry,
+                   ST_Centroid(a.boundary::geometry)) AS g
+          FROM administrative_areas a
+          WHERE a.country_id = ${opts.countryId}::uuid
+            AND (a.center IS NOT NULL OR a.boundary IS NOT NULL)
+          UNION ALL
+          SELECT l.location::geometry FROM localities l
+          WHERE l.country_id = ${opts.countryId}::uuid AND l.location IS NOT NULL
+        )
+        SELECT ST_X(ST_Centroid(ST_Collect(g))) AS lng,
+               ST_Y(ST_Centroid(ST_Collect(g))) AS lat
+        FROM pts`;
+      if (fallback?.lng != null) {
+        return { lng: fallback.lng, lat: fallback.lat, source: 'COUNTRY_CHILD_CENTROID' };
+      }
+      throw new NotFoundException('Country not found or has no geometry');
+    }
+    if (opts.landmarkId) {
+      const [row] = await this.prisma.$queryRaw<
+        Array<{ lng: number; lat: number }>
+      >`SELECT ST_X(location::geometry) AS lng, ST_Y(location::geometry) AS lat
+        FROM landmarks WHERE id = ${opts.landmarkId}::uuid AND location IS NOT NULL`;
+      if (row) return { lng: row.lng, lat: row.lat, source: 'LANDMARK_POINT' };
+      throw new NotFoundException('Landmark not found or has no location');
+    }
     if (opts.localityId) {
       const [row] = await this.prisma.$queryRaw<
         Array<{ lng: number; lat: number }>
@@ -284,6 +327,6 @@ export class GeographyService {
       if (row) return { lng: row.lng, lat: row.lat, source: 'AREA_CENTROID' };
       throw new NotFoundException('Area not found or has no geometry');
     }
-    throw new NotFoundException('Provide localityId or adminAreaId');
+    throw new NotFoundException('Provide localityId, adminAreaId, countryId or landmarkId');
   }
 }

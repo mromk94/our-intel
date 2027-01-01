@@ -912,3 +912,47 @@ backend contracts; zero API shape changes.
 - Verified: api build + 170/170 tests (pulse bug fixed live), web tsc +
   next build clean, flutter analyze clean, feed screenshot confirms
   header/strip/selector.
+
+## OUR INTEL 2.0 — PROMPT 04: Immersive Intel Map (commit pending)
+
+Map rebuilt as a floating-control intelligence surface over a dark basemap.
+
+- **Basemap**: CARTO Dark Matter raster (dark_all) replaces OSM bright
+  tiles on web + mobile; NEXT_PUBLIC_MAP_TILE_URL env override, OSM kept
+  as documented fallback; attribution "© OpenStreetMap contributors ©
+  CARTO". MAP-PROVIDERS.md updated.
+- **Floating chrome** (all glass-floating, map unobstructed):
+  geo-search pill (top-center) → /v1/geography/search debounced 250ms →
+  representative-point flyTo (flyTo 1.4s, or jumpTo in lite); collapsible
+  Filters panel (top-left, active-count badge) with Category / Time /
+  Status / Layers / Performance groups; Hotspots panel bottom-left
+  (toggleable); atmospheric vignette overlay (pointer-events none).
+- **Markers**: category-colored dots with white halo; amber ring AND a
+  gentle rAF-driven expanding pulse ring on DEVELOPING/ACTIVE/ESCALATING
+  only (~5.7s sine, radius 12→20, opacity 0.55→0); clusters get amber
+  stroke when developing_count>0; count labels haloed.
+- **Marker preview**: glass floating card anchored to marker (re-projects
+  on map move), geo path, category chip, title, clamped desc,
+  verification badge + incident + reltime, "Open Intel →" accent button +
+  Follow area + close; easeTo(300ms) on select.
+- **Exploration**: /v1/geography/search hits all levels
+  (country/region/city/neighbourhood=locality/landmark) →
+  representative-point flyTo; country centroid falls back to
+  ST_Collect(child geometry) when no boundary polygon (US seed verified).
+  Geolocate control retained — GPS never required for search explore.
+- **Heatmap**: density now a real maplibre `heatmap` layer (weight=count,
+  teal→cyan→violet ramp, zoom-scaled radius/intensity) labelled "report
+  density — never severity" in panel + caption; respects all filters so
+  category-specific density works.
+- **Lite mode**: persisted localStorage 'oi-map-lite' (+auto-on under
+  prefers-reduced-motion): kills pulse rAF, vignette, density+hotspot
+  fetches, easeTo/flyTo→jumpTo, smaller markers (mobile).
+- **Mobile** (map.dart): same dark tiles, floating GlassPanel search +
+  results list, collapsible Filters FAB+panel, _IntelMarker pulse ring
+  (AnimatedBuilder, 1.8s), glass preview bottom sheet, lite mode via
+  SharedPreferences.
+- **Bug found live**: map boot crashed without WebGL — wrapped
+  maplibregl.Map in try/catch → glass fallback panel (lite-mode story).
+- Verified: api tsc+build, web tsc+next build clean (map route 280kB),
+  flutter analyze clean, all geo endpoints verified live; headless
+  screenshot can't render WebGL — visual check needs a real browser.
