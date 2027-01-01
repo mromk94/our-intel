@@ -1090,6 +1090,35 @@ active commission (read-only). Mobile follows.
     the requesting user + commission — AI-prepared material is always
     traceable to the human who asked for it.
 
+**Phase 3k — security & integrity audit (PROMPT 20)** ✅ landed
+
+17. `governance/security-audit.spec.ts` — 24 consolidated audit-invariant
+    specs: certify/vote/challenge status matrices (certification is
+    one-way from TALLYING only; ballots land only while VOTING is open;
+    challenges live only in TALLYING), RECALL structural lock
+    (`schedule()` never writes `kind`), and restriction auto-expiry
+    pinned as query predicates (`liftedAt`/`revokedAt`/`startsAt`/
+    `expiresAt` — expiry cannot silently regress).
+17a. **F-1 fixed**: receipt verification returned `candidacyId`/
+    `recallChoice` — a receipt was proof of HOW someone voted (coercion
+    / vote-selling vector). Now inclusion-only (`{counted, castAt}`);
+    the Prisma select no longer loads the choice; web receipt modal
+    updated.
+17b. Full re-verification: role-separation matrix (9 staff roles
+    immune, self, diplomats, sheriffs, jurisdiction fail-closed),
+    privilege-escalation vectors (commission spoof/reuse, hierarchical
+    grants, no client-hinted jurisdiction), electoral integrity
+    (one-ballot unique index, structural anonymity, digest recount,
+    override preserves resultRef), moderation (kind whitelist, geo
+    restrictions, appeal independence, reversal, COI, rate limit).
+17c. Live access matrix re-run on the dev stack — every tier returns
+    the expected 401/403/200 across petitions/audit/override/appeals/
+    users/certify/role-grant.
+17d. Deliverable: `docs/GOVERNANCE_SECURITY_AUDIT.md` — findings, test
+    report, regression results, migration report (39 applied, none
+    required by the audit), authorization matrix, outstanding issues,
+    remediation plan. Verdict: no unresolved critical findings.
+
 **Phase 4 — hardening**
 11. Recall elections, anomaly signals, observability dashboards,
     governance section in admin security logs (`governance.*` actions

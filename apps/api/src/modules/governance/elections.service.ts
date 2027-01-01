@@ -568,15 +568,16 @@ export class ElectionsService {
     const receiptHash = createHash('sha256').update(code).digest('hex');
     const ballot = await this.prisma.electionBallot.findUnique({
       where: { receiptHash },
-      select: { electionId: true, candidacyId: true, recallChoice: true, createdAt: true },
+      select: { electionId: true, createdAt: true },
     });
     if (!ballot || ballot.electionId !== electionId) {
       throw new NotFoundException('No ballot matches that receipt');
     }
-    return {
-      counted: true, candidacyId: ballot.candidacyId,
-      recallChoice: ballot.recallChoice, castAt: ballot.createdAt,
-    };
+    // Inclusion proof only — the choice is deliberately withheld. A receipt
+    // that revealed the ballot's content would let a voter PROVE their vote
+    // to a third party: coercion and vote-selling both collapse if no
+    // evidence of the chosen candidacy/choice can be produced.
+    return { counted: true, castAt: ballot.createdAt };
   }
 
   /**

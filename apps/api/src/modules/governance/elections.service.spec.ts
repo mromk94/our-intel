@@ -294,14 +294,16 @@ describe('ElectionsService — lifecycle', () => {
   });
 
   describe('receipt verification', () => {
-    it('confirms a ballot by receipt code', async () => {
+    it('confirms a ballot by receipt code — inclusion only, never the choice', async () => {
       const { s, prisma } = svc();
       prisma.electionBallot.findUnique.mockResolvedValue({
         electionId: 'e1', candidacyId: 'cand-1', createdAt: new Date(),
       });
       const out = await s.verifyReceipt('e1', 'receipt-code');
       expect(out.counted).toBe(true);
-      expect(out.candidacyId).toBe('cand-1');
+      // Coercion-resistance: a receipt must not prove HOW anyone voted.
+      expect(out).not.toHaveProperty('candidacyId');
+      expect(out).not.toHaveProperty('recallChoice');
       // The lookup is by hash — the raw code never leaves as a query value.
       expect(prisma.electionBallot.findUnique.mock.calls[0][0].where.receiptHash).toMatch(/^[0-9a-f]{64}$/);
     });

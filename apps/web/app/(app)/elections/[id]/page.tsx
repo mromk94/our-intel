@@ -78,7 +78,7 @@ export default function ElectionDetailPage() {
   const [receipt, setReceipt] = useState<string | null>(null);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [verifyCode, setVerifyCode] = useState('');
-  const [verified, setVerified] = useState<{ counted: boolean; candidacyId: string } | null>(null);
+  const [verified, setVerified] = useState<{ counted: boolean } | null>(null);
 
   useEffect(() => setSignedIn(!!getToken()), []);
 
@@ -120,7 +120,7 @@ export default function ElectionDetailPage() {
 
   const verifyReceipt = async () => {
     if (!e || !verifyCode.trim()) return;
-    const r = await api.get<{ counted: boolean; candidacyId: string }>(
+    const r = await api.get<{ counted: boolean }>(
       `/v1/governance/elections/${e.id}/receipt?code=${encodeURIComponent(verifyCode.trim())}`);
     if (!r.ok) { setVerified(null); return toast(r.error ?? 'No ballot matches that receipt', 'error'); }
     setVerified(r.data ?? null);
@@ -410,7 +410,7 @@ export default function ElectionDetailPage() {
           <Input placeholder="Receipt code" value={verifyCode} onChange={(ev) => setVerifyCode(ev.target.value)} />
           {verified ? (
             <p className="oi-meta" style={{ color: 'var(--oi-success, #2da56f)' }}>
-              Counted — ballot for candidacy {verified.candidacyId.slice(0, 8)}… is in this election's tally.
+              Counted — this ballot is in the election's tally set.
             </p>
           ) : null}
         </div>
