@@ -18,6 +18,7 @@ export function ScreenStub({
 }) {
   return (
     <main
+      className="oi-page-enter"
       style={{
         maxWidth: 'var(--oi-container-md)',
         margin: '0 auto',

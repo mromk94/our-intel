@@ -183,7 +183,7 @@ export default function LiveRoomPage() {
         )}
 
         <div className="live-room-top">
-          {b.status === 'LIVE' ? <span className="live-badge">● LIVE</span>
+          {b.status === 'LIVE' ? <span className="live-badge"><span className="live-dot oi-live-ring" aria-hidden="true" /> LIVE</span>
             : <span className="live-badge ended">{b.status}</span>}
           <span className="live-viewers">👁 {viewers}</span>
           {b.recordingEnabled ? <span className="live-rec">● REC</span> : null}

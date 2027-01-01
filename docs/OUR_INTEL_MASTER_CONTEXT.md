@@ -835,3 +835,35 @@ API contracts or navigation architecture touched.
 - Verified: next build 28 routes clean, web tsc clean, flutter analyze
   clean. Caveat: headless screenshots can't do backdrop-blur/WebGL —
   glass translucency + map tiles verify in a real browser.
+
+## OUR INTEL 2.0 — PROMPT 02: Motion & Spatial Interaction
+
+Reusable motion language on top of the existing token pipeline. Full spec:
+docs/design/MOTION-SYSTEM.md.
+
+- **Tokens**: motion.named extended (cardPress, navIndicator, screenEnter,
+  staggerStep, fabPresent, successPop, errorNudge, liveRing); emitted as
+  --oi-motion-* in tokens.css; AppMotion durations already generated to
+  tokens.dart. Rule: user-facing transitions ≤240ms; slow/slower ambient
+  only.
+- **Web** (ui.css): oi-page-enter on ScreenStub main (every screen),
+  oi-stagger 30ms/item on feed, oi-nav-pill accent rail on active rail
+  links, oi-press/card press scale, oi-pop/oi-nudge feedback classes,
+  oi-live-ring expanding ring on live badges, .oi-fab floating control
+  (applied to "N new reports" pill + clips +), oi-content-swap. All
+  transform/opacity only; global prefers-reduced-motion collapses all.
+- **Mobile** (design_system/motion.dart): AppCurves, OiMotion.reduce/.of
+  reduced-motion gate, OiHaptics (nav/select/success/warning tiers),
+  OiPressable (scale press, optional haptic), OiSuccessPop,
+  OiPageTransition (fade+4.5% rise) wired via _oiPage pageBuilder on ALL
+  pushed routes; tab branches keep IndexedStack state.
+- **Floating nav** (shell.dart): 66px glass pill, safe-area margins,
+  20σ backdrop blur + solid fallback, edge-light border + drop shadow,
+  animated accent indicator + icon cross-fade, center 52px gradient
+  Report circle (no overlap), haptics on taps.
+- **Microinteraction coverage**: FilterChipOi animated active state +
+  selection haptic (all filter chips), IntelCard press scale, live
+  badges pulse+ring, buttons already had 0.97 press.
+- Verified: web tsc clean, flutter analyze clean, home screenshot OK.
+  Deferred: real-device frame profiling (docs note the only continuous
+  animations are 3 transform-only ambient orbs).

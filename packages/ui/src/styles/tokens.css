@@ -208,6 +208,25 @@
   --oi-ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
   --oi-ease-emphasized: cubic-bezier(0.2, 0, 0, 1.2);
 
+  /* Named motion (tokens.motion.named) — duration per action class */
+  --oi-motion-button-press: 80ms;
+  --oi-motion-card-press: 120ms;
+  --oi-motion-nav-transition: 240ms;
+  --oi-motion-nav-indicator: 200ms;
+  --oi-motion-screen-enter: 280ms;
+  --oi-motion-card-enter: 240ms;
+  --oi-motion-stagger-step: 30ms;
+  --oi-motion-fab-present: 240ms;
+  --oi-motion-sheet-present: 320ms;
+  --oi-motion-modal-present: 200ms;
+  --oi-motion-success-pop: 320ms;
+  --oi-motion-error-nudge: 240ms;
+  --oi-motion-live-pulse: 1600ms;
+  --oi-motion-live-ring: 1800ms;
+  --oi-motion-feed-refresh: 400ms;
+  --oi-motion-media-fade: 240ms;
+  --oi-motion-skeleton-shimmer: 1400ms;
+
   --oi-z-sticky: 10;
   --oi-z-nav: 50;
   --oi-z-overlay: 100;

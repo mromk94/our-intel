@@ -119,7 +119,7 @@ export default function LivePage() {
             <Link key={b.id} href={`/live/${b.id}`} className="live-card">
               <div className="live-card-top">
                 {b.status === 'LIVE'
-                  ? <span className="live-badge">● LIVE</span>
+                  ? <span className="live-badge"><span className="live-dot oi-live-ring" aria-hidden="true" /> LIVE</span>
                   : <span className="live-badge ended">REPLAY</span>}
                 <span className="live-viewers">👁 {b.viewerCount}{b.peakViewers > b.viewerCount ? ` · peak ${b.peakViewers}` : ''}</span>
               </div>

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
 import 'theme.dart';
 import 'tokens.dart';
 
@@ -280,11 +281,20 @@ class FilterChipOi extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: active ? scheme.primary.withValues(alpha: 0.12) : scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+    return AnimatedContainer(
+      duration: OiMotion.of(context, AppMotion.fast),
+      curve: AppCurves.standard,
+      decoration: BoxDecoration(
+        color: active ? scheme.primary.withValues(alpha: 0.12) : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+      ),
       child: InkWell(
-        onTap: onTap,
+        onTap: onTap == null
+            ? null
+            : () {
+                OiHaptics.select();
+                onTap!();
+              },
         borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -345,7 +355,8 @@ class IntelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Card(
+    return OiPressable(
+      child: Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.md.toDouble()),
@@ -403,6 +414,7 @@ class IntelCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

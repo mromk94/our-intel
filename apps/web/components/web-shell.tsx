@@ -103,7 +103,12 @@ export function WebShell({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
           {primary.map((item) => (
-            <Link key={item.href} href={item.href} className={isActive(item.href) ? 'active' : ''}>
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`oi-nav-pill${isActive(item.href) ? ' active' : ''}`}
+              data-active={isActive(item.href)}
+            >
               <span aria-hidden="true">{item.icon}</span>
               {item.label}
             </Link>
@@ -123,7 +128,12 @@ export function WebShell({ children }: { children: React.ReactNode }) {
             }}
           />
           {secondary.map((item) => (
-            <Link key={item.href} href={item.href} className={isActive(item.href) ? 'active' : ''}>
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`oi-nav-pill${isActive(item.href) ? ' active' : ''}`}
+              data-active={isActive(item.href)}
+            >
               <span aria-hidden="true">{item.icon}</span>
               {item.label}
             </Link>

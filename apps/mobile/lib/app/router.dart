@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../design_system/motion.dart';
 import '../design_system/showcase.dart';
+import '../design_system/tokens.dart';
 import '../screens/auth.dart';
 import '../screens/composer.dart';
 import '../screens/home.dart';
@@ -58,6 +60,15 @@ abstract final class AppRoutes {
   static const authSetup = '/auth/setup';
 }
 
+/// Standard pushed-page transition — fade + gentle rise, spatial continuity.
+CustomTransitionPage<void> _oiPage(Widget child) => CustomTransitionPage(
+      child: child,
+      transitionDuration: AppMotion.normal,
+      reverseTransitionDuration: AppMotion.fast,
+      transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+          OiPageTransition(animation: animation, child: child),
+    );
+
 final appRouter = GoRouter(
   initialLocation: AppRoutes.home,
   routes: [
@@ -66,16 +77,16 @@ final appRouter = GoRouter(
       builder: (context, state, shell) => AppShell(navigationShell: shell),
       branches: [
         StatefulShellBranch(routes: [
-          GoRoute(path: AppRoutes.home, builder: (_, __) => const HomeScreen()),
+          GoRoute(path: AppRoutes.home, pageBuilder: (_, __) => _oiPage(const HomeScreen())),
         ]),
         StatefulShellBranch(routes: [
-          GoRoute(path: AppRoutes.map, builder: (_, __) => const MapScreen()),
+          GoRoute(path: AppRoutes.map, pageBuilder: (_, __) => _oiPage(const MapScreen())),
         ]),
         StatefulShellBranch(routes: [
-          GoRoute(path: AppRoutes.clips, builder: (_, __) => const ClipsScreen()),
+          GoRoute(path: AppRoutes.clips, pageBuilder: (_, __) => _oiPage(const ClipsScreen())),
         ]),
         StatefulShellBranch(routes: [
-          GoRoute(path: AppRoutes.profile, builder: (_, __) => const ProfileScreen()),
+          GoRoute(path: AppRoutes.profile, pageBuilder: (_, __) => _oiPage(const ProfileScreen())),
         ]),
       ],
     ),
@@ -92,55 +103,55 @@ final appRouter = GoRouter(
     // ---- Intel detail + timeline ----
     GoRoute(
       path: '/intel/:id',
-      builder: (_, s) => IntelDetailScreen(intelId: s.pathParameters['id']!),
+      pageBuilder: (_, s) => _oiPage(IntelDetailScreen(intelId: s.pathParameters['id']!)),
     ),
     GoRoute(
       path: '/intel/:id/timeline',
-      builder: (_, s) => IntelTimelineScreen(intelId: s.pathParameters['id']!),
+      pageBuilder: (_, s) => _oiPage(IntelTimelineScreen(intelId: s.pathParameters['id']!)),
     ),
 
     // ---- Secondary destinations ----
-    GoRoute(path: AppRoutes.search, builder: (_, __) => const SearchScreen()),
+    GoRoute(path: AppRoutes.search, pageBuilder: (_, __) => _oiPage(const SearchScreen())),
     GoRoute(
       path: '/search/results',
-      builder: (_, s) => SearchResultsScreen(query: s.uri.queryParameters['q'] ?? ''),
+      pageBuilder: (_, s) => _oiPage(SearchResultsScreen(query: s.uri.queryParameters['q'] ?? '')),
     ),
-    GoRoute(path: AppRoutes.trends, builder: (_, __) => const TrendsScreen()),
-    GoRoute(path: AppRoutes.live, builder: (_, __) => const LiveDiscoveryScreen()),
-    GoRoute(path: AppRoutes.ai, builder: (_, __) => const AiAssistantScreen()),
+    GoRoute(path: AppRoutes.trends, pageBuilder: (_, __) => _oiPage(const TrendsScreen())),
+    GoRoute(path: AppRoutes.live, pageBuilder: (_, __) => _oiPage(const LiveDiscoveryScreen())),
+    GoRoute(path: AppRoutes.ai, pageBuilder: (_, __) => _oiPage(const AiAssistantScreen())),
     GoRoute(
       path: '/live/:id',
-      builder: (_, s) => LiveRoomScreen(broadcastId: s.pathParameters['id']!),
+      pageBuilder: (_, s) => _oiPage(LiveRoomScreen(broadcastId: s.pathParameters['id']!)),
     ),
-    GoRoute(path: AppRoutes.notifications, builder: (_, __) => const NotificationsScreen()),
-    GoRoute(path: AppRoutes.messages, builder: (_, __) => const MessagesScreen()),
-    GoRoute(path: AppRoutes.collections, builder: (_, __) => const CollectionsScreen()),
+    GoRoute(path: AppRoutes.notifications, pageBuilder: (_, __) => _oiPage(const NotificationsScreen())),
+    GoRoute(path: AppRoutes.messages, pageBuilder: (_, __) => _oiPage(const MessagesScreen())),
+    GoRoute(path: AppRoutes.collections, pageBuilder: (_, __) => _oiPage(const CollectionsScreen())),
 
     // ---- User experience ----
     GoRoute(
       path: '/user/:id',
-      builder: (_, s) => PublicProfileScreen(userId: s.pathParameters['id']!),
+      pageBuilder: (_, s) => _oiPage(PublicProfileScreen(userId: s.pathParameters['id']!)),
     ),
-    GoRoute(path: AppRoutes.editProfile, builder: (_, __) => const EditProfileScreen()),
+    GoRoute(path: AppRoutes.editProfile, pageBuilder: (_, __) => _oiPage(const EditProfileScreen())),
     GoRoute(path: AppRoutes.followers, builder: (_, __) => const FollowListScreen(kind: 'followers')),
     GoRoute(path: AppRoutes.following, builder: (_, __) => const FollowListScreen(kind: 'following')),
 
     // ---- Settings ----
-    GoRoute(path: AppRoutes.settings, builder: (_, __) => const SettingsScreen()),
-    GoRoute(path: AppRoutes.settingsAccount, builder: (_, __) => const AccountSettingsScreen()),
-    GoRoute(path: AppRoutes.settingsPrivacy, builder: (_, __) => const PrivacySettingsScreen()),
+    GoRoute(path: AppRoutes.settings, pageBuilder: (_, __) => _oiPage(const SettingsScreen())),
+    GoRoute(path: AppRoutes.settingsAccount, pageBuilder: (_, __) => _oiPage(const AccountSettingsScreen())),
+    GoRoute(path: AppRoutes.settingsPrivacy, pageBuilder: (_, __) => _oiPage(const PrivacySettingsScreen())),
     GoRoute(
       path: AppRoutes.settingsNotifications,
-      builder: (_, __) => const NotificationSettingsScreen(),
+      pageBuilder: (_, __) => _oiPage(const NotificationSettingsScreen()),
     ),
-    GoRoute(path: AppRoutes.settingsBlocked, builder: (_, __) => const BlockedAccountsScreen()),
-    GoRoute(path: AppRoutes.settingsStatus, builder: (_, __) => const BackendStatusScreen()),
-    GoRoute(path: AppRoutes.designSystem, builder: (_, __) => const DesignSystemScreen()),
+    GoRoute(path: AppRoutes.settingsBlocked, pageBuilder: (_, __) => _oiPage(const BlockedAccountsScreen())),
+    GoRoute(path: AppRoutes.settingsStatus, pageBuilder: (_, __) => _oiPage(const BackendStatusScreen())),
+    GoRoute(path: AppRoutes.designSystem, pageBuilder: (_, __) => _oiPage(const DesignSystemScreen())),
 
     // ---- Authentication ----
-    GoRoute(path: AppRoutes.authWelcome, builder: (_, __) => const WelcomeScreen()),
-    GoRoute(path: AppRoutes.authRegister, builder: (_, __) => const RegisterScreen()),
-    GoRoute(path: AppRoutes.authLogin, builder: (_, __) => const LoginScreen()),
+    GoRoute(path: AppRoutes.authWelcome, pageBuilder: (_, __) => _oiPage(const WelcomeScreen())),
+    GoRoute(path: AppRoutes.authRegister, pageBuilder: (_, __) => _oiPage(const RegisterScreen())),
+    GoRoute(path: AppRoutes.authLogin, pageBuilder: (_, __) => _oiPage(const LoginScreen())),
     GoRoute(
       path: AppRoutes.authVerifyEmail,
       builder: (_, __) => const VerifyScreen(channel: 'email'),
@@ -149,7 +160,7 @@ final appRouter = GoRouter(
       path: AppRoutes.authVerifyPhone,
       builder: (_, __) => const VerifyScreen(channel: 'phone'),
     ),
-    GoRoute(path: AppRoutes.authRecover, builder: (_, __) => const RecoverScreen()),
-    GoRoute(path: AppRoutes.authSetup, builder: (_, __) => const AccountSetupScreen()),
+    GoRoute(path: AppRoutes.authRecover, pageBuilder: (_, __) => _oiPage(const RecoverScreen())),
+    GoRoute(path: AppRoutes.authSetup, pageBuilder: (_, __) => _oiPage(const AccountSetupScreen())),
   ],
 );

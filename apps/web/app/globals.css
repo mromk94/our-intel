@@ -88,7 +88,11 @@ body {
   background: linear-gradient(135deg, var(--oi-accent-primary), var(--oi-accent-primary-active));
   color: #fff; font-size: 26px;
   box-shadow: var(--oi-glass-edge-strong), 0 8px 24px rgba(57, 167, 255, .35);
+  transition: transform var(--oi-motion-card-press) var(--oi-ease-standard);
+  animation: oi-fab-in var(--oi-motion-fab-present) var(--oi-ease-decelerate) both;
 }
+.clips-new:hover { transform: translateY(-2px) scale(1.04); }
+.clips-new:active { transform: scale(0.92); }
 .clips-form { max-width: 560px; margin: 0 auto; padding: 24px; color: var(--oi-text-primary); }
 .clips-form label { display: block; margin: 14px 0 6px; font-size: 13px; opacity: .8; }
 .clips-form input[type=text], .clips-form textarea, .clips-form select {
@@ -154,8 +158,9 @@ body {
   transform: translateY(-1px);
 }
 .live-card-top { display: flex; justify-content: space-between; align-items: center; }
-.live-badge { color: #f87171; font-weight: 700; font-size: 13px; }
+.live-badge { color: #f87171; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; gap: 7px; }
 .live-badge.ended { color: #9ca3af; }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f87171; }
 .live-viewers { color: #9ca3af; font-size: 12px; }
 .live-card h3 { margin: 8px 0 4px; font-size: 15px; }
 .live-card-meta { color: #9ca3af; font-size: 12px; margin: 0; }

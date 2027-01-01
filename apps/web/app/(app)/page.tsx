@@ -178,11 +178,14 @@ export default function HomePage() {
 
       {newReports > 0 && (
         <button
-          className="oi-caption"
+          className="oi-caption oi-fab--enter"
           style={{
-            border: 'none', background: 'var(--oi-accent-primary)', color: '#fff',
-            cursor: 'pointer', borderRadius: 999, padding: '6px 14px',
-            marginBottom: 'var(--oi-space-3)', alignSelf: 'center',
+            position: 'fixed', top: 68, left: '50%', translate: '-50% 0',
+            zIndex: 'var(--oi-z-nav)',
+            border: '1px solid rgba(57,167,255,0.4)',
+            background: 'linear-gradient(135deg, var(--oi-accent-primary), var(--oi-accent-primary-active))',
+            color: '#fff', cursor: 'pointer', borderRadius: 999, padding: '8px 16px',
+            boxShadow: '0 4px 20px rgba(57,167,255,0.35), var(--oi-shadow-3)',
           }}
           onClick={() => { setNewReports(0); void load(segment, true); }}
         >
@@ -207,7 +210,7 @@ export default function HomePage() {
         />
       )}
 
-      <div className="oi-stack" style={{ gap: 'var(--oi-space-5)' }}>
+      <div className="oi-stack oi-stagger" style={{ gap: 'var(--oi-space-5)' }}>
         {items.map((c) => (
           <div key={c.id}>
             <IntelCard

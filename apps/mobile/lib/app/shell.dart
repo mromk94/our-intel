@@ -4,13 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../design_system/glass.dart';
+import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 import 'router.dart';
 
-/// Primary mobile navigation — five destinations:
-///   Home · Map · [REPORT] · Clips · Profile
-/// Report is a raised, accent-colored center action that pushes the composer
-/// modally (it is a creation flow, not a browsing destination).
+/// Primary mobile navigation — a floating glass pill carrying all five
+/// destinations:  Home · Map · [REPORT] · Clips · Profile
+///
+/// Report is a raised accent circle centered inside the pill — visually
+/// prominent without stealing a tap target. The pill is safe-area aware,
+/// translucent (backdrop blur when the device supports it), and items
+/// animate their active state (icon cross-fade + accent indicator).
 class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.navigationShell});
 
@@ -22,50 +26,64 @@ class AppShell extends StatelessWidget {
     final index = navigationShell.currentIndex;
     final blur = GlassConfig.blurAllowed(context);
     return Scaffold(
-      extendBody: blur,
+      extendBody: true,
       body: navigationShell,
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'report-fab',
-        onPressed: () => context.push(AppRoutes.compose),
-        tooltip: 'Report',
-        backgroundColor: scheme.primary,
-        foregroundColor: scheme.onPrimary,
-        shape: const CircleBorder(),
-        child: const Icon(Icons.add, size: 30),
-      ),
-      bottomNavigationBar: ClipRect(
-        child: BackdropFilter(
-          filter: blur ? ImageFilter.blur(sigmaX: 18, sigmaY: 18) : ImageFilter.blur(),
-          child: BottomAppBar(
-        color: blur
-            ? scheme.surface.withValues(alpha: 0.72)
-            : scheme.surface,
-        height: 64,
-        padding: EdgeInsets.zero,
-        child: Row(
-          children: [
-            _NavItem(icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Home',
-                active: index == 0, onTap: () => _go(0)),
-            _NavItem(icon: Icons.map_outlined, activeIcon: Icons.map, label: 'Map',
-                active: index == 1, onTap: () => _go(1)),
-            const Expanded(child: SizedBox()), // FAB dock gap
-            _NavItem(icon: Icons.play_circle_outline, activeIcon: Icons.play_circle,
-                label: 'Clips', active: index == 2, onTap: () => _go(2)),
-            _NavItem(icon: Icons.person_outline, activeIcon: Icons.person, label: 'Profile',
-                active: index == 3, onTap: () => _go(3)),
-          ],
-        ),
-      ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+          child: BackdropFilter(
+            filter:
+                blur ? ImageFilter.blur(sigmaX: 20, sigmaY: 20) : ImageFilter.blur(),
+            child: Container(
+              height: 66,
+              decoration: BoxDecoration(
+                color: blur
+                    ? scheme.surface.withValues(alpha: 0.72)
+                    : scheme.surface,
+                borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+                border: Border.all(
+                  color: const Color(0xFF94BEE9).withValues(alpha: 0.14),
+                  width: 1,
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 24,
+                    offset: Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  _NavItem(icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Home',
+                      active: index == 0, onTap: () => _go(0)),
+                  _NavItem(icon: Icons.map_outlined, activeIcon: Icons.map, label: 'Map',
+                      active: index == 1, onTap: () => _go(1)),
+                  _ReportButton(onTap: () {
+                    OiHaptics.success();
+                    context.push(AppRoutes.compose);
+                  }),
+                  _NavItem(icon: Icons.play_circle_outline, activeIcon: Icons.play_circle,
+                      label: 'Clips', active: index == 2, onTap: () => _go(2)),
+                  _NavItem(icon: Icons.person_outline, activeIcon: Icons.person, label: 'Profile',
+                      active: index == 3, onTap: () => _go(3)),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 
-  void _go(int i) => navigationShell.goBranch(
-        i,
-        initialLocation: i == navigationShell.currentIndex,
-      );
+  void _go(int i) {
+    OiHaptics.nav();
+    navigationShell.goBranch(
+      i,
+      initialLocation: i == navigationShell.currentIndex,
+    );
+  }
 }
 
 class _NavItem extends StatelessWidget {
@@ -93,7 +111,32 @@ class _NavItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(active ? activeIcon : icon, size: 24, color: color),
+            // Active indicator — a small accent pill that springs in.
+            AnimatedContainer(
+              duration: OiMotion.of(context, AppMotion.fast),
+              curve: AppCurves.emphasized,
+              width: active ? 14 : 0,
+              height: 3,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                borderRadius: BorderRadius.circular(AppRadius.pill.toDouble()),
+              ),
+            ),
+            const SizedBox(height: 3),
+            // Icon cross-fade between outlined/filled variants.
+            AnimatedSwitcher(
+              duration: OiMotion.of(context, AppMotion.fast),
+              transitionBuilder: (child, anim) => ScaleTransition(
+                scale: CurvedAnimation(parent: anim, curve: AppCurves.emphasized),
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+              child: Icon(
+                active ? activeIcon : icon,
+                key: ValueKey(active),
+                size: 24,
+                color: color,
+              ),
+            ),
             const SizedBox(height: 2),
             Text(
               label,
@@ -103,6 +146,45 @@ class _NavItem extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReportButton extends StatelessWidget {
+  const _ReportButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return OiPressable(
+      scale: 0.92,
+      onTap: onTap,
+      child: Tooltip(
+        message: 'Report',
+        child: Container(
+          width: 52,
+          height: 52,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF39A7FF), Color(0xFF1F8FE8)],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: scheme.primary.withValues(alpha: 0.4),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Icon(Icons.add_rounded, color: scheme.onPrimary, size: 30),
         ),
       ),
     );

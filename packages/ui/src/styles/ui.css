@@ -832,3 +832,136 @@
 @media (prefers-reduced-transparency: reduce) {
   .oi-page-head { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+
+/* ==========================================================================
+   MOTION SYSTEM — named-motion durations live in tokens.css
+   (--oi-motion-*). All effects are transform/opacity only (compositor-safe).
+   prefers-reduced-motion: reduce is enforced globally above (1ms/1 iteration),
+   so every animation here degrades to a static state automatically.
+   ========================================================================== */
+
+/* ── Interaction feedback ─────────────────────────────────────────────── */
+.oi-press {
+  transition: transform var(--oi-motion-card-press) var(--oi-ease-standard);
+}
+.oi-press:active { transform: scale(0.97); }
+.oi-card--interactive:active {
+  transform: scale(0.985);
+  transition-duration: var(--oi-motion-card-press);
+}
+
+@keyframes oi-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+.oi-pop { animation: oi-pop var(--oi-motion-success-pop) var(--oi-ease-emphasized) both; }
+
+@keyframes oi-nudge {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+.oi-nudge { animation: oi-nudge var(--oi-motion-error-nudge) var(--oi-ease-standard) both; }
+
+/* ── Navigation ───────────────────────────────────────────────────────── */
+.oi-page-enter {
+  animation: oi-rise var(--oi-motion-screen-enter) var(--oi-ease-decelerate) both;
+}
+/* Active nav indicator — a thin accent rail that slides/fades in */
+.oi-nav-pill { position: relative; }
+.oi-nav-pill::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: var(--oi-radius-pill);
+  background: var(--oi-accent-primary);
+  box-shadow: 0 0 8px rgba(57, 167, 255, 0.55);
+  transform: scaleY(0);
+  opacity: 0;
+  transition:
+    transform var(--oi-motion-nav-indicator) var(--oi-ease-emphasized),
+    opacity var(--oi-motion-nav-indicator) var(--oi-ease-standard);
+}
+.oi-nav-pill[data-active='true']::after {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+/* ── Staggered feed entry — cheap: pure animation-delay, transform only ── */
+.oi-stagger > * {
+  animation: oi-rise var(--oi-motion-card-enter) var(--oi-ease-decelerate) both;
+}
+.oi-stagger > *:nth-child(2) { animation-delay: calc(var(--oi-motion-stagger-step) * 1); }
+.oi-stagger > *:nth-child(3) { animation-delay: calc(var(--oi-motion-stagger-step) * 2); }
+.oi-stagger > *:nth-child(4) { animation-delay: calc(var(--oi-motion-stagger-step) * 3); }
+.oi-stagger > *:nth-child(5) { animation-delay: calc(var(--oi-motion-stagger-step) * 4); }
+.oi-stagger > *:nth-child(6) { animation-delay: calc(var(--oi-motion-stagger-step) * 5); }
+.oi-stagger > *:nth-child(n+7) { animation-delay: calc(var(--oi-motion-stagger-step) * 6); }
+
+/* ── Live indicators ──────────────────────────────────────────────────── */
+@keyframes oi-ring {
+  0% { transform: scale(0.6); opacity: 0.8; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+.oi-live-ring { position: relative; }
+.oi-live-ring::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--oi-color-live, #ff5470);
+  animation: oi-ring var(--oi-motion-live-ring) var(--oi-ease-decelerate) infinite;
+  pointer-events: none;
+}
+
+/* ── Floating contextual control ──────────────────────────────────────── */
+@keyframes oi-fab-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.oi-fab {
+  position: fixed;
+  z-index: var(--oi-z-nav);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid var(--oi-glass-border);
+  background: var(--oi-glass-solid-floating);
+  color: var(--oi-text-primary);
+  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-3);
+  cursor: pointer;
+  transition:
+    transform var(--oi-motion-card-press) var(--oi-ease-standard),
+    box-shadow var(--oi-dur-normal) var(--oi-ease-standard);
+}
+.oi-fab:hover { transform: translateY(-2px); box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-4); }
+.oi-fab:active { transform: scale(0.94); }
+.oi-fab--accent {
+  background: linear-gradient(135deg, var(--oi-accent-primary) 0%, var(--oi-accent-primary-active) 100%);
+  color: var(--oi-text-on-accent);
+  border-color: rgba(57, 167, 255, 0.4);
+  box-shadow: 0 4px 20px rgba(57, 167, 255, 0.35), var(--oi-shadow-3);
+}
+.oi-fab--enter { animation: oi-fab-in var(--oi-motion-fab-present) var(--oi-ease-decelerate) both; }
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .oi-fab:not(.oi-fab--accent) {
+    background: var(--oi-glass-bg-floating);
+    -webkit-backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+    backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
+  }
+}
+
+/* ── Loading motion — soft cross-fade for skeleton → content ─────────── */
+.oi-content-swap {
+  animation: oi-fade-in var(--oi-motion-feed-refresh) var(--oi-ease-standard) both;
+}
