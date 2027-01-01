@@ -488,13 +488,29 @@ dedicated analytics → unflag. Same doctrine as governance P21.
 > `GET /reputation/me/trust` explainability (factors + provisional +
 > APPEAL review path). `leaderboardEligible` rides the assessment for
 > P05 consumers. No authority writes — spec-pinned by absent delegates.
+>
+> **P05 shipped** (migration 44 `20270202020000_civic_ranks` +
+> 45 `…_rank_holding_column_consistency` — `RankHolding` immutable
+> history, `CivicRank` visual/config columns). `RanksService` evaluates
+> multi-criteria eligibility (points + qualifying reports + validated
+> count + trust label + account age + type diversity + corroborations +
+> corrections — never points alone), promotes on `GET /reputation/me/
+> rank` read: ACTIVE `RankHolding` (criteria `version` + `satisfied`
+> check snapshot) + supersede prior + account mirror + outbox
+> `reputation.rank_awarded` → REPUTATION notification. Holdings are
+> permanent: promotion supersedes, documented review revokes
+> (`revokedBy`+`revokeReason`, fallback to next ACTIVE), inactivity
+> never erases. Six ranks seeded (witness→legacy). Admin surface:
+> `GET/POST /admin/reputation/ranks`, `PUT /ranks/:key` (bump version),
+> `GET /ranks/:key/{impact,preview}`, `POST /holdings/:id/revoke` —
+> all audited; edits never rewrite earned holdings.
 
 | Prompt | Scope | Depends |
 |---|---|---|
 | **02** ✅ | Schema migration (models + enum) + `ReputationAccount`/`CivicRank`/`ReputationRule` seeds-empty + points engine (evaluate + write-path hooks on existing ledger sites) + `/reputation/me` upgrade. *Deferred to P03: trust computation (trustScore stays 0 until the rank engine defines reliability).* | — |
 | **03** ✅ | Central points engine + configurable reward rules + anti-farming flags + admin rule/flag/correction surface. | — |
 | **04** ✅ | Trust & quality engine — versioned decayed-evidence scoring, configurable labels, explainability + review path, no-authority invariant. | — |
-| **03** | Civic ranks: config catalogue, evaluation, `RecognitionRecord` writes, rank-change outbox → notification | 02 |
+| **05** ✅ | Civic ranks: seeded 6-rank catalogue, multi-criteria evaluation + promotion, immutable `RankHolding` history, award outbox → notification, admin create/edit/preview/impact/revoke. | 02 |
 | **04** | Badges: catalogue, EARNED criteria engine, TITLE geo-unique, SPECIAL admin grants, revoke/expire lifecycle, holders API | 02 |
 | **05** | Leaderboards: sweep snapshots, geo scopes, query API, placement recognition | 02 |
 | **06** | Recognition surfaces: profile card, shelf, timeline, leaderboard page, badge catalogue page, nav, notification rendering | 03–05 |

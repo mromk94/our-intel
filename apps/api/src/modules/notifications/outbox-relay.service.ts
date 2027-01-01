@@ -90,7 +90,28 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
       'governance.challenge_decided': (e) => this.onGovernance(e),
       'governance.candidacy_disqualified': (e) => this.onGovernance(e),
       'governance.admin_alarm': (e) => this.onGovernance(e),
+      // ---- civic reputation (cycle 2) — rank/badge/recognition events.
+      'reputation.rank_awarded': (e) => this.onReputation(e),
     };
+  }
+
+  // Reputation events are direct-to-user notifications — the payload
+  // declares its audience; kind REPUTATION keeps pref toggles per-domain.
+  private async onReputation(evt: OutboxEvent) {
+    const p = evt.payload as Payload;
+    const key = `${p.key ?? evt.eventType}:${evt.aggregateId}`;
+    const userIds = (p.userIds as string[] | undefined) ?? [];
+    for (const userId of userIds) {
+      await this.dispatch.notify({
+        userId,
+        kind: 'REPUTATION',
+        title: p.title as string,
+        body: (p.body as string) ?? undefined,
+        targetType: (p.targetType as TargetType | undefined) ?? 'USER',
+        targetId: (p.targetId as string) ?? evt.aggregateId,
+        dedupeKey: `${key}:${userId}`,
+      });
+    }
   }
 
   private readonly handlers: Record<string, Handler>;

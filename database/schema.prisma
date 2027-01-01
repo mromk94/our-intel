@@ -487,6 +487,9 @@ model User {
   reputationFlags     ReputationFlag[]     @relation("reputation_flag_user")
   reputationFlagsResolved ReputationFlag[] @relation("reputation_flag_resolver")
   trustAssessments    TrustAssessment[]
+  rankHoldings        RankHolding[]       @relation("rank_holding_user")
+  ranksRevoked        RankHolding[]       @relation("rank_revoked_by")
+  ranksUpdated        CivicRank[]         @relation("rank_updated_by")
 
   @@index([status])
   @@map("users")
@@ -1948,24 +1951,77 @@ model IntelPointTransaction {
   @@map("intel_point_transactions")
 }
 
-/// Civic rank catalogue — configured tiers the rank engine evaluates (P03).
+/// Civic rank catalogue — configured tiers the rank engine evaluates (P05).
+/// Recognition classifications only — ranks confer NO authority.
+/// Visual metadata is design-ready data (icon/artwork/accent); the backend
+/// never hardcodes presentation — clients render it.
 model CivicRank {
   id        String  @id @default(uuid()) @db.Uuid
-  /// Stable machine key — 'observer', 'correspondent', 'chronicler', …
+  /// Stable machine key — 'witness', 'observer', 'pathfinder', …
   key       String  @unique
+  /// Display name + description — content, not code.
   name      String
+  description String?
   /// Ordinal seniority — higher = senior tier.
   position  Int
-  /// Machine-evaluable requirements:
-  /// {minPoints, minTrust, minAccountDays, minValidatedReports}
+  /// Machine-evaluable requirements, all optional:
+  /// {minPoints, minQualifyingReports, minValidated, minTrust,
+  ///  minAccountDays, minDistinctTypes, minCorroborations, minCorrections}
   criteria  Json    @db.JsonB
+  /// Design-ready presentation references.
   icon      String?
+  artwork   String?
+  accent    String?
+  /// Whether the rank appears on public profiles/leaderboards.
+  publicVisible Boolean @default(true) @map("public_visible")
+  /// Bumped on criteria edits — holdings stamp the version they earned
+  /// under so rule changes never rewrite history.
+  version   Int     @default(1)
+  /// Future-award switch — disabling never revokes earned holdings.
   active    Boolean @default(true)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedById String? @map("updated_by_id") @db.Uuid
 
   holders ReputationAccount[]
+  holdings RankHolding[]
+  updatedBy User? @relation("rank_updated_by", fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("civic_ranks")
+}
+
+enum RankHoldingStatus {
+  /// Currently held — mirrors ReputationAccount.rankId.
+  ACTIVE
+  /// Promoted past — the achievement stays in the historical record.
+  SUPERSEDED
+  /// Documented-review revocation — preserved with reason + actor.
+  REVOKED
+}
+
+/// Immutable rank history — every earned rank is a permanent record.
+/// Inactivity never erases a holding; only a documented review revokes.
+model RankHolding {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  rankId      String            @map("rank_id") @db.Uuid
+  status      RankHoldingStatus @default(ACTIVE)
+  /// The rank criteria version this holding was earned under.
+  rankVersion Int               @map("rank_version")
+  /// Criteria snapshot at award time — self-describing achievement.
+  satisfied   Json?             @db.JsonB
+  earnedAt    DateTime          @default(now()) @map("earned_at") @db.Timestamptz
+  supersededAt DateTime?        @map("superseded_at") @db.Timestamptz
+  revokedAt   DateTime?         @map("revoked_at") @db.Timestamptz
+  revokedById String?           @map("revoked_by_id") @db.Uuid
+  revokeReason String?            @map("revoke_reason")
+
+  user      User      @relation("rank_holding_user", fields: [userId], references: [id], onDelete: Cascade)
+  rank      CivicRank @relation(fields: [rankId], references: [id])
+  revokedBy User?     @relation("rank_revoked_by", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([rankId, status])
+  @@map("rank_holdings")
 }
 
 /// Materialized balance + standing projection — derived, rebuildable, and

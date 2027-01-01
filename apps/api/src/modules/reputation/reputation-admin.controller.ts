@@ -14,6 +14,7 @@ import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { MODERATION, TRUST_SAFETY } from '../../common/auth/staff-roles';
 import type { RewardRule } from '../../common/ledger';
+import { RanksService, type RankCriteria } from './ranks.service';
 import { RewardsService } from './rewards.service';
 
 /**
@@ -25,7 +26,10 @@ import { RewardsService } from './rewards.service';
 @ApiBearerAuth()
 @Controller({ path: 'admin/reputation', version: '1' })
 export class ReputationAdminController {
-  constructor(private readonly rewards: RewardsService) {}
+  constructor(
+    private readonly rewards: RewardsService,
+    private readonly ranks: RanksService,
+  ) {}
 
   @Get('rules')
   @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
@@ -75,5 +79,66 @@ export class ReputationAdminController {
     @Body() dto: { userId: string; amount: number; reason: string },
   ) {
     return this.rewards.adminCorrection(admin, dto);
+  }
+
+  // ---- civic ranks ---------------------------------------------------------
+
+  @Get('ranks')
+  @Roles(...MODERATION, 'SUPPORT_AGENT', 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Full rank catalogue including disabled tiers' })
+  rankCatalogue() {
+    return this.ranks.catalogue();
+  }
+
+  @Post('ranks')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Create a rank configuration (audited)' })
+  createRank(
+    @CurrentUser() admin: User,
+    @Body()
+    dto: {
+      key: string; name: string; description?: string; position: number;
+      criteria: RankCriteria; icon?: string; artwork?: string; accent?: string;
+      publicVisible?: boolean;
+    },
+  ) {
+    return this.ranks.createRank(admin, dto);
+  }
+
+  @Put('ranks/:key')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({
+    summary:
+      'Edit a rank — criteria changes bump the version and apply to future ' +
+      'awards only; earned holdings are never rewritten',
+  })
+  updateRank(@CurrentUser() admin: User, @Param('key') key: string, @Body() dto: {
+    name?: string; description?: string; criteria?: RankCriteria;
+    icon?: string; artwork?: string; accent?: string;
+    publicVisible?: boolean; active?: boolean;
+  }) {
+    return this.ranks.updateRank(admin, key, dto);
+  }
+
+  @Get('ranks/:key/impact')
+  @Roles(...MODERATION, 'ANALYST', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Holder counts + status distribution — review before changing a tier' })
+  rankImpact(@Param('key') key: string) {
+    return this.ranks.impact(key);
+  }
+
+  @Get('ranks/:key/preview')
+  @Roles(...MODERATION, 'ANALYST', 'SUPPORT_AGENT', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Preview a specific user\'s qualification against a rank' })
+  rankPreview(@Param('key') key: string, @Query('userId') userId: string) {
+    if (!userId) throw new ForbiddenException('userId is required');
+    return this.ranks.preview(userId, key);
+  }
+
+  @Post('holdings/:id/revoke')
+  @Roles(...TRUST_SAFETY, 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Documented-review revocation — the only path that removes a rank (audited)' })
+  revokeHolding(@CurrentUser() admin: User, @Param('id') id: string, @Body() dto: { reason?: string }) {
+    return this.ranks.revoke(admin, id, dto.reason ?? '');
   }
 }
