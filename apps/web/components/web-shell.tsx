@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { BottomNav, Button } from '@our-intel/ui';
@@ -34,6 +35,7 @@ import {
   IShare,
   ISpark,
   ITrends,
+  IX,
 } from './icons';
 
 /**
@@ -44,6 +46,20 @@ import {
  */
 export function WebShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Drawer lifecycle — close on route change + Esc, lock body scroll.
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, [menuOpen]);
 
   const primary = [
     { href: '/', label: 'Home', icon: <IFeed /> },
@@ -141,10 +157,59 @@ export function WebShell({ children }: { children: React.ReactNode }) {
             backdrop-filter: blur(var(--oi-glass-blur-primary)) saturate(1.25);
           }
         }
+        .oi-menu-btn {
+          display: none; align-items: center; justify-content: center;
+          width: 40px; height: 40px; margin-left: -8px; flex: none;
+          border: none; border-radius: var(--oi-radius-md);
+          background: transparent; color: var(--oi-text-primary); cursor: pointer;
+        }
+        .oi-menu-btn:hover { background: var(--oi-bg-elevated); }
+        .oi-drawer {
+          position: fixed; inset: 0; z-index: var(--oi-z-nav);
+          display: none;
+        }
+        .oi-drawer.open { display: block; }
+        .oi-drawer__scrim {
+          position: absolute; inset: 0;
+          background: rgba(4, 8, 16, 0.55);
+          animation: oi-drawer-fade var(--oi-dur-fast, 150ms) var(--oi-ease-standard, ease);
+        }
+        @keyframes oi-drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+        .oi-drawer__panel {
+          position: absolute; top: 0; bottom: 0; left: 0;
+          width: min(300px, 84vw);
+          display: flex; flex-direction: column; gap: 3px;
+          padding: 10px 12px 20px;
+          overflow-y: auto; overscroll-behavior: contain;
+          scrollbar-width: thin;
+          background: var(--oi-glass-solid-primary);
+          border-right: 1px solid var(--oi-glass-border);
+          box-shadow: var(--oi-glass-edge);
+          animation: oi-drawer-slide var(--oi-dur-med, 220ms) var(--oi-ease-standard, ease);
+        }
+        @keyframes oi-drawer-slide { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+        @media (prefers-reduced-motion: reduce) {
+          .oi-drawer__scrim, .oi-drawer__panel { animation: none; }
+        }
+        .oi-drawer__panel a {
+          display: flex; align-items: center; gap: 12px;
+          padding: 10px 12px; border-radius: var(--oi-radius-md);
+          color: var(--oi-text-secondary); text-decoration: none;
+          font-size: 14px; font-weight: 500;
+        }
+        .oi-drawer__panel a:hover { background: var(--oi-bg-elevated); color: var(--oi-text-primary); }
+        .oi-drawer__panel a.active {
+          color: var(--oi-accent-primary);
+          background: var(--oi-bg-accent-subtle);
+        }
         @media (max-width: 1023px) {
           .oi-web-rail { display: none; }
           .oi-web-topbar { display: flex; }
+          .oi-menu-btn { display: inline-flex; }
           .oi-web-bottomnav { display: block; position: fixed; inset: auto 0 0 0; z-index: var(--oi-z-nav); }
+        }
+        @media (min-width: 1024px) {
+          .oi-drawer { display: none !important; }
         }
         @media (prefers-reduced-transparency: reduce) {
           .oi-web-topbar { background: var(--oi-glass-solid-primary); backdrop-filter: none; -webkit-backdrop-filter: none; }
@@ -203,12 +268,60 @@ export function WebShell({ children }: { children: React.ReactNode }) {
 
         <div className="oi-web-content">
           <div className="oi-web-topbar" aria-hidden={false}>
+            <button
+              type="button"
+              className="oi-menu-btn"
+              aria-label="Open navigation menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(true)}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
             <Link href="/" style={{ textDecoration: 'none', display: 'inline-flex' }}>
               <Brand size={24} />
             </Link>
           </div>
           {children}
         </div>
+      </div>
+
+      {/* Mobile navigation drawer — every rail destination behind one menu. */}
+      <div className={`oi-drawer${menuOpen ? ' open' : ''}`} role="dialog" aria-modal="true" aria-label="Navigation menu">
+        {menuOpen && (
+          <>
+            <div className="oi-drawer__scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+            <nav className="oi-drawer__panel" aria-label="All destinations">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px 16px' }}>
+                <Link href="/" style={{ textDecoration: 'none', display: 'inline-flex' }}>
+                  <Brand size={24} />
+                </Link>
+                <button type="button" className="oi-menu-btn" style={{ margin: 0 }} aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+                  <IX size={20} />
+                </button>
+              </div>
+              {primary.map((item) => (
+                <Link key={item.href} href={item.href} className={isActive(item.href) ? 'active' : ''}>
+                  <span aria-hidden="true">{item.icon}</span>
+                  {item.label}
+                </Link>
+              ))}
+              <div style={{ padding: '8px 12px 4px' }}>
+                <Link href="/report" style={{ textDecoration: 'none' }}>
+                  <Button block iconLeft={<IPlus size={16} strokeWidth={2} />}>Report</Button>
+                </Link>
+              </div>
+              <div style={{ margin: '8px 0 4px', borderTop: '1px solid var(--oi-border-subtle)', paddingTop: 8 }} />
+              {secondary.map((item) => (
+                <Link key={item.href} href={item.href} className={isActive(item.href) ? 'active' : ''}>
+                  <span aria-hidden="true">{item.icon}</span>
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </>
+        )}
       </div>
 
       <div className="oi-web-bottomnav">
