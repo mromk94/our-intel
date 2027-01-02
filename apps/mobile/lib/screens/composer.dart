@@ -360,8 +360,11 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     } catch (_) {/* noop */}
   }
 
+  int _geoSeq = 0;
+
   void _scheduleGeoSearch(String q) {
     _geoTimer?.cancel();
+    final seq = ++_geoSeq;
     _geoTimer = Timer(const Duration(milliseconds: 350), () async {
       if (q.trim().length < 2) {
         if (mounted) setState(() => _geoHits = []);
@@ -369,7 +372,7 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
       }
       final r = await AuthState.instance.call(
           'GET', '/v1/geography/search?q=${Uri.encodeComponent(q.trim())}', auth: false);
-      if (!mounted || !r.ok) return;
+      if (!mounted || !r.ok || seq != _geoSeq) return;
       setState(() => _geoHits = [
         for (final j in (r.data as List? ?? []))
           _GeoHit.fromJson(j as Map<String, dynamic>),
@@ -503,7 +506,10 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
   // ---------------- navigation -----------------------------------------------
   bool get _canNext => switch (_step) {
         0 => _descController.text.trim().length >= 20,
-        1 => _country != null || _area != null || _locality != null,
+        1 => _country != null ||
+            _area != null ||
+            _locality != null ||
+            _landmark != null,
         2 => _categoryId != null,
         _ => true,
       };

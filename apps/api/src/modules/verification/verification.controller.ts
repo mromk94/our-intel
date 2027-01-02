@@ -1,11 +1,12 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
-import { ConfirmationType, VerificationStatus, type User } from '@prisma/client';
+import { ConfirmationType, ReviewStatus, VerificationStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
 import { VERIFICATION } from '../../common/auth/staff-roles';
+import { CursorQueryDto } from '../../common/pagination/cursor';
 import { VerificationService } from './verification.service';
 
 class ConfirmDto {
@@ -25,6 +26,10 @@ class AppealDto {
 class ResolveReviewDto {
   @IsIn(['APPROVED', 'REJECTED', 'ESCALATED']) status!: 'APPROVED' | 'REJECTED' | 'ESCALATED';
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+}
+
+class ReviewQueueQueryDto extends CursorQueryDto {
+  @IsOptional() @IsEnum(ReviewStatus) status?: ReviewStatus;
 }
 
 @ApiTags('verification')
@@ -70,7 +75,7 @@ export class VerificationController {
   @Get('reviews')
   @Roles(...VERIFICATION)
   @ApiOperation({ summary: 'Verification review queue — priority ordered (staff)' })
-  reviews(@Query() q: { status?: string; limit?: number }) {
+  reviews(@Query() q: ReviewQueueQueryDto) {
     return this.verification.reviewQueue(q);
   }
 
