@@ -1,5 +1,6 @@
 import {
   Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/auth/public.decorator';
@@ -9,6 +10,7 @@ import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { WebhooksService, WebhookFilters } from './webhooks.service';
 import { AgentTokenGuard, Agent, RequireAgentScope } from './agent-token.guard';
+import { AgentUsageInterceptor } from './usage.interceptor';
 import { ConnectActionsService } from './actions.service';
 import { ApprovalRequestDto, CreateTaskDto, ExecuteActionDto, RefreshCredentialDto } from './connect.dto';
 
@@ -20,6 +22,7 @@ import { ApprovalRequestDto, CreateTaskDto, ExecuteActionDto, RefreshCredentialD
 @ApiTags('connect-agent')
 @Public()
 @UseGuards(AgentTokenGuard)
+@UseInterceptors(AgentUsageInterceptor)
 @Controller({ path: 'agent', version: '1' })
 export class ConnectAgentController {
   constructor(

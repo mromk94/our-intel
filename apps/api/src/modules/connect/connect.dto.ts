@@ -136,3 +136,51 @@ export class DeviceDecideDto extends DeviceLookupDto {
 export class RedirectUrisDto {
   @ApiProperty({ type: [String] }) @IsArray() @IsString({ each: true }) @ArrayMaxSize(10) uris!: string[];
 }
+
+// --------------------------------------------------------------------
+// CONNECT-13 — developer portal
+// --------------------------------------------------------------------
+
+export class DeveloperProfileDto {
+  @ApiProperty() @IsString() @MaxLength(120) orgName!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) website?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) supportEmail?: string;
+}
+
+export class UpdateDeveloperProfileDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) orgName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) website?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) supportEmail?: string;
+}
+
+export class CreateApplicationDto {
+  @ApiProperty() @IsString() @MaxLength(120) name!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) description?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) website?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) logoUrl?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) category?: string;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(40) requestedScopes?: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(10) redirectUris?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(600) rateLimitPerMin?: number;
+}
+
+export class UpdateApplicationDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(2000) description?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) website?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) logoUrl?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) category?: string;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(40) requestedScopes?: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(10) redirectUris?: string[];
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(1) @Max(600) rateLimitPerMin?: number | null;
+}
+
+export class ApplicationEnvironmentDto {
+  @ApiProperty({ enum: ['DEVELOPMENT', 'PRODUCTION'] })
+  @IsString() environment!: 'DEVELOPMENT' | 'PRODUCTION';
+}
+
+export class ApplicationStatusDto {
+  @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) @IsString() status!: 'ACTIVE' | 'SUSPENDED';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}

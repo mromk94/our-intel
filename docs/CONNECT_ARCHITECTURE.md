@@ -869,3 +869,52 @@ polling. Rides the existing outbox relay — no new queue.
   dead endpoint → RETRYING + error + backoff + failure counter;
   webhooks.test → signed webhook.test hit; APPROVAL_MISMATCH on
   tampered replay; tools/list = 56.
+
+## CONNECT-13 — Developer portal: "BUILD WITH OUR INTEL" (shipped)
+
+The external-developer surface — registration, applications, agent
+management, credentials, usage analytics, and interactive docs.
+
+- **Schema** — `connect_developers` (org identity, status, staff
+  `verified_at`), `connect_applications` (name/desc/website/logo,
+  category, `requested_scopes` ceiling, `redirect_uris` ceiling,
+  `environment` DEVELOPMENT|PRODUCTION, `rate_limit_per_min` override),
+  `connect_agents.application_id` attach link, and
+  `connect_usage_counters` — hourly (agent, endpoint, ok, fail) rollups.
+- **DeveloperService** — profile register/update (suspend-aware), app
+  CRUD validating scopes against the scope registry + URIs against the
+  https/localhost rule, PRODUCTION promotion gated on staff
+  verification, suspension cascading through `ConnectAgentsService`
+  into connections + credentials, agent attach/detach with redirect-URI
+  ceiling enforcement on both write sides (attach + setRedirectUris +
+  ceiling shrink), and analytics aggregation (totals, per-day series,
+  top endpoints, per-agent requests/connections, current-minute
+  rate-limit consumption via Redis mget).
+- **Usage accounting** — `AgentUsageInterceptor` on the agent + MCP
+  controllers rolls every authenticated request into hourly counters
+  (fire-and-forget upsert); the OAuth controller records token-endpoint
+  calls by clientId. No per-request rows, no user data — the analytics
+  surface counts connections, never lists them.
+- **Rate limits** — per-connection agent-plane cap in AgentTokenGuard
+  (`rl:agent:{conn}:{minute}` in Redis, app `rate_limit_per_min`
+  override wins over `RATE_LIMIT_AGENT_PER_MIN`=240, fails open like the
+  global guard). Verified live: 3/min override → 429s on the 4th+ call.
+- **Credentials** — dev-app secrets mint `oi_sk_dev_…`, prod `oi_sk_…`;
+  rotation/revocation unchanged (sha256-only storage, plaintext once).
+- **Surfaces** — `/v1/connect/developer/*` (profile, applications CRUD,
+  environment, status, attach/detach, analytics); admin oversight:
+  developer list + `verify`, application list + status. Frontend
+  `/developers` (profile + verified badge, app cards with env/status/
+  scope ceiling, agent registry with secret mint-once/rotate/revoke +
+  URI editor + attach, analytics with daily bars + top endpoints +
+  per-agent rate-limit consumption, rate-limit card) and
+  `/developers/docs` (sticky-nav interactive docs: quickstart, auth,
+  OAuth+PKCE, RFC 8628 device flow, REST catalog, MCP, tools,
+  permission tiers, error envelope, webhook signing verification in
+  node+python, rate limits, example integrations, SDK contract
+  guarantees). Nav entry "Build".
+- **Verified live** — register → create app → promote blocked
+  (unverified) → staff verify → PRODUCTION; dev vs prod secret
+  prefixes; attach; redirect ceiling rejection; suspend → agent creds
+  dead → reactivate → resume; usage counters + analytics + live
+  rate-limit consumption.

@@ -18,7 +18,7 @@ import {
 export interface AgentContext {
   credential: ConnectCredential;
   connection: ConnectConnection & { permissions: ConnectPermission[] };
-  agent: ConnectAgent;
+  agent: ConnectAgent & { application: { rateLimitPerMin: number | null } | null };
   user: User;
 }
 
@@ -70,7 +70,10 @@ export class CredentialsService {
   async resolve(token: string): Promise<AgentContext | null> {
     const credential = await this.prisma.connectCredential.findUnique({
       where: { credentialHash: hash(token) },
-      include: { connection: { include: { agent: true, user: true, permissions: true } } },
+      include: { connection: { include: {
+        agent: { include: { application: { select: { rateLimitPerMin: true } } } },
+        user: true, permissions: true,
+      } } },
     });
     if (!credential || credential.credentialType !== 'ACCESS_TOKEN') return null;
     const now = new Date();

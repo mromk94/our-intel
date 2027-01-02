@@ -198,7 +198,7 @@ describe('WebhooksService.register', () => {
     expect(wh.events).toEqual(['report.created']);
     expect(wh.signingSecret).toMatch(/^oi_whsec_[0-9a-f]{64}$/);
     // stored as sha256 — the plaintext is never persisted
-    const stored = svc['prisma']['connectWebhook']['create'].mock.calls[0][0].data;
+    const stored = (svc['prisma']['connectWebhook']['create'] as jest.Mock).mock.calls[0][0].data;
     expect(stored.secretHash).toMatch(/^[0-9a-f]{64}$/);
     expect(stored.secretHash).not.toBe(wh.signingSecret);
   });

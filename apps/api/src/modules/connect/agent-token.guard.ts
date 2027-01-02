@@ -1,6 +1,8 @@
 import {
   CanActivate,
   ExecutionContext,
+  HttpException,
+  HttpStatus,
   Injectable,
   SetMetadata,
   UnauthorizedException,
@@ -9,8 +11,10 @@ import {
 } from '@nestjs/common';
 import type { ExecutionContext as EC } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import { CredentialsService, AgentContext } from './credentials.service';
 import { ConnectionsService } from './connections.service';
+import { RedisService } from '../../redis/redis.service';
 import { ACCESS_TOKEN_PREFIX } from './scope-registry';
 
 export const AGENT_SCOPE = 'connect:scope';
@@ -44,6 +48,8 @@ export class AgentTokenGuard implements CanActivate {
     private readonly credentials: CredentialsService,
     private readonly connections: ConnectionsService,
     private readonly reflector: Reflector,
+    private readonly redis: RedisService,
+    private readonly config: ConfigService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -72,6 +78,27 @@ export class AgentTokenGuard implements CanActivate {
         });
         throw new ForbiddenException({ code: 'SCOPE_DENIED', message: `Grant lacks the required scope: ${scope}` });
       }
+    }
+
+    // Per-connection agent-plane rate limit — the application override
+    // (rateLimitPerMin) wins, else the global agent default. Fails open
+    // when Redis is unreachable, mirroring the global guard's doctrine.
+    const limit = ctx.agent.application?.rateLimitPerMin
+      ?? this.config.get<number>('rateLimit.agentPerMin') ?? 240;
+    try {
+      const key = `rl:agent:${ctx.connection.id}:${Math.floor(Date.now() / 60_000)}`;
+      const client = this.redis.getClient();
+      const n = await client.incr(key);
+      if (n === 1) await client.expire(key, 120);
+      if (n > limit) {
+        throw new HttpException(
+          { code: 'RATE_LIMITED', message: `Agent rate limit exceeded — ${limit}/min per connection.` },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      // Redis down → fail open; the global per-user limit still applies.
     }
 
     req.agentCtx = ctx;

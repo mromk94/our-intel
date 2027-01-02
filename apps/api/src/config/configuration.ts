@@ -25,6 +25,8 @@ export const configuration = () => {
     /** Global per-IP/per-user request caps per minute (outer abuse layer). */
     anonPerMin: parseInt(process.env.RATE_LIMIT_ANON_PER_MIN ?? '120', 10),
     authPerMin: parseInt(process.env.RATE_LIMIT_AUTH_PER_MIN ?? '600', 10),
+    /** Per-connection agent-plane cap — apps can override lower. */
+    agentPerMin: parseInt(process.env.RATE_LIMIT_AGENT_PER_MIN ?? '240', 10),
   },
   auth: {
     jwtAccessSecret: process.env.JWT_ACCESS_SECRET ?? '',

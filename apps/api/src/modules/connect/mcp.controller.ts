@@ -1,11 +1,12 @@
 import {
-  Controller, Delete, Get, Post, Req, Res, UseGuards, VERSION_NEUTRAL,
+  Controller, Delete, Get, Post, Req, Res, UseGuards, UseInterceptors, VERSION_NEUTRAL,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { Public } from '../../common/auth/public.decorator';
 import { AgentTokenGuard, Agent } from './agent-token.guard';
+import { AgentUsageInterceptor } from './usage.interceptor';
 import { ConnectMcpService } from './mcp.service';
 import type { AgentContext } from './credentials.service';
 
@@ -27,6 +28,7 @@ import type { AgentContext } from './credentials.service';
 @ApiTags('connect-mcp')
 @Public()
 @UseGuards(AgentTokenGuard)
+@UseInterceptors(AgentUsageInterceptor)
 @Controller({ path: 'connect/mcp', version: '1' })
 export class ConnectMcpController {
   constructor(private readonly mcp: ConnectMcpService) {}

@@ -2,6 +2,7 @@ import { Body, Controller, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/auth/public.decorator';
 import { ConnectOAuthService } from './oauth.service';
+import { DeveloperService } from './developer.service';
 import { DeviceCodeDto, OAuthRevokeDto, OAuthTokenDto } from './connect.dto';
 
 /**
@@ -14,21 +15,35 @@ import { DeviceCodeDto, OAuthRevokeDto, OAuthTokenDto } from './connect.dto';
 @Public()
 @Controller({ path: 'oauth', version: '1' })
 export class ConnectOAuthController {
-  constructor(private readonly oauth: ConnectOAuthService) {}
+  constructor(
+    private readonly oauth: ConnectOAuthService,
+    private readonly developer: DeveloperService,
+  ) {}
 
   @Post('token')
   @ApiOperation({ summary: 'Token endpoint — authorization_code, refresh_token, device_code' })
-  token(@Body() dto: OAuthTokenDto) {
-    return this.oauth.token({
-      grantType: dto.grant_type,
-      code: dto.code,
-      redirectUri: dto.redirect_uri,
-      clientId: dto.client_id,
-      clientSecret: dto.client_secret,
-      codeVerifier: dto.code_verifier,
-      refreshToken: dto.refresh_token,
-      deviceCode: dto.device_code,
-    });
+  async token(@Body() dto: OAuthTokenDto) {
+    try {
+      const out = await this.oauth.token({
+        grantType: dto.grant_type,
+        code: dto.code,
+        redirectUri: dto.redirect_uri,
+        clientId: dto.client_id,
+        clientSecret: dto.client_secret,
+        codeVerifier: dto.code_verifier,
+        refreshToken: dto.refresh_token,
+        deviceCode: dto.device_code,
+      });
+      if (dto.client_id) {
+        void this.developer.recordUsageByClientId(dto.client_id, 'POST /oauth/token', true);
+      }
+      return out;
+    } catch (error) {
+      if (dto.client_id) {
+        void this.developer.recordUsageByClientId(dto.client_id, 'POST /oauth/token', false);
+      }
+      throw error;
+    }
   }
 
   @Post('revoke')

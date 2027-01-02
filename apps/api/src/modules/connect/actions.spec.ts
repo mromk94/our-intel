@@ -333,7 +333,7 @@ async function makeCtx(stack: ReturnType<typeof makeStack>, scopes: string[], ov
     if (p) p.approvalRequired = true;
   }
   const ctx: AgentContext = {
-    agent, user: USER, credential: { id: 'cred-1' } as never,
+    agent: { ...agent, application: null }, user: USER, credential: { id: 'cred-1' } as never,
     connection: { ...connection, permissions: stack.prisma._permissions.filter((p: any) => p.connectionId === connection.id) },
   };
   return { ctx, agent, connection };

@@ -560,6 +560,10 @@ model User {
   independentSources      IndependentSource[]
   savedRoutes             SavedRoute[]
   connectWebhooks         ConnectWebhook[]
+  connectDeveloper        ConnectDeveloper?
+  connectDeveloperVerifications ConnectDeveloper[] @relation("connect_developer_verifier")
+  connectApplications     ConnectApplication[] @relation("connect_application_developer")
+  connectApplicationsStatused ConnectApplication[] @relation("connect_application_status_by")
 
   @@index([status])
   @@map("users")
@@ -4041,6 +4045,8 @@ model ConnectAgent {
   /// Exact-match allowlist for OAuth redirect targets — no wildcards.
   redirectUris String[]
   developerId String             @map("developer_id") @db.Uuid
+  /// Parent application (CONNECT-13) — null = standalone agent.
+  applicationId String?          @map("application_id") @db.Uuid
   status      ConnectAgentStatus @default(ACTIVE)
   /// Suspension/revocation bookkeeping.
   statusReason String?           @map("status_reason")
@@ -4051,6 +4057,7 @@ model ConnectAgent {
   updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz
 
   developer   User                @relation("connect_agent_developer", fields: [developerId], references: [id], onDelete: Cascade)
+  application ConnectApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
   statusBy    User?               @relation("connect_agent_status_by", fields: [statusById], references: [id], onDelete: SetNull)
   connections ConnectConnection[]
   activities  ConnectActivity[]
@@ -4066,9 +4073,11 @@ model ConnectAgent {
   independentSources  IndependentSource[]
   preparedConfirmations IntelConfirmation[]
   webhooks            ConnectWebhook[]
+  usageCounters       ConnectUsageCounter[]
 
   @@index([developerId])
   @@index([status])
+  @@index([applicationId])
   @@map("connect_agents")
 }
 
@@ -4401,4 +4410,82 @@ model ConnectDeviceCode {
   @@index([agentId, createdAt])
   @@index([status, expiresAt])
   @@map("connect_device_codes")
+}
+
+/// CONNECT-13 — a user who builds on OUR INTEL CONNECT. Registration is
+/// explicit (org identity + contact); staff verification gates promoting
+/// an application to PRODUCTION.
+model ConnectDeveloper {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @unique @map("user_id") @db.Uuid
+  orgName       String    @map("org_name")
+  website       String?
+  supportEmail  String?   @map("support_email")
+  /// ACTIVE | SUSPENDED — suspended devs can't register or edit apps.
+  status        String    @default("ACTIVE")
+  verifiedAt    DateTime? @map("verified_at") @db.Timestamptz
+  verifiedById  String?   @map("verified_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user       User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verifiedBy User? @relation("connect_developer_verifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@map("connect_developers")
+}
+
+/// A developer's product — the container its agents (OAuth clients)
+/// attach to. Carries the declared scope ceiling + redirect-URI ceiling
+/// + environment; agents enforce against it when linked.
+model ConnectApplication {
+  id              String   @id @default(uuid()) @db.Uuid
+  developerId     String   @map("developer_id") @db.Uuid
+  name            String
+  description     String?
+  website         String?
+  logoUrl         String?  @map("logo_url")
+  category        String   @default("other")
+  /// Declared scope ceiling for the app's agents.
+  requestedScopes String[] @map("requested_scopes")
+  /// Redirect-URI ceiling — attached agents' allowlists must be a
+  /// subset when non-empty; empty = unconstrained.
+  redirectUris    String[] @map("redirect_uris")
+  /// DEVELOPMENT | PRODUCTION — production requires a verified developer.
+  environment     String   @default("DEVELOPMENT")
+  /// ACTIVE | SUSPENDED — suspension cascades to attached agents.
+  status          String   @default("ACTIVE")
+  statusReason    String?  @map("status_reason")
+  statusById      String?  @map("status_by_id") @db.Uuid
+  /// Per-app agent-plane rate limit override (requests/minute).
+  rateLimitPerMin Int?     @map("rate_limit_per_min")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  developer User  @relation("connect_application_developer", fields: [developerId], references: [id], onDelete: Cascade)
+  statusBy  User? @relation("connect_application_status_by", fields: [statusById], references: [id], onDelete: SetNull)
+  agents    ConnectAgent[]
+
+  @@index([developerId])
+  @@index([status])
+  @@map("connect_applications")
+}
+
+/// Hourly per-endpoint rollup of agent-plane API requests — powers the
+/// developer analytics dashboard. No per-request rows, no user data:
+/// just (agent, hour, endpoint, ok, fail) counters.
+model ConnectUsageCounter {
+  id       String   @id @default(uuid()) @db.Uuid
+  agentId  String   @map("agent_id") @db.Uuid
+  /// Truncated to the hour.
+  bucket   DateTime @db.Timestamptz
+  /// 'METHOD /route/template'
+  endpoint String
+  ok       Int      @default(0)
+  fail     Int      @default(0)
+
+  agent ConnectAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, bucket, endpoint])
+  @@index([agentId, bucket])
+  @@map("connect_usage_counters")
 }

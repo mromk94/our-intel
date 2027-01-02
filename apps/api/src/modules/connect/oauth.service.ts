@@ -461,12 +461,17 @@ export class ConnectOAuthService {
 
   /** Mint a client secret — plaintext shown exactly once. */
   async mintClientSecret(developer: User, agentId: string) {
-    const agent = await this.prisma.connectAgent.findUnique({ where: { id: agentId } });
+    const agent = await this.prisma.connectAgent.findUnique({
+      where: { id: agentId },
+      include: { application: { select: { environment: true } } },
+    });
     if (!agent) throw new NotFoundException('Agent not found');
     if (agent.developerId !== developer.id) {
       throw new UnauthorizedException('Only the registering developer can mint secrets');
     }
-    const secret = `oi_sk_${randomBytes(24).toString('hex')}`;
+    // Dev-app secrets are visibly scoped — oi_sk_dev_ vs oi_sk_.
+    const prefix = agent.application?.environment === 'DEVELOPMENT' ? 'oi_sk_dev_' : 'oi_sk_';
+    const secret = `${prefix}${randomBytes(24).toString('hex')}`;
     await this.prisma.connectAgent.update({
       where: { id: agentId },
       data: { clientSecretHash: sha(secret) },
@@ -492,7 +497,10 @@ export class ConnectOAuthService {
 
   /** Developer-managed redirect URI allowlist. */
   async setRedirectUris(developer: User, agentId: string, uris: string[]) {
-    const agent = await this.prisma.connectAgent.findUnique({ where: { id: agentId } });
+    const agent = await this.prisma.connectAgent.findUnique({
+      where: { id: agentId },
+      include: { application: { select: { redirectUris: true } } },
+    });
     if (!agent) throw new NotFoundException('Agent not found');
     if (agent.developerId !== developer.id) {
       throw new UnauthorizedException('Only the registering developer can set redirect URIs');
@@ -500,6 +508,17 @@ export class ConnectOAuthService {
     for (const u of uris) {
       if (!u.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(u)) {
         throw new BadRequestException(`Redirect URI must be https (or localhost): ${u}`);
+      }
+    }
+    // Application ceiling — attached agents can only narrow the app's
+    // declared allowlist, never widen it.
+    const ceiling = agent.application?.redirectUris ?? [];
+    if (ceiling.length > 0) {
+      const outside = uris.filter((u) => !ceiling.includes(u));
+      if (outside.length > 0) {
+        throw new BadRequestException(
+          `Redirect URIs outside the application allowlist: ${outside.join(', ')}`,
+        );
       }
     }
     const updated = await this.prisma.connectAgent.update({
