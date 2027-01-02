@@ -1,3 +1,5 @@
+'use client';
+
 import { useState, type ReactNode } from 'react';
 import { Avatar } from './ProfileCard';
 import { IBulb, IExclaimCircle, IFlag, IHeart, IUpvote } from './icons';

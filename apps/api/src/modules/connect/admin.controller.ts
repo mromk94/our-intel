@@ -130,4 +130,53 @@ export class ConnectAdminController {
   ) {
     return this.developer.setAppStatus(user, id, dto.status, dto.reason);
   }
+
+  // ---- operational metrics (production audit) -------------------------
+
+  /**
+   * Ops snapshot — queue depth, delivery health, execution rates, auth
+   * anomalies. Staff-read; aggregates only, no user rows. Feeds
+   * dashboards/alerts (poll or scrape); thresholds live in the runbook.
+   */
+  @Get('ops/metrics')
+  @Roles(...STAFF_READ)
+  @ApiOperation({ summary: 'CONNECT ops snapshot — queues, deliveries, executions, anomalies' })
+  async opsMetrics() {
+    const hour = new Date(Date.now() - 3600_000);
+    const day = new Date(Date.now() - 86_400_000);
+    const [
+      outboxPending, outboxDead, outboxFailed24h,
+      deliveriesByStatus, webhooksByStatus, webhooksDisabled,
+      executionsByStatus, authAnomalies, approvalsPending,
+      connectionsByStatus, agentsByStatus,
+    ] = await Promise.all([
+      this.prisma.outboxEvent.count({ where: { processedAt: null } }),
+      this.prisma.outboxEvent.count({ where: { attempts: { gte: 8 } } }),
+      this.prisma.outboxEvent.count({ where: { lastError: { not: null }, occurredAt: { gte: day } } }),
+      this.prisma.connectWebhookDelivery.groupBy({ by: ['status'], _count: true }),
+      this.prisma.connectWebhook.groupBy({ by: ['status'], _count: true }),
+      this.prisma.connectWebhook.count({ where: { status: 'DISABLED' } }),
+      this.prisma.connectActivity.groupBy({ by: ['executionStatus'], where: { createdAt: { gte: hour } }, _count: true }),
+      this.prisma.auditLog.count({ where: { action: { startsWith: 'connect.auth.' }, createdAt: { gte: day } } }),
+      this.prisma.connectApproval.count({ where: { status: 'PENDING' } }),
+      this.prisma.connectConnection.groupBy({ by: ['status'], _count: true }),
+      this.prisma.connectAgent.groupBy({ by: ['status'], _count: true }),
+    ]);
+    const tally = (rows: { status?: string; executionStatus?: string; _count: number }[], key: 'status' | 'executionStatus') =>
+      Object.fromEntries(rows.map((r) => [r[key] ?? 'UNKNOWN', r._count]));
+    return {
+      at: new Date().toISOString(),
+      queue: { outboxPending, outboxDead, outboxFailed24h },
+      webhooks: {
+        byStatus: tally(webhooksByStatus as never, 'status'),
+        circuitBroken: webhooksDisabled,
+        deliveries: tally(deliveriesByStatus as never, 'status'),
+      },
+      executions1h: tally(executionsByStatus as never, 'executionStatus'),
+      authAnomalies24h: authAnomalies,
+      approvalsPending,
+      connections: tally(connectionsByStatus as never, 'status'),
+      agents: tally(agentsByStatus as never, 'status'),
+    };
+  }
 }
