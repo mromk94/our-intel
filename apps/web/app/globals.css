@@ -1264,12 +1264,15 @@ body {
     -webkit-backdrop-filter: none;
   }
   .oi-page-head__brand { display: none !important; }
-  /* The feed's head actions are the same global trio the topbar now
-     carries — don't render them twice. */
-  .oi-feed-actions { display: none; }
 }
 .oi-feed-actions {
   display: flex; align-items: center; gap: 10px; flex: none;
+}
+/* Below 1023px the shell topbar carries the same global trio
+   (search / notifications / avatar) — don't render it twice. This
+   rule must sit after the base .oi-feed-actions declaration to win. */
+@media (max-width: 1023px) {
+  .oi-feed-actions { display: none; }
 }
 .oi-feed-scope { min-width: 0; }
 
