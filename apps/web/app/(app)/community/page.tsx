@@ -73,7 +73,7 @@ const PHASE: Record<string, string> = {
   TALLYING: 'Tallying', CHALLENGED: 'Challenged', CERTIFIED: 'Certified', CANCELLED: 'Cancelled',
 };
 const nodeOf = (e: { adminArea: string | null; locality: string | null; country: string | null }) =>
-  e.locality ?? e.adminArea ?? e.country ?? '—';
+  e.locality ?? e.adminArea ?? e.country ?? null;
 
 /**
  * Community governance — a jurisdiction's public civic record: who holds

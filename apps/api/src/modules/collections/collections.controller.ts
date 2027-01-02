@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { CollectionKind, CollectionMemberRole, GeoTargetType, Visibility, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
@@ -43,8 +44,8 @@ class RefreshSpecDto {
   @IsOptional() @IsString() localityId?: string;
   @IsOptional() @IsString() verification?: string;
   @IsOptional() @IsString() incidentStatus?: string;
-  @IsInt() @Min(15) @Max(10080) intervalMin!: number;
-  @IsOptional() @IsInt() @Min(1) @Max(50) maxItems?: number;
+  @Type(() => Number) @IsInt() @Min(15) @Max(10080) intervalMin!: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) maxItems?: number;
 }
 
 @ApiTags('collections')

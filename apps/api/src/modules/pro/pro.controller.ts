@@ -6,6 +6,7 @@ import {
   ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString,
   IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import type { Response } from 'express';
 import type { OrgRole, User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -49,8 +50,8 @@ class MonitorDto {
 class CreateKeyDto {
   @IsString() @MinLength(1) @MaxLength(80) name!: string;
   @IsArray() @ArrayNotEmpty() @IsString({ each: true }) scopes!: string[];
-  @IsOptional() @IsInt() @Min(1) @Max(1000) ratePerMin?: number;
-  @IsOptional() @IsInt() @Min(100) @Max(1_000_000) dailyQuota?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) ratePerMin?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(100) @Max(1_000_000) dailyQuota?: number;
   @IsOptional() @IsString() expiresAt?: string;
 }
 

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ContentReportReason, ModerationActionKind, ModerationCaseStatus, RestrictionKind, TargetType, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -18,7 +19,7 @@ class FileReportDto {
 class TakeActionDto {
   @IsEnum(ModerationActionKind) kind!: ModerationActionKind;
   @IsOptional() @IsString() @MaxLength(1000) reason?: string;
-  @IsOptional() @IsInt() @Min(0) priority?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) priority?: number;
   @IsOptional() @IsEnum(RestrictionKind) restrictionKind?: RestrictionKind;
   @IsOptional() @IsString() expiresAt?: string;
 }

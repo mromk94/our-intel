@@ -63,6 +63,8 @@ export function QuickActions() {
   );
   // Full-bleed surfaces — the fab would sit on top of the clip's own rail.
   if (pathname.startsWith('/clips')) return null;
+  // Focused task surfaces — the fab overlaps the composer's primary CTA.
+  if (pathname.startsWith('/report')) return null;
   if (visible.length === 0 && !open) return null;
 
   return (

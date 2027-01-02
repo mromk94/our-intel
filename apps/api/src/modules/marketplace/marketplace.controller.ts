@@ -6,6 +6,7 @@ import {
   ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString,
   IsUUID, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { MarketplaceCategory, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
@@ -18,7 +19,7 @@ class DirectoryQueryDto {
   @IsOptional() @IsIn(Object.values(MarketplaceCategory)) category?: MarketplaceCategory;
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsIn(['rating', 'installs', 'newest']) sort?: 'rating' | 'installs' | 'newest';
-  @IsOptional() @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
 }
 
 class DeveloperProfileDto {
@@ -63,7 +64,7 @@ class ReleaseDto {
 }
 
 class ReviewDto {
-  @IsInt() @Min(1) @Max(5) rating!: number;
+  @Type(() => Number) @IsInt() @Min(1) @Max(5) rating!: number;
   @IsOptional() @IsString() @MaxLength(2000) body?: string;
 }
 

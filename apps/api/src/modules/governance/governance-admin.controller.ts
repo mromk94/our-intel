@@ -4,6 +4,7 @@ import {
   IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString,
   Max, MaxLength, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { AmendmentStatus, CommissionStatus, JurisdictionLevel, type ComplaintStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -22,7 +23,7 @@ class ScheduleElectionDto {
   @IsString() countryId!: string;
   @IsOptional() @IsString() adminAreaId?: string;
   @IsOptional() @IsString() localityId?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(10) seats?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10) seats?: number;
   @IsDateString() nominationsOpenAt!: string;
   @IsDateString() nominationsCloseAt!: string;
   @IsDateString() votingOpenAt!: string;
@@ -30,10 +31,10 @@ class ScheduleElectionDto {
   @IsOptional() @IsString() @MaxLength(200) name?: string;
   @IsOptional() @IsString() @MaxLength(4000) description?: string;
   @IsOptional() @IsIn(['PLURALITY', 'APPROVAL']) votingMethod?: 'PLURALITY' | 'APPROVAL';
-  @IsOptional() @IsInt() @Min(0) @Max(100000) minParticipation?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000) minParticipation?: number;
   @IsOptional() @IsIn(['EARLIEST_CANDIDACY', 'OLDEST_ACCOUNT']) tieBreak?: 'EARLIEST_CANDIDACY' | 'OLDEST_ACCOUNT';
-  @IsOptional() @IsInt() @Min(7) @Max(730) termDays?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(7) @Max(730) termDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
   @IsOptional() voterRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
   @IsOptional() candidateRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
 }
@@ -42,12 +43,12 @@ class ScheduleElectionDto {
 class AmendElectionDto {
   @IsOptional() @IsString() @MaxLength(200) name?: string;
   @IsOptional() @IsString() @MaxLength(4000) description?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(10) seats?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(10) seats?: number;
   @IsOptional() @IsIn(['PLURALITY', 'APPROVAL']) votingMethod?: 'PLURALITY' | 'APPROVAL';
-  @IsOptional() @IsInt() @Min(0) @Max(100000) minParticipation?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000) minParticipation?: number;
   @IsOptional() @IsIn(['EARLIEST_CANDIDACY', 'OLDEST_ACCOUNT']) tieBreak?: 'EARLIEST_CANDIDACY' | 'OLDEST_ACCOUNT';
-  @IsOptional() @IsInt() @Min(7) @Max(730) termDays?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(7) @Max(730) termDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(720) challengeWindowHours?: number;
   @IsOptional() voterRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
   @IsOptional() candidateRules?: { minAccountAgeDays?: number; requireVerifiedResidency?: boolean };
   @IsOptional() @IsDateString() nominationsOpenAt?: string;
@@ -79,7 +80,7 @@ class CaretakerDto {
   @IsOptional() @IsString() adminAreaId?: string;
   @IsOptional() @IsString() localityId?: string;
   @IsString() @IsNotEmpty() @MaxLength(2000) justification!: string;
-  @IsOptional() @IsInt() @Min(1) @Max(365) termDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(365) termDays?: number;
 }
 
 class AppointDto {
@@ -88,7 +89,7 @@ class AppointDto {
   @IsString() countryId!: string;
   @IsOptional() @IsString() adminAreaId?: string;
   @IsOptional() @IsString() localityId?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(3650) termDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(3650) termDays?: number;
 }
 
 class CharterDraftDto {
@@ -138,7 +139,7 @@ class CommissionsQuery {
   @IsOptional() @IsString() countryId?: string;
   @IsOptional() @IsString() adminAreaId?: string;
   @IsOptional() @IsString() localityId?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(50) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) take?: number;
   @IsOptional() @IsString() cursor?: string;
 }
 
@@ -146,7 +147,7 @@ class ComplaintsQuery {
   @IsOptional() @IsIn(['FILED', 'UNDER_REVIEW', 'AWAITING_RESPONSE', 'SUBSTANTIATED', 'DISMISSED', 'ESCALATED'])
   status?: ComplaintStatus;
   @IsOptional() @IsString() commissionId?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) take?: number;
 }
 
 class DecideComplaintDto {
@@ -173,7 +174,7 @@ class PetitionsQuery {
 
 class GovernanceAuditQuery {
   @IsOptional() @IsString() @MaxLength(120) action?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) take?: number;
   @IsOptional() @IsString() cursor?: string;
 }
 

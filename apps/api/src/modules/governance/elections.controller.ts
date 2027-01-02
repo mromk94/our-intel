@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ChallengeKind, ElectionStatus, type User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
@@ -34,7 +35,7 @@ class ListQuery {
   @IsOptional() @IsString() adminAreaId?: string;
   @IsOptional() @IsString() localityId?: string;
   @IsOptional() @IsEnum(ElectionStatus) status?: ElectionStatus;
-  @IsOptional() @IsInt() @Min(1) @Max(50) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) take?: number;
   @IsOptional() @IsString() cursor?: string;
 }
 

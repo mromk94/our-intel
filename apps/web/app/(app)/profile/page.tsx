@@ -120,6 +120,11 @@ export default function ProfilePage() {
     setReportsCursor(r.data.nextCursor);
   };
 
+  const loadIdentity = async () => {
+    const res = await api.get<CivicIdentityData>('/v1/reputation/identity/me');
+    if (res.ok && res.data) setIdentity(res.data);
+  };
+
   useEffect(() => {
     if (!getToken()) {
       setLoading(false);
@@ -174,11 +179,6 @@ export default function ProfilePage() {
       </div>
     );
   }
-
-  const loadIdentity = async () => {
-    const res = await api.get<CivicIdentityData>('/v1/reputation/identity/me');
-    if (res.ok && res.data) setIdentity(res.data);
-  };
 
   const p = me?.profile;
   const isDiplomat = p?.residencyLevel === 'DIPLOMAT';

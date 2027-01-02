@@ -496,7 +496,7 @@ export default function ConnectPage() {
                       scope {a.actionMeta?.scope ?? '—'}
                       {a.actionMeta?.resourceType ? ` · targets ${a.actionMeta.resourceType}` : ''}
                       {target ? ` · ${target[0]}: ${String(target[1]).slice(0, 24)}` : ''}
-                      {' '}· requested {fago(a.createdAt)} · expires {funtil(a.expiresAt)}
+                      {' '}· requested {fago(a.createdAt)} · {funtil(a.expiresAt) === 'expired' ? 'expired' : `expires ${funtil(a.expiresAt)}`}
                     </p>
                     {a.reason ? (
                       <p className="oi-caption oi-text-secondary" style={{ margin: '4px 0 0' }}>

@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsBoolean, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import type {
   ContentReportReason, ModerationCaseSource, ModerationCaseStatus, RecallPetitionStatus,
   RestrictionKind, SheriffComplaintCategory, TargetType, User,
@@ -26,7 +27,7 @@ class JurisdictionsQuery {
 }
 
 class QueueQuery {
-  @IsOptional() @IsInt() @Min(1) @Max(50) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) take?: number;
   @IsOptional() @IsString() reason?: ContentReportReason;
   @IsOptional() @IsString() status?: ModerationCaseStatus;
   @IsOptional() @IsString() targetType?: TargetType;
@@ -36,7 +37,7 @@ class QueueQuery {
 class AnnounceDto {
   @IsString() @IsNotEmpty() @MaxLength(2000) body!: string;
   @IsOptional() @IsString() commissionId?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(30) expiresInDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(30) expiresInDays?: number;
 }
 
 class OpenCaseDto {
@@ -50,7 +51,7 @@ class OpenCaseDto {
 class SheriffActDto {
   @IsIn([...SHERIFF_ACTION_KINDS]) kind!: SheriffActionKind;
   @IsOptional() @IsString() @MaxLength(1000) reason?: string;
-  @IsOptional() @IsInt() @Min(0) @Max(100) priority?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) priority?: number;
   @IsOptional() @IsString() restrictionKind?: string;
   @IsOptional() @IsString() expiresAt?: string;
 }
@@ -71,7 +72,7 @@ class ResignDto {
 class OversightQuery {
   @IsOptional() @IsString() commissionId?: string;
   @IsOptional() @IsBoolean() reversed?: boolean;
-  @IsOptional() @IsInt() @Min(1) @Max(100) take?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) take?: number;
 }
 
 const COMPLAINT_CATEGORIES = [

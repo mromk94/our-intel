@@ -6,6 +6,7 @@ import {
   IsBoolean, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional,
   IsString, IsUUID, Length, Max, MaxLength, Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { BroadcastAccess, ContentReportReason, GeoPrecision } from '@prisma/client';
 import type { User } from '@prisma/client';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -36,7 +37,7 @@ class StartBroadcastDto {
 
 class FeedQueryDto {
   @IsOptional() @IsString() cursor?: string;
-  @IsOptional() @IsInt() @Min(1) @Max(50) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit?: number;
   @IsOptional() @IsString() category?: string;
   @IsOptional() @IsString() @Length(2, 2) country?: string;
   @IsOptional() @IsString() @MaxLength(120) search?: string;

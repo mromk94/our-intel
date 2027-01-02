@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { Public } from '../../common/auth/public.decorator';
 import { CursorQueryDto } from '../../common/pagination/cursor';
@@ -39,7 +40,7 @@ class PublishClipDto {
 }
 
 class ViewDto {
-  @IsOptional() @IsInt() @Min(0) @Max(3_600_000) watchMs?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(3_600_000) watchMs?: number;
 }
 
 class CaptionsDto {
