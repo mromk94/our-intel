@@ -942,7 +942,10 @@ export default function ConnectPage() {
       <section className="oi-card oi-conn__section">
         <div className="oi-conn__head">
           <h2>Connect an agent</h2>
-          <Link href="/connect/device" className="oi-conn__link">Have a device code? Enter it →</Link>
+          <span className="oi-conn__row" style={{ gap: 14 }}>
+            <Link href="/connect/ai" className="oi-conn__link">Connect your AI — guided setup →</Link>
+            <Link href="/connect/device" className="oi-conn__link">Have a device code? Enter it →</Link>
+          </span>
         </div>
         <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
           Pick an agent, choose exactly what it may do, set an expiry — the connection

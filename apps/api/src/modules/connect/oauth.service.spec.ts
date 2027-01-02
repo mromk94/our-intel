@@ -32,10 +32,20 @@ function makePrisma() {
   };
 
   const prisma: any = {
-    user: { findUnique: async ({ where }: any) => users.get(where.id) ?? null },
+    user: {
+      findUnique: async ({ where }: any) =>
+        users.get(where.id)
+        ?? [...users.values()].find((u) => u.handle === where.handle)
+        ?? null,
+    },
     connectAgent: {
       findUnique: async ({ where }: any) =>
         agents.find((a) => a.id === where.id || a.clientId === where.clientId) ?? null,
+      create: async ({ data }: any) => {
+        const row = { redirectUris: [], status: 'ACTIVE', ...data, id: id('agt') };
+        agents.push(row);
+        return row;
+      },
       update: async ({ where, data }: any) =>
         applyData(agents.find((a) => a.id === where.id), { ...data, updatedAt: now() }),
       _rows: agents,
@@ -579,5 +589,54 @@ describe('connect oauth — developer credentials + revocation', () => {
     await oauth.revoke({ token: pair.accessToken, clientId: 'agt_other' });
     // revoked earlier — nothing changes; endpoint stays silent
     await expect(oauth.revoke({ token: pair.accessToken, clientId: 'agt_other' })).resolves.toEqual({ ok: true });
+  });
+});
+
+describe('connect oauth — RFC 7591 dynamic client registration', () => {
+  const REGISTRY = mkUser({ id: 'registry-1', handle: 'connect-registry' });
+
+  it('issues a client_id + secret owned by the registry user', async () => {
+    const { prisma, oauth } = makeStack();
+    prisma._users.set(REGISTRY.id, REGISTRY);
+    const out = await oauth.registerClient({
+      redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+      clientName: 'Claude',
+    });
+    expect(out.client_id).toMatch(/^agt_/);
+    expect(out.client_secret).toMatch(/^oi_sk_/);
+    expect(out.redirect_uris).toEqual(['https://claude.ai/api/mcp/auth_callback']);
+    const agent = prisma.connectAgent._rows[0];
+    expect(agent.developerId).toBe(REGISTRY.id);
+    expect(agent.provider).toBe('dcr');
+    // plaintext secret is never stored — sha256 only
+    expect(agent.clientSecretHash).toBe(sha(out.client_secret!));
+    expect(prisma.auditLog._rows.some((a: any) => a.action === 'connect.client.registered')).toBe(true);
+  });
+
+  it('honours token_endpoint_auth_method=none (public clients get no secret)', async () => {
+    const { prisma, oauth } = makeStack();
+    prisma._users.set(REGISTRY.id, REGISTRY);
+    const out = await oauth.registerClient({ tokenEndpointAuthMethod: 'none' });
+    expect(out.client_secret).toBeUndefined();
+    expect(prisma.connectAgent._rows[0].clientSecretHash).toBeNull();
+  });
+
+  it('rejects insecure redirect URIs and unknown auth methods', async () => {
+    const { prisma, oauth } = makeStack();
+    prisma._users.set(REGISTRY.id, REGISTRY);
+    await expect(oauth.registerClient({ redirectUris: ['http://evil.example/cb'] }))
+      .rejects.toMatchObject({ response: { error: 'invalid_client_metadata' } });
+    await expect(oauth.registerClient({ redirectUris: ['javascript:alert(1)'] }))
+      .rejects.toMatchObject({ response: { error: 'invalid_client_metadata' } });
+    await expect(oauth.registerClient({ tokenEndpointAuthMethod: 'private_key_jwt' }))
+      .rejects.toMatchObject({ response: { error: 'invalid_client_metadata' } });
+    // localhost is allowed for native/desktop clients
+    await expect(oauth.registerClient({ redirectUris: ['http://localhost:8123/cb'] }))
+      .resolves.toMatchObject({ client_id: expect.stringMatching(/^agt_/) });
+  });
+
+  it('fails closed when the registry account is missing', async () => {
+    const { oauth } = makeStack();
+    await expect(oauth.registerClient({})).rejects.toThrow('registry account missing');
   });
 });

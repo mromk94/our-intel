@@ -11,8 +11,8 @@ import { of } from 'rxjs';
  */
 
 const NOW = Date.parse('2027-01-02T00:00:00Z');
-const DEV = { id: 'dev-1', role: 'CITIZEN', status: 'ACTIVE' } as never;
-const STAFF = { id: 'staff-1', role: 'TRUST_SAFETY_LEAD', status: 'ACTIVE' } as never;
+const DEV = { id: 'dev-1', role: 'CITIZEN', status: 'ACTIVE' } as any;
+const STAFF = { id: 'staff-1', role: 'TRUST_SAFETY_LEAD', status: 'ACTIVE' } as any;
 
 function makePrisma() {
   const devs: any[] = [];

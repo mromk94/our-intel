@@ -28,12 +28,14 @@ import { WebhooksWorker } from './webhooks.worker';
 import { AgentTokenGuard } from './agent-token.guard';
 import { AgentUsageInterceptor } from './usage.interceptor';
 import { DeveloperService } from './developer.service';
+import { ProvidersService } from './providers.service';
 import { ConnectController } from './connect.controller';
 import { ConnectOAuthController } from './oauth.controller';
 import { ConnectAgentController, ConnectAgentAuthController } from './agent.controller';
 import { ConnectAdminController } from './admin.controller';
 import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.controller';
 import { ConnectDeveloperController } from './developer.controller';
+import { ConnectProvidersController } from './providers.controller';
 
 /**
  * OUR INTEL CONNECT — delegated external-agent access.
@@ -66,9 +68,10 @@ import { ConnectDeveloperController } from './developer.controller';
     AgentTokenGuard,
     DeveloperService,
     AgentUsageInterceptor,
+    ProvidersService,
     RateLimiter,
   ],
-  controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController, ConnectMcpController, ConnectMcpMetadataController, ConnectDeveloperController],
+  controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController, ConnectMcpController, ConnectMcpMetadataController, ConnectDeveloperController, ConnectProvidersController],
   exports: [ConnectionsService, CredentialsService],
 })
 export class ConnectModule {}

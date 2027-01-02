@@ -918,3 +918,62 @@ management, credentials, usage analytics, and interactive docs.
   prefixes; attach; redirect ceiling rejection; suspend → agent creds
   dead → reactivate → resume; usage counters + analytics + live
   rate-limit consumption.
+
+## CONNECT-14 — External AI Provider Compatibility + Onboarding
+
+Goal: ordinary users can attach a preferred assistant (ChatGPT, Claude,
+Gemini, custom MCP, custom REST, automation platforms) without touching
+developer surfaces. No provider business logic lives in the core agent
+system — providers are pure descriptors + a provisioning path that
+resolves to the same agent/grant/credential architecture.
+
+- **Provider adapters** — `ProvidersService.catalog` returns six
+  descriptors (transport, authModes, steps, capabilities, requirements,
+  troubleshooting) with all URLs templated at request time
+  (`{{mcp}}/{{api}}/{{web}}` — rendered in steps AND troubleshooting).
+  `status` is honest: `supported` only where the provider's own
+  mechanics are implemented end-to-end; Gemini is `manual` (the
+  consumer app has no remote-MCP slot — the card says so and gives the
+  CLI + REST-proxy paths). Spec-pinned so a regression can't overstate
+  support.
+- **CONNECT YOUR AI page** — `/connect/ai`: provider cards (monogram,
+  tagline, honest status badge, expandable setup steps + requirements +
+  capabilities + troubleshooting), permission-profile picker, Connect
+  action → `POST /v1/connect/providers/:key/provision`. On success the
+  banner reads "Your AI is now connected to OUR INTEL." with the live
+  grant status, permission profile, last activity and a manage
+  shortcut. A one-time modal reveals client_id / client_secret /
+  access+refresh tokens with copy buttons. Linked from `/connect`.
+- **Provisioning** — `provision` creates (or reuses) a provider-tagged
+  agent owned by the user (`provider: 'chatgpt'|…`), registers the
+  provider's known OAuth callbacks on the agent's allowlist (ChatGPT:
+  `chatgpt.com/connector_platform_oauth_redirect`; claude.ai:
+  `claude.ai/api/mcp/auth_callback`) so consent redirects pass the
+  exact-match check, mints an optional `oi_sk_dev_` client secret
+  (sha256 stored, plaintext once), and establishes a grant under the
+  chosen preset. Idempotent — re-provisioning with a live grant rotates
+  the credential pair instead of erroring (verified live: same agent,
+  fresh pair, old family revoked).
+- **Onboarding state** — `GET /v1/connect/providers/onboarding` merges
+  the catalog with live state: user-owned provider agents + their
+  connections, PLUS OAuth-consented grants to externally-owned agents
+  (`developerId != user`) so a provider connecting through its own DCR
+  client still shows Connected.
+- **OAuth discovery + DCR** — RFC 8414
+  `/api/.well-known/oauth-authorization-server` (issuer, consent-screen
+  authorization_endpoint, token/registration/device endpoints, S256,
+  auth methods, real scope list from CONNECT_SCOPES) alongside the
+  existing RFC 9728 protected-resource metadata. RFC 7591-lite
+  `POST /v1/oauth/register` — public dynamic client registration:
+  validates https-or-localhost redirect URIs, supports
+  `client_secret_post` + `none`, mints `agt_`/`oi_sk_` credentials owned
+  by the seeded `connect-registry` system user (migration-seeded, keeps
+  DCR clients out of user/developer surfaces), audits
+  `connect.client.registered`.
+- **Verified live** — catalog + onboarding; provision → ACTIVE grant
+  with preset scopes → minted `oi_at_` authenticates on `/v1/agent/me`;
+  re-provision rotates instead of erroring; chatgpt provision registers
+  both OAuth callbacks (merged, deduped) + `oi_sk_dev_` secret; DCR
+  returns RFC-shaped client metadata, row owned by connect-registry,
+  rejects insecure URIs + unknown auth methods; AS metadata returns
+  full endpoint map.

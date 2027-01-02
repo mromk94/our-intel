@@ -184,3 +184,9 @@ export class ApplicationStatusDto {
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) @IsString() status!: 'ACTIVE' | 'SUSPENDED';
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
+
+export class RegisterClientDto {
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(10) redirect_uris?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) client_name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) token_endpoint_auth_method?: string;
+}

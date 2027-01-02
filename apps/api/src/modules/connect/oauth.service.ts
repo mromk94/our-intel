@@ -459,6 +459,63 @@ export class ConnectOAuthService {
   // METHOD C — developer credentials (client secret)
   // ------------------------------------------------------------------
 
+  /**
+   * RFC 7591-lite — dynamic client registration. Remote-MCP providers
+   * (ChatGPT connectors, claude.ai) register themselves: creates a
+   * ConnectAgent owned by the seeded connect-registry user, returns
+   * client_id (+ client_secret unless the client declares `none`).
+   * Public endpoint — spam control is the global rate limit; registered
+   * clients still can't act without a user consenting to a grant.
+   */
+  async registerClient(input: {
+    redirectUris?: string[]; clientName?: string;
+    tokenEndpointAuthMethod?: string;
+  }) {
+    const registry = await this.prisma.user.findUnique({ where: { handle: 'connect-registry' } });
+    if (!registry) {
+      throw new BadRequestException('Dynamic registration unavailable — registry account missing');
+    }
+    const redirectUris = input.redirectUris ?? [];
+    for (const u of redirectUris) {
+      if (!u.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(u)) {
+        return oauthError('invalid_client_metadata', `redirect_uri must be https (or localhost): ${u}`);
+      }
+    }
+    const authMethod = input.tokenEndpointAuthMethod ?? 'client_secret_post';
+    if (!['client_secret_post', 'none'].includes(authMethod)) {
+      return oauthError('invalid_client_metadata', `Unsupported token_endpoint_auth_method: ${authMethod}`);
+    }
+    const clientId = `agt_${randomBytes(8).toString('hex')}`;
+    const clientSecret = authMethod === 'none' ? null : `oi_sk_${randomBytes(24).toString('hex')}`;
+    const agent = await this.prisma.connectAgent.create({
+      data: {
+        name: (input.clientName ?? 'Registered client').slice(0, 120),
+        provider: 'dcr',
+        clientId,
+        clientSecretHash: clientSecret ? sha(clientSecret) : null,
+        redirectUris,
+        developerId: registry.id,
+      },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: registry.id, action: 'connect.client.registered',
+        targetType: 'connect_agent', targetId: agent.id,
+        metadata: { clientId, redirectUris, authMethod } as never,
+      },
+    });
+    return {
+      client_id: clientId,
+      ...(clientSecret ? { client_secret: clientSecret } : {}),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      client_secret_expires_at: 0,
+      redirect_uris: redirectUris,
+      client_name: agent.name,
+      token_endpoint_auth_method: authMethod,
+      grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:device_code'],
+    };
+  }
+
   /** Mint a client secret — plaintext shown exactly once. */
   async mintClientSecret(developer: User, agentId: string) {
     const agent = await this.prisma.connectAgent.findUnique({

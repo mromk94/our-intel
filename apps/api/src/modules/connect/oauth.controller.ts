@@ -3,7 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/auth/public.decorator';
 import { ConnectOAuthService } from './oauth.service';
 import { DeveloperService } from './developer.service';
-import { DeviceCodeDto, OAuthRevokeDto, OAuthTokenDto } from './connect.dto';
+import { DeviceCodeDto, OAuthRevokeDto, OAuthTokenDto, RegisterClientDto } from './connect.dto';
 
 /**
  * The OAuth endpoints — agent-facing, unauthenticated by sessions.
@@ -55,6 +55,16 @@ export class ConnectOAuthController {
   @Post('introspect')
   introspect(@Body() dto: OAuthRevokeDto) {
     return this.oauth.introspect({ token: dto.token });
+  }
+
+  @Post('register')
+  @ApiOperation({ summary: 'RFC 7591 — dynamic client registration' })
+  register(@Body() dto: RegisterClientDto) {
+    return this.oauth.registerClient({
+      redirectUris: dto.redirect_uris,
+      clientName: dto.client_name,
+      tokenEndpointAuthMethod: dto.token_endpoint_auth_method,
+    });
   }
 
   @Post('device/code')
