@@ -713,7 +713,7 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
         taskType: i.taskType as string,
         payload: i.payload as never,
         scheduledAt: i.scheduledAt ? new Date(i.scheduledAt as string) : undefined,
-      });
+      }, 'routes:monitor');
       return { resourceId: t.id, data: t };
     },
   }),

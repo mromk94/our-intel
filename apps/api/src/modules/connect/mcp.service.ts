@@ -1,0 +1,188 @@
+import { Injectable } from '@nestjs/common';
+import { HttpException } from '@nestjs/common';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { ConnectActionsService } from './actions.service';
+import { ConnectionsService } from './connections.service';
+import type { AgentContext } from './credentials.service';
+import { scopeDef } from './scope-registry';
+import { CONNECT_ACTIONS } from './actions.registry';
+import { MCP_TOOLS, type McpToolDef } from './mcp.tools';
+
+type Json = Record<string, unknown>;
+
+/** What the MCP layer adds around an engine response. */
+interface ToolMeta {
+  tool: string;
+  requiredScope?: string;
+}
+
+const asResult = (payload: Json, meta: ToolMeta, isError = false): CallToolResult => ({
+  content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+  structuredContent: payload as never,
+  ...(isError ? { isError: true } : {}),
+});
+
+/**
+ * MCP server factory — a stateless McpServer is built per request and
+ * bound to the resolved AgentContext. Every action-backed tool is a
+ * thin adapter over ConnectActionsService.execute: the same scope
+ * checks, approval ladder, idempotency, rate limits and activity ledger
+ * the REST plane uses. Nothing here re-implements business rules.
+ */
+@Injectable()
+export class ConnectMcpService {
+  constructor(
+    private readonly actions: ConnectActionsService,
+    private readonly connections: ConnectionsService,
+  ) {}
+
+  createServer(ctx: AgentContext): McpServer {
+    const server = new McpServer(
+      { name: 'our-intel-connect', version: '1.0.0' },
+      {
+        instructions:
+          'OUR INTEL CONNECT — delegated access to the OUR INTEL civic intelligence platform. ' +
+          'You act on behalf of the connected user under explicitly granted scopes; check ' +
+          'get_connection_status / get_agent_permissions to see what is authorized. ' +
+          'Reads execute immediately; approval-gated tools return PENDING_APPROVAL — tell the ' +
+          'user what needs approving, then retry with the returned approvalId once approved. ' +
+          'Never claim an action succeeded unless executionStatus is SUCCEEDED.',
+      },
+    );
+    for (const def of MCP_TOOLS) {
+      server.registerTool(
+        def.name,
+        {
+          description: this.describe(def),
+          inputSchema: def.inputSchema,
+          annotations: this.annotationsFor(def),
+        },
+        async (args) => this.call(def, ctx, args as Json),
+      );
+    }
+    return server;
+  }
+
+  private describe(def: McpToolDef): string {
+    if (!def.action) return def.description;
+    const scope = scopeDef(this.scopeOf(def));
+    const approval = scope?.tier !== 'AUTO' ? ' [approval-gated]' : '';
+    return `${def.description} [scope: ${this.scopeOf(def)}${approval}]`;
+  }
+
+  private scopeOf(def: McpToolDef): string {
+    // Scope lives on the action — two tool names share an action id.
+    return CONNECT_ACTIONS[def.action ?? '']?.scope ?? '';
+  }
+
+  private annotationsFor(def: McpToolDef) {
+    const scope = def.action ? this.scopeOf(def) : '';
+    const tier = scope ? scopeDef(scope)?.tier : 'AUTO';
+    const readOnly = scope?.endsWith(':read') || def.name === 'get_connection_status'
+      || def.name === 'get_agent_permissions' || def.name === 'get_agent_activity';
+    return {
+      title: def.name.replaceAll('_', ' '),
+      readOnlyHint: readOnly,
+      destructiveHint: false,
+      idempotentHint: readOnly,
+      openWorldHint: true,
+      _meta: { requiredScope: scope || null, approvalGated: tier !== 'AUTO' },
+    } as never;
+  }
+
+  private async call(def: McpToolDef, ctx: AgentContext, args: Json): Promise<CallToolResult> {
+    try {
+      if (!def.action) return asResult(await this.accountTool(def.name, ctx), { tool: def.name });
+      const { approvalId, idempotencyKey, ...input } = args;
+      const res = await this.actions.execute(ctx, {
+        action: def.action, input,
+        approvalId: approvalId as string | undefined,
+        idempotencyKey: idempotencyKey as string | undefined,
+      });
+      const payload = res as Json;
+      if (payload.executionStatus === 'PENDING_APPROVAL') {
+        const appr = payload.approval as { id: string; expiresAt: string };
+        return asResult({
+          ...payload,
+          guidance:
+            `This action needs the user's approval. Tell the user: "I need your approval in OUR INTEL ` +
+            `for ${def.name}". They approve at /connect → pending approvals. Then retry this tool ` +
+            `with approvalId="${appr.id}". The approval expires at ${appr.expiresAt} and is single-use, ` +
+            `bound to exactly this input.`,
+        }, { tool: def.name, requiredScope: this.scopeOf(def) });
+      }
+      return asResult(payload, { tool: def.name, requiredScope: this.scopeOf(def) });
+    } catch (err) {
+      return asResult(this.errorPayload(err, def), { tool: def.name }, true);
+    }
+  }
+
+  private async accountTool(name: string, ctx: AgentContext): Promise<Json> {
+    if (name === 'get_connection_status') {
+      await this.connections.recordActivity({
+        userId: ctx.user.id, agentId: ctx.agent.id, connectionId: ctx.connection.id,
+        action: 'mcp.get_connection_status', executionStatus: 'SUCCEEDED',
+      });
+      return {
+        agent: {
+          id: ctx.agent.id, clientId: ctx.agent.clientId, name: ctx.agent.name,
+          provider: ctx.agent.provider, agentType: ctx.agent.agentType,
+        },
+        user: { id: ctx.user.id, handle: ctx.user.handle },
+        connection: {
+          id: ctx.connection.id, status: ctx.connection.status,
+          permissionProfile: ctx.connection.permissionProfile,
+          authorizedScopes: ctx.connection.authorizedScopes,
+          connectedAt: ctx.connection.connectedAt,
+          expiresAt: ctx.connection.expiresAt,
+        },
+      };
+    }
+    if (name === 'get_agent_permissions') {
+      await this.connections.recordActivity({
+        userId: ctx.user.id, agentId: ctx.agent.id, connectionId: ctx.connection.id,
+        action: 'mcp.get_agent_permissions', executionStatus: 'SUCCEEDED',
+      });
+      return {
+        permissions: ctx.connection.permissions.map((p) => ({
+          key: p.permissionKey, level: p.permissionLevel,
+          approvalRequired: p.approvalRequired, enabled: p.enabled,
+        })),
+      };
+    }
+    if (name === 'get_agent_activity') {
+      const rows = await this.connections.activityForConnection(ctx.connection.id, 25);
+      return { activity: rows as unknown as Json[] };
+    }
+    throw new Error(`Unknown account tool: ${name}`);
+  }
+
+  /** Machine-readable MCP error — isError result, never a JSON-RPC failure. */
+  private errorPayload(err: unknown, def: McpToolDef): Json {
+    if (err instanceof HttpException) {
+      const body = err.getResponse() as { code?: string; message?: string } | string;
+      const parsed = typeof body === 'object' ? body : {};
+      const code = parsed.code ?? err.name.replace(/Exception$/, '').toUpperCase();
+      const message = typeof body === 'object' ? (parsed.message ?? err.message) : body;
+      const out: Json = { error: { code, message, status: err.getStatus() } };
+      if (code === 'SCOPE_DENIED') {
+        out.howToAuthorize =
+          `The connection lacks the required scope. The user can grant it at OUR INTEL → ` +
+          `/connect → this agent → permission editor (enable "${this.scopeOf(def)}"), or ` +
+          `reconnect with a broader preset. You cannot grant it yourself.`;
+      }
+      if (code === 'APPROVAL_MISMATCH' || code === 'APPROVAL_CONSUMED' || code === 'APPROVAL_EXPIRED') {
+        out.howToAuthorize =
+          'Call this tool again without approvalId to raise a fresh approval request.';
+      }
+      return out;
+    }
+    return {
+      error: {
+        code: 'INTERNAL',
+        message: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
+}

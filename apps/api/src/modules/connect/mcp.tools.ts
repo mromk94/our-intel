@@ -1,0 +1,273 @@
+import { z } from 'zod';
+
+/**
+ * MCP tool manifest — every tool maps 1:1 onto a CONNECT action id, so
+ * MCP is a transport over the SAME central engine (CONNECT-05): same
+ * scope enforcement, same approval ladder, same ledger. Three account
+ * tools are native introspection (connection self-state — no scope
+ * required, they only reveal what the token already proves).
+ */
+export interface McpToolDef {
+  /** MCP tool name (snake_case per MCP convention). */
+  name: string;
+  /** CONNECT catalog action id — null for native introspection tools. */
+  action: string | null;
+  description: string;
+  inputSchema: Record<string, z.ZodTypeAny>;
+}
+
+const s = (max = 500) => z.string().trim().min(1).max(max);
+const opt = (t: z.ZodTypeAny) => t.optional();
+const lim = z.number().int().min(1).max(100).optional();
+
+/** Shared execution knobs on every action-backed tool. */
+const EXEC = {
+  approvalId: opt(s(60).describe(
+    'Id of a user-approved ConnectApproval — REQUIRED when the tool is approval-gated. ' +
+    'First call without it returns PENDING_APPROVAL; the user approves in OUR INTEL; retry with this id.')),
+  idempotencyKey: opt(s(120).describe(
+    'Replay-safe key — retrying the same key returns the stored execution instead of re-running.')),
+};
+
+const GEO = { targetType: z.enum(['COUNTRY', 'ADMIN_AREA', 'LOCALITY', 'LANDMARK']), targetId: s() };
+const SEARCH_FILTERS = {
+  countryId: opt(s()), adminAreaId: opt(s()), localityId: opt(s()),
+  categoryId: opt(s()), subcategoryId: opt(s()),
+  from: opt(z.string().max(40)), to: opt(z.string().max(40)),
+  verification: opt(z.enum(['UNVERIFIED', 'CORROBORATED', 'VERIFIED', 'DISPUTED', 'FALSE_OR_RETRACTED'])),
+  incidentStatus: opt(z.enum(['DEVELOPING', 'ESCALATING', 'STABILIZING', 'RESOLVED', 'MONITORING'])),
+  cursor: opt(z.string().max(100)), limit: lim,
+};
+const DRAFT = {
+  reportType: opt(z.enum(['OBSERVATION', 'INCIDENT', 'ANNOUNCEMENT', 'INTELLIGENCE', 'REQUEST', 'CLIP'])),
+  categoryId: opt(s()), subcategoryId: opt(s()),
+  title: opt(s(200)), description: opt(s(2000)),
+  countryId: opt(s()), adminAreaId: opt(s()), localityId: opt(s()), landmarkId: opt(s()),
+  lng: opt(z.number().min(-180).max(180)), lat: opt(z.number().min(-90).max(90)),
+  eventAt: opt(z.string().max(40)), anonymousDisplay: opt(z.boolean()),
+  language: opt(z.string().min(2).max(5)), addressText: opt(s(300)),
+};
+
+const tool = (d: McpToolDef) => d;
+
+export const MCP_TOOLS: McpToolDef[] = [
+  /* ------------------------------ INTELLIGENCE ------------------------------ */
+  tool({
+    name: 'search_reports', action: 'intel.search_reports',
+    description: 'Search OUR INTEL intelligence reports by keywords, geography, category, date range and verification status. Returns a cursor-paginated page.',
+    inputSchema: { q: opt(s(300)), ...SEARCH_FILTERS, ...EXEC },
+  }),
+  tool({
+    name: 'get_report', action: 'intel.get_report',
+    description: 'Retrieve one report by id or public reference (e.g. OI-DEMO-0039) — full body, geography, verification state.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'search_incidents', action: 'intel.search_incidents',
+    description: 'List incidents (cursor-paginated) — grouped report clusters with lifecycle status.',
+    inputSchema: { cursor: opt(z.string().max(100)), limit: lim, ...EXEC },
+  }),
+  tool({
+    name: 'get_incident', action: 'intel.get_incident',
+    description: 'Retrieve one incident by id.',
+    inputSchema: { incidentId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'research_location', action: 'intel.nearby',
+    description: 'Research a location — reports around a point (lat/lng) or named place (localityId/adminAreaId) within a discovery ring. mode CUSTOM takes radius in km (2-500).',
+    inputSchema: {
+      lat: opt(z.number().min(-90).max(90)), lng: opt(z.number().min(-180).max(180)),
+      localityId: opt(s()), adminAreaId: opt(s()),
+      mode: opt(z.enum(['AROUND', 'NEIGHBOURHOOD', 'CITY', 'REGION', 'CUSTOM'])),
+      radius: opt(z.number().min(2).max(500)), categoryId: opt(s()), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'research_topic', action: 'intel.research_topic',
+    description: 'Deep-dive a topic — keyword search with temporal and verification filters. Use for background research before briefing the user.',
+    inputSchema: { q: s(300), ...SEARCH_FILTERS, ...EXEC },
+  }),
+  tool({
+    name: 'get_verification_status', action: 'intel.verification_info',
+    description: 'Verification state of a report — status (UNVERIFIED / CORROBORATED / VERIFIED / DISPUTED / FALSE_OR_RETRACTED), confirmation tally and escalation state. Platform-confirmed means VERIFIED; CORROBORATED means independent community confirmations.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'find_related_reports', action: 'intel.related_reports',
+    description: 'Find reports related to a given report — same category and geography.',
+    inputSchema: { reportId: s(), limit: lim, ...EXEC },
+  }),
+  tool({
+    name: 'find_reports_needing_corroboration', action: 'verification.corroboration_queue',
+    description: 'Published reports still UNVERIFIED — the corroboration queue. Use before submit_observation or attach_report_evidence to target reports that need independent confirmation.',
+    inputSchema: {
+      countryId: opt(s()), adminAreaId: opt(s()), localityId: opt(s()),
+      categoryId: opt(s()), cursor: opt(z.string().max(100)), limit: lim, ...EXEC,
+    },
+  }),
+
+  /* ------------------------------ COMMUNITY ------------------------------ */
+  tool({
+    name: 'like_report', action: 'community.like',
+    description: 'React to a report — default UPVOTE; also SUPPORT, INSIGHTFUL, URGENT.',
+    inputSchema: {
+      reportId: s(),
+      kind: opt(z.enum(['UPVOTE', 'SUPPORT', 'INSIGHTFUL', 'URGENT'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'unlike_report', action: 'community.unlike',
+    description: 'Remove a reaction from a report.',
+    inputSchema: {
+      reportId: s(),
+      kind: opt(z.enum(['UPVOTE', 'SUPPORT', 'INSIGHTFUL', 'URGENT'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'bookmark_report', action: 'community.bookmark',
+    description: 'Bookmark a report for the user.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'remove_bookmark', action: 'community.unbookmark',
+    description: 'Remove a report bookmark.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'follow_location', action: 'community.follow_location',
+    description: 'Follow a geography for the user — COUNTRY, ADMIN_AREA, LOCALITY or LANDMARK.',
+    inputSchema: { ...GEO, ...EXEC },
+  }),
+  tool({
+    name: 'follow_topic', action: 'community.follow_topic',
+    description: 'Follow a report category (optionally narrowed to a subcategory) for the user.',
+    inputSchema: {
+      categoryId: s(), subcategoryId: opt(s()),
+      frequency: opt(z.enum(['INSTANT', 'DIGEST', 'MUTED'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'create_comment', action: 'community.comment',
+    description: 'Post a comment on a report. Approval-gated — the user confirms before it posts.',
+    inputSchema: { reportId: s(), body: s(4000), ...EXEC },
+  }),
+  tool({
+    name: 'reply_to_comment', action: 'community.reply',
+    description: 'Reply to an existing comment on a report. Approval-gated.',
+    inputSchema: { reportId: s(), parentId: s(), body: s(4000), ...EXEC },
+  }),
+
+  /* ------------------------------ REPORTING ------------------------------ */
+  tool({
+    name: 'prepare_report', action: 'reporting.create_draft',
+    description: 'Create a report DRAFT — nothing is published. Use to gather details first; ask the user for missing fields (title, location, category), show them the draft, then call submit_report after they confirm. Approval-gated.',
+    inputSchema: { ...DRAFT, ...EXEC },
+  }),
+  tool({
+    name: 'check_duplicate_reports', action: 'reporting.check_duplicates',
+    description: 'Check for existing reports matching a description before preparing a new one — ALWAYS run this before prepare_report.',
+    inputSchema: { q: s(300), ...SEARCH_FILTERS, ...EXEC },
+  }),
+  tool({
+    name: 'attach_report_evidence', action: 'reporting.attach_evidence',
+    description: 'Attach evidence (link or uploaded file reference) to a report. kind: IMAGE|VIDEO|AUDIO|DOCUMENT. Approval-gated.',
+    inputSchema: {
+      reportId: s(), kind: z.enum(['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT']),
+      url: s(2000), note: opt(s(1000)),
+      storageKey: opt(s(500)), mimeType: opt(s(120)),
+      byteSize: opt(z.number().min(1)), sha256: opt(s(128)),
+      allowPublicView: opt(z.boolean()), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'submit_report', action: 'reporting.submit',
+    description: 'Publish a prepared draft as a live report. ALWAYS approval-gated — show the user the draft first and only call after they confirm.',
+    inputSchema: { draftId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'update_report', action: 'reporting.update_report',
+    description: 'Post a correction/update to an existing report. Always approval-gated.',
+    inputSchema: { reportId: s(), reason: opt(s(500)), ...EXEC },
+  }),
+  tool({
+    name: 'submit_observation', action: 'reporting.add_observation',
+    description: 'File an observation on a report — FIRSTHAND_EYEWITNESS, INDEPENDENT_OBSERVER, SUPPORTING_EVIDENCE, SECONDHAND_INFORMATION or CONFLICTING_ACCOUNT. Approval-gated.',
+    inputSchema: {
+      reportId: s(),
+      type: opt(z.enum([
+        'FIRSTHAND_EYEWITNESS', 'INDEPENDENT_OBSERVER', 'SUPPORTING_EVIDENCE',
+        'SECONDHAND_INFORMATION', 'CONFLICTING_ACCOUNT',
+      ])),
+      note: opt(s(1000)), ...EXEC,
+    },
+  }),
+
+  /* ------------------------------ PERSONAL ------------------------------ */
+  tool({
+    name: 'get_saved_locations', action: 'personal.saved_locations',
+    description: 'List the user\'s saved locations and area follows.',
+    inputSchema: { ...EXEC },
+  }),
+  tool({
+    name: 'save_location', action: 'personal.save_location',
+    description: 'Save a location for the user (creates a geo follow).',
+    inputSchema: { ...GEO, ...EXEC },
+  }),
+  tool({
+    name: 'create_intelligence_collection', action: 'personal.create_collection',
+    description: 'Create a private intelligence collection for the user — SAVED, CUSTOM or WATCH kind.',
+    inputSchema: {
+      name: s(120), isPrivate: opt(z.boolean()),
+      kind: opt(z.enum(['SAVED', 'CUSTOM', 'WATCH'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'monitor_route', action: 'personal.route_monitor',
+    description: 'Create a route-monitoring task — watches an area/corridor and alerts on new reports. Approval-gated.',
+    inputSchema: {
+      payload: z.record(z.string(), z.unknown()).describe(
+        'Route definition — e.g. {waypoints:[{lat,lng}...], radiusKm, categoryId}'),
+      scheduledAt: opt(z.string().max(40)), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'monitor_location', action: 'personal.route_monitor',
+    description: 'Create a location-monitoring task — watches an admin area/locality for new reports. Approval-gated.',
+    inputSchema: {
+      payload: z.record(z.string(), z.unknown()).describe(
+        'Location watch — e.g. {targetType:"ADMIN_AREA", targetId, categoryId}'),
+      scheduledAt: opt(z.string().max(40)), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'get_agent_tasks', action: 'personal.list_tasks',
+    description: 'List this agent\'s background tasks on the connection — QUEUED/RUNNING/COMPLETED/FAILED/CANCELLED.',
+    inputSchema: {
+      status: opt(z.enum(['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'cancel_agent_task', action: 'personal.cancel_task',
+    description: 'Cancel a queued task owned by the user.',
+    inputSchema: { taskId: s(), ...EXEC },
+  }),
+
+  /* ------------------------------ ACCOUNT (native) ------------------------------ */
+  tool({
+    name: 'get_connection_status', action: null,
+    description: 'This connection\'s state — agent identity, delegating user, grant status, authorized scopes, expiry. Start here to learn what you are allowed to do.',
+    inputSchema: {},
+  }),
+  tool({
+    name: 'get_agent_permissions', action: null,
+    description: 'The permission rows on this connection — key, level, approval flag, enabled. The authoritative answer to "what may I do".',
+    inputSchema: {},
+  }),
+  tool({
+    name: 'get_agent_activity', action: null,
+    description: 'Recent activity on this connection — your own execution ledger (last 25 rows).',
+    inputSchema: {},
+  }),
+];
+
+export const MCP_TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));

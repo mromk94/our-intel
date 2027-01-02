@@ -28,12 +28,12 @@ export class ConnectTasksService {
 
   async create(ctx: AgentContext, input: {
     taskType: string; payload: Prisma.InputJsonValue; scheduledAt?: Date;
-  }) {
+  }, requiredScope = 'tasks:manage') {
     if (!TASK_TYPES.has(input.taskType)) {
       throw new BadRequestException(`Unknown task type: ${input.taskType}`);
     }
-    const scoped = await this.connections.checkScope(ctx.connection.id, 'tasks:manage');
-    if (!scoped) throw new BadRequestException('Connection lacks the tasks:manage scope');
+    const scoped = await this.connections.checkScope(ctx.connection.id, requiredScope);
+    if (!scoped) throw new BadRequestException(`Connection lacks the ${requiredScope} scope`);
     const task = await this.prisma.connectTask.create({
       data: {
         userId: ctx.user.id,

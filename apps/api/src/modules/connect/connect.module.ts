@@ -17,11 +17,13 @@ import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { ConnectOAuthService } from './oauth.service';
 import { ConnectActionsService } from './actions.service';
+import { ConnectMcpService } from './mcp.service';
 import { AgentTokenGuard } from './agent-token.guard';
 import { ConnectController } from './connect.controller';
 import { ConnectOAuthController } from './oauth.controller';
 import { ConnectAgentController, ConnectAgentAuthController } from './agent.controller';
 import { ConnectAdminController } from './admin.controller';
+import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.controller';
 
 /**
  * OUR INTEL CONNECT — delegated external-agent access.
@@ -46,10 +48,11 @@ import { ConnectAdminController } from './admin.controller';
     ConnectTasksService,
     ConnectOAuthService,
     ConnectActionsService,
+    ConnectMcpService,
     AgentTokenGuard,
     RateLimiter,
   ],
-  controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController],
+  controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController, ConnectMcpController, ConnectMcpMetadataController],
   exports: [ConnectionsService, CredentialsService],
 })
 export class ConnectModule {}

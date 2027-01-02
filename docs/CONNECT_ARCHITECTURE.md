@@ -534,3 +534,49 @@ already persisted the needed fields.
   validation, idempotent replay + conflict, honest failure, approval
   lifecycle (pending → bound → consumed → mismatch → cross-connection
   injection refused), connection-scoped execution reads.
+
+## CONNECT-06 — MCP server (shipped)
+
+- **Transport** — `POST /api/v1/connect/mcp`, Streamable HTTP via
+  `@modelcontextprotocol/sdk` 1.32.3, **stateless mode**
+  (`sessionIdGenerator: undefined`) — any replica, no session affinity;
+  `enableJsonResponse` serves plain-JSON and SSE-framed clients alike.
+  GET/DELETE delegate to the SDK (405/no-op per spec). Providers that
+  only speak stdio can bridge through a local proxy at this endpoint.
+- **Auth** — the SAME agent plane: `Bearer oi_at_` → AgentTokenGuard →
+  full authority context (agent + grant + real user). Unauthenticated →
+  401. RFC 9728 protected-resource metadata served version-neutral at
+  `/api/.well-known/oauth-protected-resource`.
+- **Tools — 33 registered** (`mcp.tools.ts`), each a thin adapter over a
+  CONNECT action id: 9 intelligence, 8 community, 6 reporting,
+  7 personal, 3 native account tools (`get_connection_status`,
+  `get_agent_permissions`, `get_agent_activity` — introspection only,
+  they reveal what the token already proves). Zod input schemas enforce
+  shapes at the protocol edge (SDK `isError` result on bad args); the
+  engine re-validates authoritatively. Every tool accepts `approvalId`
+  + `idempotencyKey`.
+- **Zero duplicated logic** — tool handlers call
+  `ConnectActionsService.execute` — same scope checks, approval ladder,
+  idempotency, rate limits, activity ledger as the REST plane.
+- **Response mapping** — SUCCEEDED → structuredContent + text;
+  `PENDING_APPROVAL` → structured payload + human guidance with the
+  approvalId retry contract (single-use, input-bound); `SCOPE_DENIED` →
+  `isError` + `howToAuthorize` remediation (where the user grants the
+  scope — agents can never self-grant).
+- **Server instructions** tell clients: reads run immediately, gated
+  tools pend, never claim success unless SUCCEEDED, check permissions
+  before acting.
+- **Tool annotations** — readOnlyHint/idempotentHint derived from the
+  scope tier; `_meta` carries requiredScope + approvalGated.
+- **Defect fixed** — `ConnectTasksService.create` hard-asserted
+  `tasks:manage`, breaking `personal.route_monitor` on a routes-only
+  grant; `create` now accepts an explicit `requiredScope` (default
+  `tasks:manage`, route monitor passes `routes:monitor`).
+- **Specs** — `mcp.spec.ts` (12): real protocol round-trips via
+  InMemoryTransport — tools/list completeness, engine execution +
+  ledger, scope denial guidance, zod rejection, approval lifecycle,
+  idempotent replay, account tools, report + verification + monitor
+  flows.
+- **Live-verified** — initialize, tools/list (33), get_connection_status,
+  search_reports (real data), SCOPE_DENIED + guidance, PENDING_APPROVAL,
+  unauthenticated 401.
