@@ -325,10 +325,12 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
     });
     if (!report?.authorId) return;
     const p = evt.payload as Payload;
+    // Humanize the enum for the notification surface ("False or retracted").
+    const label = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
     await this.dispatch.notify({
       userId: report.authorId, kind: 'VERIFICATION',
-      title: `Verification status: ${p.to}`,
-      body: `${report.publicRef} moved ${p.from} → ${p.to}${p.decidedBy ? '' : ''}`.trim(),
+      title: `Verification status: ${label(p.to)}`,
+      body: `${report.publicRef} moved ${label(p.from)} → ${label(p.to)}${p.decidedBy ? '' : ''}`.trim(),
       targetType: 'REPORT', targetId: report.id,
       dedupeKey: `ver:${report.id}:${p.from}→${p.to}`,
     });

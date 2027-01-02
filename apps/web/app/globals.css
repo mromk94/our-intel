@@ -553,6 +553,17 @@ body {
   border-top: 1px solid var(--oi-border-subtle);
   animation: oi-fade-in var(--oi-motion-modal-present) var(--oi-ease-decelerate) both;
 }
+
+/* Narrow screens: the filters pill shrinks to its content and the search
+   drops to its own row — otherwise the 320px-wide control box collides
+   with the centred search field. */
+@media (max-width: 640px) {
+  .map-controls { width: auto; max-width: calc(100% - 28px); }
+  .map-controls__head { white-space: nowrap; }
+  .map-controls__body { width: min(320px, calc(100vw - 28px)); box-sizing: border-box; }
+  .map-search { top: 60px; width: calc(100% - 28px); }
+  .map-search__results { left: 0; right: 0; }
+}
 .map-controls__group { margin-top: 12px; }
 .map-controls__label {
   font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em;
