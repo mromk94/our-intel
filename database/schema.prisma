@@ -558,6 +558,7 @@ model User {
   connectDeviceCodes      ConnectDeviceCode[] @relation("connect_devicecode_user")
   agentAssessments        AgentAssessment[]
   independentSources      IndependentSource[]
+  savedRoutes             SavedRoute[]
 
   @@index([status])
   @@map("users")
@@ -1385,6 +1386,33 @@ model IntelConfirmation {
   @@index([userId])
   @@index([viaAgentId])
   @@map("intel_confirmations")
+}
+
+/// A saved journey corridor — the user's own route they can re-check or
+/// hand to an authorized agent for corridor intelligence (CONNECT-09).
+/// Coordinates are precise user-owned data; agent access to them is
+/// governed by the locations:precise scope, independently of route reads.
+model SavedRoute {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  name        String
+  originLabel String?  @map("origin_label")
+  originLat   Float    @map("origin_lat") @db.DoublePrecision
+  originLng   Float    @map("origin_lng") @db.DoublePrecision
+  destLabel   String?  @map("dest_label")
+  destLat     Float    @map("dest_lat") @db.DoublePrecision
+  destLng     Float    @map("dest_lng") @db.DoublePrecision
+  /// Optional intermediate waypoints — [[lng, lat], …]
+  waypoints   Json?    @db.JsonB
+  /// Default corridor radius (km) applied during analysis.
+  corridorKm  Float    @default(2) @map("corridor_km") @db.DoublePrecision
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("saved_routes")
 }
 
 /// Append-only revision history — every content change is preserved.

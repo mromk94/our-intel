@@ -660,3 +660,56 @@ action binds to it.
   review queued, source dedupe on UTM variant, thin/self eyewitness
   refused, real eyewitness filed with via_agent_id, history + explain
   carry the labelled signals.
+
+## CONNECT-09 — Route intelligence (shipped)
+
+Corridor analysis for journeys — "what's happening along my route" — with
+honest routing, privacy-tiered geometry and labelled findings.
+
+- **`modules/routes/`** — `RoutingService` (OSRM adapter over
+  `ROUTING_OSRM_URL` + `StraightLineRoutingProvider` fallback; engine
+  failure degrades honestly — `degraded:true` + straight-line geometry,
+  never an error), `RoutesService` (endpoint resolution → route →
+  corridor sweep → classify → rollup), `RoutesController` (v1 `/routes`
+  CRUD + `/routes/analyze`). `liveTraffic` is `false` in every response —
+  no traffic provider is integrated and nothing claims otherwise.
+- **Endpoints** — `point` (raw coords, agent-gated on the independent
+  `locations:precise` scope), `locality`/`adminArea`/`landmark`
+  (centroids via `locations:read`), `geoFollow` (the user's saved
+  locations), or a `saved_routes` row (`routeId`, user-owned).
+- **Corridor query** — single PostGIS sweep: `LINESTRING` from the route
+  geometry, `ST_DWithin(public_location, line, corridorM)`, lifecycle +
+  restricted-country filters, category-key whitelist, distance-ordered,
+  200 cap. Confirmation/conflict tallies joined in one pass.
+- **Classification** — keyword kind rules (flooding, road_closure,
+  protest, accident, security, infrastructure, traffic) with category
+  fallback; severity HIGH/MEDIUM/LOW; proximity ON_ROUTE/ADJACENT/NEARBY;
+  signals array carries the verification state plus RESOLVED, OUTDATED
+  (>96h default) and CONFLICTING (conflicting confirmations or
+  CONTRADICTS sources — CONNECT-08 data reused); `independentReports`
+  surfaces confirmation counts. Rollup: CLEAR → MINOR → SIGNIFICANT →
+  SEVERE (any HIGH on-route). Stale/resolved never score and are hidden
+  unless `includeStale`.
+- **Privacy** — first-party sees full geometry; agents without
+  `locations:precise` get geometry + endpoints snapped to ~100m
+  (`generalized:true`). Coord endpoints 403 with SCOPE_DENIED guidance.
+- **Saved routes** — `saved_routes` (migration 59): name, labels,
+  endpoints, waypoints, corridorKm; 50/user cap, user-owned reads.
+- **Actions + MCP** — `routes.analyze` (`routes:analyze` AUTO — the
+  secondary `locations:precise`/`locations:read` checks run inside the
+  handler), `routes.saved` (`routes:read`), `routes.save`/`routes.delete`
+  (`routes:monitor` APPROVAL floor). 4 MCP tools (analyze_route,
+  get_saved_routes, save_route, delete_route — 45 total) + route
+  workflow in server instructions (never claim live traffic; prefer
+  named places when precise is denied).
+- **Frontend** — `/routes`: named-place endpoint pickers (geography
+  search, explicit "My location" opt-in only), saved-route chips,
+  corridor slider, MapLibre route line + corridor + alternatives
+  (dashed) + severity-coloured markers, findings list with
+  VerificationBadge + RESOLVED/OUTDATED/CONFLICTING signals + impact
+  notes, disruption banner, save-route inline.
+- **Verified live** — Lekki→VI corridor: 48 scanned, 5 active,
+  SIGNIFICANT, findings classified (flooding HIGH, security HIGH).
+  Saved-route analyze, approval-gated save (PENDING→APPROVED→SUCCEEDED),
+  idempotent replay, point-endpoint SCOPE_DENIED without precise,
+  generalized geometry for non-precise agents.

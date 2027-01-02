@@ -48,6 +48,17 @@ const DRAFT = {
   language: opt(z.string().min(2).max(5)), addressText: opt(s(300)),
 };
 
+const ROUTE_ENDPOINT = z.object({
+  kind: z.enum(['point', 'locality', 'adminArea', 'landmark', 'geoFollow']).describe(
+    'point = raw lat/lng (requires the independently-granted locations:precise scope); ' +
+    'locality/adminArea/landmark = named places (require locations:read); ' +
+    'geoFollow = one of the user\'s saved locations (requires locations:read).'),
+  lat: opt(z.number().min(-90).max(90)), lng: opt(z.number().min(-180).max(180)),
+  label: opt(s(200).describe('Human-readable endpoint label for display')),
+  localityId: opt(s()), adminAreaId: opt(s()), landmarkId: opt(s()),
+  geoFollowId: opt(s().describe('A saved-location id from get_saved_locations')),
+});
+
 const tool = (d: McpToolDef) => d;
 
 export const MCP_TOOLS: McpToolDef[] = [
@@ -296,6 +307,48 @@ export const MCP_TOOLS: McpToolDef[] = [
       name: s(120), isPrivate: opt(z.boolean()),
       kind: opt(z.enum(['SAVED', 'CUSTOM', 'WATCH'])), ...EXEC,
     },
+  }),
+  tool({
+    name: 'analyze_route', action: 'routes.analyze',
+    description:
+      'Route intelligence — "what\'s happening along my journey". Computes the ' +
+      'route (road geometry when a routing engine is configured, honest ' +
+      'straight-line estimate otherwise — NEVER claim live traffic), sweeps ' +
+      'the corridor for reports, and returns findings classified by distance, ' +
+      'kind (flooding/closure/protest/accident/security/infrastructure/other), ' +
+      'severity, and verification state (VERIFIED / CORROBORATED / UNVERIFIED / ' +
+      'RESOLVED / OUTDATED / CONFLICTING) plus a disruption summary and ' +
+      'alternatives. Pass routeId OR origin+destination.',
+    inputSchema: {
+      routeId: opt(s().describe('A saved route from get_saved_routes')),
+      origin: opt(ROUTE_ENDPOINT), destination: opt(ROUTE_ENDPOINT),
+      corridorKm: opt(z.number().min(0.5).max(15).describe('Corridor half-width — default per user setting')),
+      categoryKeys: opt(z.array(s(40)).max(12).describe('Filter to these category keys')),
+      includeStale: opt(z.boolean().describe('Include reports past their freshness window')),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'get_saved_routes', action: 'routes.saved',
+    description: 'List the user\'s saved route corridors — pass one\'s routeId to analyze_route for one-shot re-checks.',
+    inputSchema: { ...EXEC },
+  }),
+  tool({
+    name: 'save_route', action: 'routes.save',
+    description:
+      'Save a route corridor between two endpoints for re-checks and ' +
+      'monitoring. Approval-gated — the user confirms the stored endpoints.',
+    inputSchema: {
+      name: s(120), originLabel: opt(s(200)), destLabel: opt(s(200)),
+      originLat: z.number().min(-90).max(90), originLng: z.number().min(-180).max(180),
+      destLat: z.number().min(-90).max(90), destLng: z.number().min(-180).max(180),
+      corridorKm: opt(z.number().min(0.5).max(15)), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'delete_route', action: 'routes.delete',
+    description: 'Delete one of the user\'s saved route corridors. Approval-gated.',
+    inputSchema: { routeId: s(), ...EXEC },
   }),
   tool({
     name: 'monitor_route', action: 'personal.route_monitor',

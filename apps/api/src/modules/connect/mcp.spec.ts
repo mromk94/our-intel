@@ -184,6 +184,7 @@ function makeStack(scopes: string[]) {
     verification: stub<any>({ explain: { status: 'VERIFIED' }, confirm: { confirmation: { id: 'c1' } } }),
     notifications: stub<any>({ list: { items: [], meta: {} } }),
     categories: stub<any>({ listActive: [{ id: 'cat-1', key: 'infra', label: 'Infrastructure' }] }),
+    routes: stub<any>({ analyze: { findings: [] }, listSaved: { items: [] }, save: { id: 'rt-1' }, remove: { removed: true } }),
     config: { get: () => ({ baseUrl: 'https://app.example' }) },
   };
   const limiter = { assertWithin: jest.fn().mockResolvedValue(undefined) };
@@ -191,7 +192,7 @@ function makeStack(scopes: string[]) {
     prisma, limiter as never, connections, approvals,
     deps.search, deps.intel, deps.map, deps.interactions, deps.social,
     deps.incidents, deps.collections, deps.evidence, deps.verification,
-    deps.notifications, deps.categories, tasks, deps.config as never,
+    deps.notifications, deps.categories, tasks, deps.routes, deps.config as never,
   );
   const mcp = new ConnectMcpService(actions, connections);
   prisma._users.set(USER.id, USER);

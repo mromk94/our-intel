@@ -75,6 +75,21 @@ export const configuration = () => {
   web: {
     baseUrl: process.env.WEB_BASE_URL ?? 'http://localhost:3000',
   },
+  routing: {
+    /**
+     * OSRM-compatible directions endpoint — self-host or the public demo
+     * server ('https://router.project-osrm.org'). Empty = geometry falls
+     * back to a straight-line estimate and responses say so — the system
+     * never claims road routing (or traffic) it doesn't have.
+     */
+    osrmUrl: process.env.ROUTING_OSRM_URL ?? '',
+    timeoutMs: parseInt(process.env.ROUTING_TIMEOUT_MS ?? '8000', 10),
+    /** Corridor half-width (km) swept around the route geometry. */
+    defaultCorridorKm: parseFloat(process.env.ROUTING_CORRIDOR_KM ?? '2'),
+    maxCorridorKm: parseFloat(process.env.ROUTING_MAX_CORRIDOR_KM ?? '15'),
+    /** Findings older than this are labelled OUTDATED, not threats. */
+    staleHours: parseInt(process.env.ROUTING_STALE_HOURS ?? '96', 10),
+  },
   governance: {
     /**
      * Community-governance master switch — the entire /governance surface

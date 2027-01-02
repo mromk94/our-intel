@@ -275,6 +275,12 @@ const makeDeps = () => ({
   categories: {
     listActive: jest.fn().mockResolvedValue([{ id: 'cat-1', key: 'infrastructure', label: 'Infrastructure' }]),
   },
+  routes: {
+    analyze: jest.fn().mockResolvedValue({ findings: [], endpoints: { savedRouteId: null } }),
+    listSaved: jest.fn().mockResolvedValue({ items: [] }),
+    save: jest.fn().mockResolvedValue({ id: '99999999-9999-4999-8999-999999999999' }),
+    remove: jest.fn().mockResolvedValue({ removed: true }),
+  },
 });
 
 function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
@@ -292,6 +298,7 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
     deps.notifications as never, deps.categories as never, tasks,
+    deps.routes as never,
     { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);
@@ -708,6 +715,88 @@ describe('action engine — category coverage', () => {
     stack.prisma.geoFollow._rows.push({ id: 'g1', userId: 'u1', targetType: 'LOCALITY', targetId: 'l1' });
     const saved: any = await stack.actions.execute(ctx, { action: 'personal.saved_locations', input: {} });
     expect(saved.result.geoFollows).toHaveLength(1);
+  });
+
+  it('ROUTES — corridor analysis is privacy-gated; saved routes approval-floored', async () => {
+    const stack = makeStack([]);
+    // routes:analyze alone — no coordinate or place access
+    const { ctx } = await makeCtx(stack, ['routes:analyze']);
+    // raw lat/lng needs the independently-granted locations:precise
+    await expect(stack.actions.execute(ctx, {
+      action: 'routes.analyze',
+      input: {
+        origin: { kind: 'point', lat: 6.45, lng: 3.4 },
+        destination: { kind: 'point', lat: 6.5, lng: 3.44 },
+      },
+    })).rejects.toMatchObject({ status: 403 });
+    expect(stack.deps.routes.analyze).not.toHaveBeenCalled();
+    // named places need locations:read
+    await expect(stack.actions.execute(ctx, {
+      action: 'routes.analyze',
+      input: {
+        origin: { kind: 'locality', localityId: 'loc-1' },
+        destination: { kind: 'point', lat: 6.5, lng: 3.44 },
+      },
+    })).rejects.toMatchObject({ status: 403 });
+    // a saved route needs neither — the user already stored those coords
+    const saved: any = await stack.actions.execute(ctx, {
+      action: 'routes.analyze', input: { routeId: 'rt-1' },
+    });
+    expect(saved.executionStatus).toBe('SUCCEEDED');
+    expect(stack.deps.routes.analyze).toHaveBeenCalledWith(
+      USER, { routeId: 'rt-1' }, { precise: false });
+
+    // without routes:analyze the action is unreachable at all
+    const denied = await makeCtx(stack, ['intel:search']);
+    await expect(stack.actions.execute(denied.ctx, {
+      action: 'routes.analyze', input: { routeId: 'rt-1' },
+    })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('ROUTES — precise grant unlocks coordinates and full-fidelity geometry', async () => {
+    const stack = makeStack([]);
+    const { ctx } = await makeCtx(stack, ['routes:analyze', 'locations:precise', 'locations:read']);
+    const res: any = await stack.actions.execute(ctx, {
+      action: 'routes.analyze',
+      input: {
+        origin: { kind: 'point', lat: 6.45, lng: 3.4, label: 'Lekki' },
+        destination: { kind: 'locality', localityId: 'loc-1' },
+        corridorKm: 4, junk: 'dropped',
+      },
+    });
+    expect(res.executionStatus).toBe('SUCCEEDED');
+    expect(stack.deps.routes.analyze).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        origin: { kind: 'point', lat: 6.45, lng: 3.4, label: 'Lekki' },
+        destination: { kind: 'locality', localityId: 'loc-1' },
+        corridorKm: 4,
+      }),
+      { precise: true });
+    const input = stack.deps.routes.analyze.mock.calls[0][1];
+    expect(input.junk).toBeUndefined();
+  });
+
+  it('ROUTES — save/delete ride the routes:monitor approval floor; list is a read', async () => {
+    const stack = makeStack([]);
+    const { ctx } = await makeCtx(stack, ['routes:read', 'routes:monitor']);
+    const list: any = await stack.actions.execute(ctx, { action: 'routes.saved', input: {} });
+    expect(list.executionStatus).toBe('SUCCEEDED');
+    const pending: any = await stack.actions.execute(ctx, {
+      action: 'routes.save',
+      input: { name: 'Commute', originLat: 6.4, originLng: 3.4, destLat: 6.5, destLng: 3.5 },
+    });
+    expect(pending.executionStatus).toBe('PENDING_APPROVAL');
+    expect(stack.deps.routes.save).not.toHaveBeenCalled();
+    const appr = stack.prisma.connectApproval._rows[0];
+    appr.status = 'APPROVED'; appr.approvedAt = new Date();
+    const done: any = await stack.actions.execute(ctx, {
+      action: 'routes.save',
+      input: { name: 'Commute', originLat: 6.4, originLng: 3.4, destLat: 6.5, destLng: 3.5 },
+      approvalId: appr.id,
+    });
+    expect(done.executionStatus).toBe('SUCCEEDED');
+    expect(done.resourceId).toBe('99999999-9999-4999-8999-999999999999');
   });
 
   it('getExecution — stored executions are connection-scoped', async () => {

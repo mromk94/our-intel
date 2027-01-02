@@ -18,6 +18,7 @@ import { EvidenceService } from '../evidence/evidence.service';
 import { VerificationService } from '../verification/verification.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CategoriesService } from '../categories/categories.service';
+import { RoutesService } from '../routes/routes.service';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
 import { ConnectTasksService } from './tasks.service';
@@ -76,6 +77,7 @@ export class ConnectActionsService {
     private readonly notifications: NotificationsService,
     private readonly categories: CategoriesService,
     private readonly tasks: ConnectTasksService,
+    private readonly routes: RoutesService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
 
@@ -86,7 +88,8 @@ export class ConnectActionsService {
       incidents: this.incidents, collections: this.collections,
       evidence: this.evidence, verification: this.verification,
       notifications: this.notifications, categories: this.categories,
-      tasks: this.tasks, config: this.config,
+      tasks: this.tasks, routes: this.routes, connections: this.connections,
+      config: this.config,
     };
   }
 

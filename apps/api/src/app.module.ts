@@ -28,6 +28,7 @@ import { ProModule } from './modules/pro/pro.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { SearchModule } from './modules/search/search.module';
 import { MapModule } from './modules/map/map.module';
+import { RoutesModule } from './modules/routes/routes.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { CollectionsModule } from './modules/collections/collections.module';
@@ -108,6 +109,7 @@ import { ConnectModule } from './modules/connect/connect.module';
     FeedModule,
     SearchModule,
     MapModule,
+    RoutesModule,
     NotificationsModule,
     RealtimeModule,
     CollectionsModule,

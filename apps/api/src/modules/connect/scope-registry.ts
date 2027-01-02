@@ -43,6 +43,8 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'reports:read':         def('READ', 'AUTO', 'Read full report detail and verification statuses'),
   'comments:read':        def('READ', 'AUTO', 'Read discussion threads on reports'),
   'locations:read':       def('READ', 'AUTO', 'Read map layers, incident geography and authorized saved locations'),
+  'routes:read':          def('READ', 'AUTO', 'Read the user\'s saved route corridors'),
+  'routes:analyze':       def('READ', 'AUTO', 'Corridor intelligence — reports along a route, classified'),
   'notifications:receive':def('READ', 'AUTO', 'Receive the user\'s notification stream'),
   'collections:read':     def('READ', 'AUTO', 'Read the user\'s own intelligence collections'),
   'collections:create':   def('WRITE', 'AUTO', 'Create private intelligence collections'),
@@ -63,6 +65,7 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'reports:corroborate':  def('EXECUTE', 'APPROVAL', 'Corroborate or validate reports — each call needs approval'),
   'reports:confirm-eyewitness': def('EXECUTE', 'APPROVAL', 'Confirm eyewitness status on reports — each call needs approval'),
   'routes:monitor':       def('WRITE', 'APPROVAL', 'Set up standing route/area monitoring — the user confirms the watch'),
+  'locations:precise':    def('READ', 'APPROVAL', 'Raw coordinates — precise location access for the user\'s own endpoints — each call needs approval'),
 
   // ---- the user's name + data egress (restricted — approval can never be removed) ----
   'reports:create':       def('EXECUTE', 'RESTRICTED', 'Prepare and submit reports under the user\'s name — always approved per call'),
@@ -126,7 +129,7 @@ export const CONNECT_PRESETS: ConnectPreset[] = [
     name: 'Research assistant',
     description: 'Everything Observer does, plus investigation — related reports, historical search, and private intelligence collections.',
     extends: 'observer',
-    scopes: ['intel:research', 'collections:read', 'collections:create', 'collections:update'],
+    scopes: ['intel:research', 'collections:read', 'collections:create', 'collections:update', 'routes:read', 'routes:analyze'],
   },
   {
     key: 'community_assistant',

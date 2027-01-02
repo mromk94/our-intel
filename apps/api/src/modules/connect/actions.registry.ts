@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type {
   ConfirmationType, GeoTargetType,
   MediaKind, NotificationFrequency, ReactionKind,
@@ -16,6 +16,8 @@ import type { VerificationService } from '../verification/verification.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { CategoriesService } from '../categories/categories.service';
 import type { ConnectTasksService } from './tasks.service';
+import type { ConnectionsService } from './connections.service';
+import type { RoutesService } from '../routes/routes.service';
 import type { AgentContext } from './credentials.service';
 import type { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
@@ -93,6 +95,26 @@ const optOneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T
 
 const limit = (o: Rec): number | undefined => optNum(o, 'limit', { min: 1, max: 100 });
 const cursor = (o: Rec): string | undefined => optStr(o, 'cursor', { max: 100 });
+
+/** Route-analysis endpoint — raw point, named place, or saved follow. */
+const optEndpoint = (o: Rec, k: string): Rec | undefined => {
+  const v = o[k];
+  if (v === undefined || v === null) return undefined;
+  const e = obj(v);
+  const kind = oneOf(e, 'kind', ['point', 'locality', 'adminArea', 'landmark', 'geoFollow'] as const);
+  switch (kind) {
+    case 'point':
+      return {
+        kind, lat: num(e, 'lat', { min: -90, max: 90 }),
+        lng: num(e, 'lng', { min: -180, max: 180 }),
+        label: optStr(e, 'label', { max: 200 }),
+      };
+    case 'locality': return { kind, localityId: str(e, 'localityId') };
+    case 'adminArea': return { kind, adminAreaId: str(e, 'adminAreaId') };
+    case 'landmark': return { kind, landmarkId: str(e, 'landmarkId') };
+    case 'geoFollow': return { kind, geoFollowId: str(e, 'geoFollowId') };
+  }
+};
 
 /** Whitelist — drop every key not in `allowed` (strict shape). */
 const pick = (o: Rec, allowed: readonly string[]): Rec => {
@@ -203,6 +225,9 @@ export interface ActionDeps {
   notifications: NotificationsService;
   categories: CategoriesService;
   tasks: ConnectTasksService;
+  routes: RoutesService;
+  /** Secondary-scope checks — e.g. locations:precise inside routes.analyze. */
+  connections: ConnectionsService;
   config: ConfigService<AppConfig, true>;
 }
 
@@ -968,6 +993,94 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     scope: 'notifications:receive', resourceType: 'notification',
     validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
     run: async (d, ctx, i) => ({ data: await d.notifications.list(ctx.user.id, i as never) }),
+  }),
+
+  /* ---- CONNECT-09 — route intelligence. Corridor findings are report
+          reads; raw-coordinate endpoints + precise geometry egress are
+          gated on the independently-configurable locations:precise. ---- */
+  'routes.analyze': act({
+    id: 'routes.analyze', category: 'PERSONAL',
+    description:
+      'Corridor intelligence — compute the route (road geometry when a ' +
+      'routing engine is configured, honest straight-line estimate ' +
+      'otherwise), sweep the corridor for reports, classify findings ' +
+      '(kind, distance, severity, verification labels, conflicting ' +
+      'signals) and roll up a disruption summary. Named places and saved ' +
+      'locations/follows work without extra scope; raw lat/lng endpoints ' +
+      'require locations:precise. Never claims live traffic.',
+    scope: 'routes:analyze', resourceType: 'saved_route',
+    validate: (i) => ({
+      routeId: optStr(obj(i), 'routeId'),
+      origin: optEndpoint(obj(i), 'origin'),
+      destination: optEndpoint(obj(i), 'destination'),
+      corridorKm: optNum(obj(i), 'corridorKm', { min: 0.5, max: 15 }),
+      categoryKeys: strArr(obj(i), 'categoryKeys', { maxItems: 12, maxLen: 40 }),
+      includeStale: optBool(obj(i), 'includeStale'),
+    }),
+    run: async (d, ctx, i) => {
+      const endpoints = [i.origin, i.destination].filter(Boolean) as { kind: string }[];
+      const usesCoords = endpoints.some((e) => e.kind === 'point');
+      const usesPlaces = endpoints.some((e) => e.kind !== 'point');
+      if (usesCoords && !(await d.connections.checkScope(ctx.connection.id, 'locations:precise'))) {
+        throw new ForbiddenException({
+          code: 'SCOPE_DENIED',
+          message: 'Raw-coordinate endpoints require the independently-granted locations:precise scope — use named places or saved locations instead, or grant it in /connect',
+          requiredScope: 'locations:precise',
+        });
+      }
+      if (usesPlaces && !(await d.connections.checkScope(ctx.connection.id, 'locations:read'))) {
+        throw new ForbiddenException({
+          code: 'SCOPE_DENIED',
+          message: 'Saved-location / place endpoints require locations:read',
+          requiredScope: 'locations:read',
+        });
+      }
+      const precise = await d.connections.checkScope(ctx.connection.id, 'locations:precise');
+      const r = await d.routes.analyze(ctx.user, {
+        routeId: i.routeId as string | undefined,
+        origin: i.origin as never,
+        destination: i.destination as never,
+        corridorKm: i.corridorKm as number | undefined,
+        categoryKeys: i.categoryKeys as string[] | undefined,
+        includeStale: i.includeStale as boolean | undefined,
+      }, { precise });
+      return { resourceId: r.endpoints.savedRouteId ?? undefined, data: r };
+    },
+  }),
+  'routes.saved': act({
+    id: 'routes.saved', category: 'PERSONAL',
+    description: 'List the user\'s saved route corridors.',
+    scope: 'routes:read', resourceType: 'saved_route',
+    validate: () => ({}),
+    run: async (d, ctx) => ({ data: await d.routes.listSaved(ctx.user.id) }),
+  }),
+  'routes.save': act({
+    id: 'routes.save', category: 'PERSONAL',
+    description: 'Save a route corridor for re-checks and monitoring. Approval-gated.',
+    scope: 'routes:monitor', resourceType: 'saved_route',
+    validate: (i) => ({
+      name: str(obj(i), 'name', { max: 120 }),
+      originLabel: optStr(obj(i), 'originLabel', { max: 200 }),
+      destLabel: optStr(obj(i), 'destLabel', { max: 200 }),
+      originLat: num(obj(i), 'originLat', { min: -90, max: 90 }),
+      originLng: num(obj(i), 'originLng', { min: -180, max: 180 }),
+      destLat: num(obj(i), 'destLat', { min: -90, max: 90 }),
+      destLng: num(obj(i), 'destLng', { min: -180, max: 180 }),
+      corridorKm: optNum(obj(i), 'corridorKm', { min: 0.5, max: 15 }),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.routes.save(ctx.user.id, i as never);
+      return { resourceId: r.id, data: r };
+    },
+  }),
+  'routes.delete': act({
+    id: 'routes.delete', category: 'PERSONAL',
+    description: 'Delete a saved route corridor. Approval-gated.',
+    scope: 'routes:monitor', resourceType: 'saved_route',
+    validate: (i) => ({ routeId: str(obj(i), 'routeId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.routes.remove(ctx.user.id, i.routeId as string),
+    }),
   }),
 } as const;
 

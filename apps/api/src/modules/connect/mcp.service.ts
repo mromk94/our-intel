@@ -76,7 +76,23 @@ export class ConnectMcpService {
           'status. You can never award verification. Read the trail with ' +
           'get_verification_history; distinguish VERIFIED (platform-confirmed), ' +
           'CORROBORATED (community confirmations) and UNVERIFIED precisely. ' +
-          'Use request_corroboration to flag a report seeking community corroboration.',
+          'Use request_corroboration to flag a report seeking community corroboration.\n\n' +
+          'ROUTE INTELLIGENCE — when the user asks about a journey ("check ' +
+          'what\'s happening along my route tomorrow"): ' +
+          '(1) identify endpoints — use get_saved_routes for a stored corridor ' +
+          '(routeId), get_saved_locations for named places (geoFollow kind), or ' +
+          'named localities. Raw lat/lng endpoints need the separately-granted ' +
+          'locations:precise scope — if denied, ask the user to grant it or use ' +
+          'a named place. (2) run analyze_route. (3) Brief them from the ' +
+          'findings: what kind of disruption (flooding, closure, protest, ' +
+          'accident, security, infrastructure), how far off-route, how severe, ' +
+          'and the verification label — VERIFIED and CORROBORATED findings ' +
+          'outrank UNVERIFIED; CONFLICTING means sources disagree, RESOLVED and ' +
+          'OUTDATED are stale. Report what IS there, never invent incidents. ' +
+          'Route geometry comes from a road-routing engine only when one is ' +
+          'configured — otherwise it is a straight-line corridor estimate, and ' +
+          'NEVER claim live traffic or delay data. (4) Offer save_route or ' +
+          'monitor_route to keep watching the corridor.',
       },
     );
     for (const def of MCP_TOOLS) {
