@@ -726,7 +726,7 @@ describe('action engine — category coverage', () => {
     const c: any = await stack.actions.execute(ctx, {
       action: 'personal.create_collection', input: { name: 'watchlist', kind: 'WATCH' },
     });
-    expect(stack.deps.collections.create).toHaveBeenCalledWith('u1', expect.objectContaining({ kind: 'WATCH' }));
+    expect(stack.deps.collections.create).toHaveBeenCalledWith('u1', expect.objectContaining({ kind: 'WATCH' }), expect.objectContaining({ agentId: 'agent-1' }));
     expect(c.resourceId).toBe('55555555-5555-4555-8555-555555555555');
     const n: any = await stack.actions.execute(ctx, { action: 'personal.notifications', input: { limit: 5 } });
     expect(stack.deps.notifications.list).toHaveBeenCalledWith('u1', { limit: 5 });

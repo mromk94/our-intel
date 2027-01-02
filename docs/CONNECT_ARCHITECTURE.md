@@ -1026,3 +1026,54 @@ platform decides what something IS, the client never asserts it.
   `AI_PREPARED_HUMAN_APPROVED`; forged `authoredVia`/`authorAgentId`
   input stripped by validation; identity endpoint returns slim card;
   `agents/:id` no longer carries `clientSecretHash`.
+
+## CONNECT-16 — Shared, auto-refreshing intelligence collections
+
+Extends the existing `collections` module (previously owner-only
+CUSTOM/WATCH lists) into the shared, agent-maintained surface the
+"create a collection of X reports" flow needs.
+
+- **Schema** — `Collection` gains `authoredVia`/`authorAgentId`
+  (provenance), `refreshSpec` Json + `refreshIntervalMin` +
+  `nextRefreshAt`/`lastRefreshAt` (auto-update). `CollectionItem` gains
+  `addedVia`/`addedByAgentId`/`addedById`. New `collection_members`
+  (`CollectionMemberRole`: `VIEWER` read-only, `EDITOR` adds/removes
+  items; owner manages membership) and `collection_events` — the
+  activity log (`created`, `items.added`, `items.removed`,
+  `member.added`, `member.removed`, `refresh.configured`,
+  `refresh.disabled`, `refresh.ran`, `refresh.failed`) each stamped
+  with actor + optional agent.
+- **Access** — `visibleCollection` resolves owner | member | PUBLIC;
+  write paths gate on `OWNER`/`EDITOR`; sharing is owner-only
+  (non-owners get the uniform 404). `list` returns owned + member-of;
+  `get` returns `viewerRole` + `viewerId`.
+- **Auto-update** — `refreshSpec` is a `SearchQuery` subset (q, geo,
+  category, verification, incidentStatus, maxItems). `runRefresh`
+  claims the row by atomically bumping `nextRefreshAt` (concurrent
+  ticks can't double-run), searches the trailing 24 h, dedupes against
+  current members, upserts items stamped `AGENT_SCHEDULED` + the
+  collection's `authorAgentId` (or `HUMAN` when the set was
+  human-created), and logs `refresh.ran`/`refresh.failed`.
+  `CollectionsScheduler` sweeps due collections on a worker tick;
+  `POST /v1/collections/:id/refresh/run` runs immediately (manual
+  bypass, owner/EDITOR only).
+- **Agent surface** — scope `collections:share` (APPROVAL floor —
+  sharing carries the owner's name) plus `collections:read/create/
+  update` (AUTO). Actions: `personal.create_collection`,
+  `collection_add_item(s)` (bulk, ids or public refs, dedupe counted
+  as `added`/`dupes`/`skipped`), `collection_remove_item`,
+  `update_collection`, `collection_configure` (refresh spec),
+  `collection_share`/`collection_unshare`, `collection_events`,
+  `get_collection`, `list_collections`; matching MCP tools. All
+  provenance-stamped through `ActionMeta`.
+- **Frontend** — `/collections` rows expand into a detail panel:
+  Reports (per-item add provenance + remove), Members (roles, share by
+  handle, leave/remove), Auto-update (spec, interval, run-now,
+  disable), Activity (event feed with agent attribution); attribution
+  line + "auto-updates" badge on the list.
+- **Verified live** — agent create → `AGENT_SUBMITTED`; bulk add via
+  uuid + publicRef; cross-call dedupe (added 1/dupes 1); refresh
+  configure → `nextRefreshAt` set; manual run → item re-added stamped
+  `AGENT_SCHEDULED`; share → APPROVAL floor → EDITOR member; EDITOR
+  cannot share (owner-only); VIEWER cannot add; public collection
+  readable by non-members; events carry agent names.

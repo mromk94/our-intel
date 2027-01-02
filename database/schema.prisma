@@ -460,6 +460,10 @@ model User {
   bookmarks          Bookmark[]
   reposts            Repost[]
   collections        Collection[]
+  collectionMemberships CollectionMember[]
+  collectionItemAdds    CollectionItem[]   @relation("CollectionItemAddedBy")
+  collectionMemberInvites CollectionMember[] @relation("collection_member_inviter")
+  collectionEvents      CollectionEvent[]
   notifications      Notification[]
   messagesSent       Message[]              @relation("sender")
   memberships        ConversationMember[]
@@ -1651,17 +1655,36 @@ model Collection {
   description String?
   kind        CollectionKind @default(CUSTOM)
   visibility  Visibility     @default(RESTRICTED)
+  /// CONNECT-15 provenance — server-stamped, never client-set.
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+  /// CONNECT-16 — auto-refresh: a saved search spec the scheduler
+  /// re-runs on an interval, adding new matches.
+  refreshSpec        Json?      @map("refresh_spec")
+  refreshIntervalMin Int?       @map("refresh_interval_min")
+  nextRefreshAt      DateTime?  @map("next_refresh_at") @db.Timestamptz
+  lastRefreshAt      DateTime?  @map("last_refresh_at") @db.Timestamptz
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz
 
-  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  items      CollectionItem[]
-  bookmarks  Bookmark[]
-  geoFollows GeoFollow[]
+  owner       User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  authorAgent ConnectAgent?     @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
+  items       CollectionItem[]
+  members     CollectionMember[]
+  events      CollectionEvent[]
+  bookmarks   Bookmark[]
+  geoFollows  GeoFollow[]
 
   @@index([ownerId])
+  @@index([authorAgentId])
+  @@index([nextRefreshAt])
   @@map("collections")
+}
+
+enum CollectionMemberRole {
+  VIEWER
+  EDITOR
 }
 
 model CollectionItem {
@@ -1669,14 +1692,59 @@ model CollectionItem {
   collectionId String   @map("collection_id") @db.Uuid
   reportId     String   @map("report_id") @db.Uuid
   position     Int      @default(0)
+  /// Provenance — who/what put this report in the set.
+  addedVia        ReportProvenance @default(HUMAN) @map("added_via")
+  addedByAgentId  String?          @map("added_by_agent_id") @db.Uuid
+  addedById       String?          @map("added_by_id") @db.Uuid
   addedAt      DateTime @default(now()) @map("added_at") @db.Timestamptz
 
-  collection Collection  @relation(fields: [collectionId], references: [id], onDelete: Cascade)
-  report     IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  collection    Collection    @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  report        IntelReport   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  addedByAgent  ConnectAgent? @relation(fields: [addedByAgentId], references: [id], onDelete: SetNull)
+  addedBy       User?         @relation("CollectionItemAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
 
   @@unique([collectionId, reportId])
   @@index([reportId])
   @@map("collection_items")
+}
+
+/// Shared + collaborative access — VIEWERs read, EDITORs add/remove.
+model CollectionMember {
+  id           String   @id @default(uuid()) @db.Uuid
+  collectionId String   @map("collection_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  role         CollectionMemberRole @default(VIEWER)
+  invitedById  String?  @map("invited_by_id") @db.Uuid
+  addedVia        ReportProvenance @default(HUMAN) @map("added_via")
+  addedByAgentId  String?          @map("added_by_agent_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  collection   Collection    @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy    User?         @relation("collection_member_inviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  addedByAgent ConnectAgent? @relation(fields: [addedByAgentId], references: [id], onDelete: SetNull)
+
+  @@unique([collectionId, userId])
+  @@index([userId])
+  @@map("collection_members")
+}
+
+/// Activity history — who/what changed the collection and when.
+model CollectionEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  collectionId String   @map("collection_id") @db.Uuid
+  actorId      String?  @map("actor_id") @db.Uuid
+  agentId      String?  @map("agent_id") @db.Uuid
+  action       String   @db.VarChar(48)
+  metadata     Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  collection Collection    @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  actor      User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  agent      ConnectAgent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([collectionId, createdAt(sort: Desc)])
+  @@map("collection_events")
 }
 
 /// Community intelligence missions (Prompt 08) — curated calls for
@@ -4101,6 +4169,10 @@ model ConnectAgent {
   authoredReactions   Reaction[]
   authoredBookmarks   Bookmark[]
   authoredRevisions   IntelRevision[]
+  authoredCollections Collection[]
+  collectionItemAdds  CollectionItem[]
+  collectionMemberAdds CollectionMember[]
+  collectionEvents    CollectionEvent[]
   /// Corroboration-layer provenance — assessments + sources + the
   /// user confirmations this agent prepared.
   assessments         AgentAssessment[]

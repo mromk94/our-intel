@@ -1094,12 +1094,19 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     scope: 'collections:create', resourceType: 'collection',
     validate: (i) => ({
       name: str(obj(i), 'name', { max: 120 }),
+      description: optStr(obj(i), 'description', { max: 2000 }),
       isPrivate: optBool(obj(i), 'isPrivate'),
       kind: optOneOf(obj(i), 'kind', COLLECTION_KINDS),
     }),
-    run: async (d, ctx, i) => {
-      const r = await d.collections.create(ctx.user.id, i as never);
-      return { resourceId: (r as { id?: string }).id, data: r };
+    run: async (d, ctx, i, meta) => {
+      const r = await d.collections.create(ctx.user.id, {
+        name: i.name as string,
+        description: i.description as string | undefined,
+        isPrivate: i.isPrivate as boolean | undefined,
+        kind: i.kind as never,
+      }, { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled });
+      const base = d.config.get('web', { infer: true }).baseUrl;
+      return { resourceId: (r as { id?: string }).id, data: { ...r, url: `${base}/collections` } };
     },
   }),
   'personal.collection_add_item': act({
@@ -1110,8 +1117,9 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       collectionId: str(obj(i), 'collectionId'),
       reportId: str(obj(i), 'reportId'),
     }),
-    run: async (d, ctx, i) => ({
-      data: await d.collections.addItem(ctx.user.id, i.collectionId as string, i.reportId as string),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.addItem(ctx.user.id, i.collectionId as string, i.reportId as string,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
     }),
   }),
   'personal.collection_watch_area': act({
@@ -1135,6 +1143,135 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     scope: 'collections:read', resourceType: 'collection',
     validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
     run: async (d, ctx, i) => ({ data: await d.collections.list(ctx.user.id, i as never) }),
+  }),
+  'personal.get_collection': act({
+    id: 'personal.get_collection', category: 'PERSONAL',
+    description: 'Collection detail — items with report cards, members, auto-refresh config, provenance.',
+    scope: 'collections:read', resourceType: 'collection',
+    validate: (i) => ({ collectionId: str(obj(i), 'collectionId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.collections.get(ctx.user.id, i.collectionId as string),
+    }),
+  }),
+  'personal.collection_add_items': act({
+    id: 'personal.collection_add_items', category: 'PERSONAL',
+    description: 'Bulk-add reports to a collection (max 50). Dedupes; non-public reports are skipped, never included.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => {
+      const ids = obj(i).reportIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
+        throw new BadRequestException('reportIds must be an array of 1–50 ids or public refs');
+      }
+      return {
+        collectionId: str(obj(i), 'collectionId'),
+        reportIds: ids.map((r) => str({ r }, 'r')),
+      };
+    },
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.addItems(ctx.user.id, i.collectionId as string,
+        i.reportIds as string[],
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
+  }),
+  'personal.collection_remove_item': act({
+    id: 'personal.collection_remove_item', category: 'PERSONAL',
+    description: 'Remove a report from a collection.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      reportId: str(obj(i), 'reportId'),
+    }),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.removeItem(ctx.user.id, i.collectionId as string,
+        i.reportId as string,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
+  }),
+  'personal.update_collection': act({
+    id: 'personal.update_collection', category: 'PERSONAL',
+    description: 'Rename, re-describe, or change the visibility of a collection.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      name: optStr(obj(i), 'name', { max: 120 }),
+      description: optStr(obj(i), 'description', { max: 500 }),
+      visibility: optOneOf(obj(i), 'visibility', ['RESTRICTED', 'PUBLIC'] as const),
+    }),
+    run: async (d, ctx, i, meta) => {
+      const { collectionId, ...patch } = i;
+      return {
+        data: await d.collections.update(ctx.user.id, collectionId as string, patch as never,
+          { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+      };
+    },
+  }),
+  'personal.collection_configure': act({
+    id: 'personal.collection_configure', category: 'PERSONAL',
+    description: 'Configure ongoing auto-refresh — a saved search re-run on an interval that keeps the collection current. Pass null spec to disable.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => {
+      const o = obj(i);
+      const spec = o.refresh === null ? null : o.refresh === undefined ? undefined : (() => {
+        const r = obj(o.refresh);
+        return {
+          q: optStr(r, 'q', { max: 200 }),
+          categoryId: optStr(r, 'categoryId'),
+          subcategoryId: optStr(r, 'subcategoryId'),
+          countryId: optStr(r, 'countryId'),
+          adminAreaId: optStr(r, 'adminAreaId'),
+          localityId: optStr(r, 'localityId'),
+          verification: optStr(r, 'verification', { max: 32 }),
+          incidentStatus: optStr(r, 'incidentStatus', { max: 32 }),
+          intervalMin: num(r, 'intervalMin', { min: 15, max: 10080 }),
+          maxItems: optNum(r, 'maxItems', { min: 1, max: 50 }),
+        };
+      })();
+      if (spec === undefined) throw new BadRequestException('refresh spec required (object) or null to disable');
+      return { collectionId: str(o, 'collectionId'), refresh: spec };
+    },
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.configureRefresh(ctx.user.id, i.collectionId as string,
+        i.refresh as never,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
+  }),
+  'personal.collection_share': act({
+    id: 'personal.collection_share', category: 'PERSONAL',
+    description: 'Grant a member access to a collection — VIEWER reads, EDITOR collaborates. Approval-gated.',
+    scope: 'collections:share', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      handle: str(obj(i), 'handle', { max: 64 }),
+      role: optOneOf(obj(i), 'role', ['VIEWER', 'EDITOR'] as const) ?? 'VIEWER',
+    }),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.share(ctx.user, i.collectionId as string,
+        i.handle as string, i.role as 'VIEWER' | 'EDITOR',
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
+  }),
+  'personal.collection_unshare': act({
+    id: 'personal.collection_unshare', category: 'PERSONAL',
+    description: 'Remove a member from a collection.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      userId: str(obj(i), 'userId'),
+    }),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.collections.unshare(ctx.user, i.collectionId as string,
+        i.userId as string,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
+  }),
+  'personal.collection_events': act({
+    id: 'personal.collection_events', category: 'PERSONAL',
+    description: 'Activity history for a collection — creates, item adds/removes, member changes, refreshes.',
+    scope: 'collections:read', resourceType: 'collection',
+    validate: (i) => ({ collectionId: str(obj(i), 'collectionId'), cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => ({
+      data: await d.collections.events(ctx.user.id, i.collectionId as string, i as never),
+    }),
   }),
   'personal.create_task': act({
     id: 'personal.create_task', category: 'PERSONAL',

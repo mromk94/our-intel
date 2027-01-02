@@ -311,6 +311,62 @@ export const MCP_TOOLS: McpToolDef[] = [
     },
   }),
   tool({
+    name: 'get_collection', action: 'personal.get_collection',
+    description: 'Collection detail — items with report cards, members, auto-refresh config and provenance.',
+    inputSchema: { collectionId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'collection_add_reports', action: 'personal.collection_add_items',
+    description:
+      'Bulk-add reports to a collection (max 50 report ids or public refs). ' +
+      'Duplicates are deduped; non-public reports are skipped — they can never ' +
+      'join a collection. To build a set: search_reports first, then add the ' +
+      'relevant ids here.',
+    inputSchema: {
+      collectionId: s(),
+      reportIds: z.array(s()).min(1).max(50),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'collection_remove_report', action: 'personal.collection_remove_item',
+    description: 'Remove a report from a collection.',
+    inputSchema: { collectionId: s(), reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'configure_collection_refresh', action: 'personal.collection_configure',
+    description:
+      'Set ongoing auto-updates for a collection — the server re-runs the saved ' +
+      'search spec on the given interval and adds new matching reports ' +
+      '(stamped scheduled-provenance). Pass refresh:null to disable.',
+    inputSchema: {
+      collectionId: s(),
+      refresh: z.object({
+        q: opt(s(200)), categoryId: opt(s()), subcategoryId: opt(s()),
+        countryId: opt(s()), adminAreaId: opt(s()), localityId: opt(s()),
+        verification: opt(s(32)), incidentStatus: opt(s(32)),
+        intervalMin: z.number().int().min(15).max(10080).describe('15 min … 7 days'),
+        maxItems: opt(z.number().int().min(1).max(50)),
+      }).nullable(),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'share_collection', action: 'personal.collection_share',
+    description:
+      'Grant another user access to a collection — role VIEWER (read) or ' +
+      'EDITOR (add/remove items). Approval-gated: the user confirms sharing.',
+    inputSchema: {
+      collectionId: s(), handle: s(64),
+      role: opt(z.enum(['VIEWER', 'EDITOR'])), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'collection_history', action: 'personal.collection_events',
+    description: 'Activity history for a collection — creates, item adds/removes, member changes, refresh runs.',
+    inputSchema: { collectionId: s(), cursor: opt(z.string().max(100)), limit: lim, ...EXEC },
+  }),
+  tool({
     name: 'analyze_route', action: 'routes.analyze',
     description:
       'Route intelligence — "what\'s happening along my journey". Computes the ' +

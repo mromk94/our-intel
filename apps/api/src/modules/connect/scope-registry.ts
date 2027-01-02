@@ -49,6 +49,7 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'collections:read':     def('READ', 'AUTO', 'Read the user\'s own intelligence collections'),
   'collections:create':   def('WRITE', 'AUTO', 'Create private intelligence collections'),
   'collections:update':   def('WRITE', 'AUTO', 'Update the user\'s collections'),
+  'collections:share':    def('WRITE', 'APPROVAL', 'Grant other members access to a collection — carries the user\'s name'),
   'bookmarks:create':     def('WRITE', 'AUTO', 'Bookmark reports for the user'),
   'reactions:create':     def('WRITE', 'AUTO', 'Like and react to reports'),
   'locations:follow':     def('WRITE', 'AUTO', 'Follow locations for the user'),

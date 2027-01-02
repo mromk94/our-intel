@@ -41,7 +41,7 @@ describe('provenanceStamp — attribution categories', () => {
 /* ------------------------------------------------------------------ */
 
 function interactionsSvc() {
-  const prisma = {
+  const prisma: any = {
     intelReport: {
       findFirst: jest.fn().mockResolvedValue({ id: 'r1' }),
       findUnique: jest.fn().mockResolvedValue({ authorId: 'a1', lifecycle: 'PUBLISHED' }),
@@ -300,7 +300,7 @@ describe('ConnectAgentsService — identity surface', () => {
     const prisma = {
       connectAgent: { findUnique: jest.fn() },
     };
-    return { svc: new ConnectAgentsService(prisma as never, {} as never), prisma };
+    return { svc: new ConnectAgentsService(prisma as never), prisma };
   }
 
   it('get() selects an explicit field set — never clientSecretHash', async () => {

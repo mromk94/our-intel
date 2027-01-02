@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Button, EmptyState, FilterChip, SkeletonCard } from '@our-intel/ui';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
@@ -33,9 +34,83 @@ interface CollectionRow {
   id: string;
   name: string;
   kind: 'SAVED' | 'CUSTOM' | 'WATCH';
-  _count?: { items: number; geoFollows: number };
+  visibility?: 'RESTRICTED' | 'PUBLIC';
+  authoredVia?: string;
+  authorAgent?: { id: string; clientId: string; name: string; provider?: string } | null;
+  refreshIntervalMin?: number | null;
+  nextRefreshAt?: string | null;
+  lastRefreshAt?: string | null;
+  _count?: { items: number; geoFollows: number; members?: number; events?: number };
   geoFollows?: GeoFollowRow[];
 }
+
+interface CollectionDetailData {
+  id: string;
+  name: string;
+  description?: string | null;
+  kind: string;
+  visibility: 'RESTRICTED' | 'PUBLIC';
+  authoredVia?: string;
+  authorAgent?: { id: string; name: string } | null;
+  refreshSpec?: Record<string, unknown> | null;
+  refreshIntervalMin?: number | null;
+  nextRefreshAt?: string | null;
+  lastRefreshAt?: string | null;
+  owner: { handle: string; profile?: { displayName?: string } };
+  viewerRole?: 'OWNER' | 'EDITOR' | 'VIEWER' | null;
+  viewerId?: string | null;
+  members: {
+    userId: string; role: 'VIEWER' | 'EDITOR';
+    user: { handle: string; profile?: { displayName?: string } };
+    addedByAgent?: { id: string; name: string } | null;
+  }[];
+  items: {
+    id: string; addedAt: string; addedVia?: string;
+    addedByAgent?: { id: string; name: string } | null;
+    addedBy?: { handle: string } | null;
+    report: {
+      id: string; publicRef: string; title?: string | null; description?: string;
+      verificationStatus: string; publishedAt?: string;
+      category?: { key: string; label: string }; country?: { name: string; iso2: string };
+    };
+  }[];
+}
+
+interface CollectionEventRow {
+  id: string; action: string; createdAt: string; metadata?: Record<string, unknown> | null;
+  actor?: { handle: string; profile?: { displayName?: string } } | null;
+  agent?: { id: string; name: string } | null;
+}
+
+const VIA_LABEL: Record<string, string> = {
+  AI_ASSISTED: 'AI-assisted',
+  AI_PREPARED_HUMAN_APPROVED: 'AI-assisted · human-approved',
+  AGENT_SUBMITTED: 'AI agent · delegated',
+  AGENT_SCHEDULED: 'AI agent · scheduled',
+};
+
+const EVENT_LABEL: Record<string, string> = {
+  'created': 'Created',
+  'updated': 'Updated',
+  'deleted': 'Deleted',
+  'items.added': 'Reports added',
+  'items.removed': 'Report removed',
+  'member.added': 'Member added',
+  'member.removed': 'Member removed',
+  'refresh.configured': 'Auto-update configured',
+  'refresh.disabled': 'Auto-update disabled',
+  'refresh.ran': 'Auto-update ran',
+  'refresh.failed': 'Auto-update failed',
+};
+
+const relShort = (iso?: string | null) => {
+  if (!iso) return '—';
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+};
 
 const FREQ_LABEL: Record<GeoFollowRow['frequency'], string> = {
   INSTANT: 'Straight away',
@@ -48,6 +123,242 @@ function followName(f: GeoFollowRow) {
   return { name: t?.name ?? 'Place', iso2: f.country?.iso2 ?? null, geoId: t?.id ?? '' };
 }
 
+/** Expandable collection detail — items, members, auto-update, activity. */
+function CollectionDetail({ id, onChanged }: {
+  id: string; onChanged: () => void;
+}) {
+  const [detail, setDetail] = useState<CollectionDetailData | null>(null);
+  const [events, setEvents] = useState<CollectionEventRow[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [shareHandle, setShareHandle] = useState('');
+  const [shareRole, setShareRole] = useState<'VIEWER' | 'EDITOR'>('VIEWER');
+  const [refreshOpen, setRefreshOpen] = useState(false);
+  const [refreshQ, setRefreshQ] = useState('');
+  const [refreshMin, setRefreshMin] = useState(360);
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<'items' | 'members' | 'updates' | 'activity'>('items');
+
+  const load = useCallback(async () => {
+    const [d, e] = await Promise.all([
+      api.get<CollectionDetailData>(`/v1/collections/${id}`),
+      api.get<{ items: CollectionEventRow[] }>(`/v1/collections/${id}/events?limit=15`),
+    ]);
+    if (d.ok && d.data) {
+      setDetail(d.data);
+      const spec = d.data.refreshSpec as { q?: string; intervalMin?: number } | null;
+      if (spec) { setRefreshQ(spec.q ?? ''); setRefreshMin(spec.intervalMin ?? 360); }
+    } else setErr(d.error ?? 'Could not load this collection');
+    if (e.ok && e.data) setEvents(e.data.items);
+  }, [id]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  if (err) return <p className="oi-caption" style={{ padding: 'var(--oi-space-3) 0' }}>{err}</p>;
+  if (!detail) return <p className="oi-caption" style={{ padding: 'var(--oi-space-3) 0' }}>Loading…</p>;
+
+  const editable = detail.viewerRole === 'OWNER' || detail.viewerRole === 'EDITOR';
+  const isOwner = detail.viewerRole === 'OWNER';
+  const attr = detail.authoredVia && detail.authoredVia !== 'HUMAN'
+    ? (VIA_LABEL[detail.authoredVia] ?? 'AI-assisted') + (detail.authorAgent ? ` · ${detail.authorAgent.name}` : '')
+    : null;
+
+  const share = async () => {
+    const h = shareHandle.trim().replace(/^@/, '');
+    if (!h || busy) return;
+    setBusy(true);
+    const r = await api.post(`/v1/collections/${id}/members`, { handle: h, role: shareRole });
+    setBusy(false);
+    if (r.ok) { setShareHandle(''); void load(); }
+    else setErr(r.error ?? 'Could not add that member');
+  };
+
+  const unshare = async (userId: string) => {
+    await api.del(`/v1/collections/${id}/members/${userId}`);
+    void load(); onChanged();
+  };
+
+  const saveRefresh = async () => {
+    setBusy(true);
+    const r = await api.put(`/v1/collections/${id}/refresh`, {
+      intervalMin: refreshMin, ...(refreshQ.trim() ? { q: refreshQ.trim() } : {}),
+    });
+    setBusy(false);
+    if (r.ok) { setRefreshOpen(false); void load(); }
+    else setErr(r.error ?? 'Could not save auto-update');
+  };
+
+  const disableRefresh = async () => {
+    await api.del(`/v1/collections/${id}/refresh`);
+    void load();
+  };
+
+  const runNow = async () => {
+    setBusy(true);
+    await api.post(`/v1/collections/${id}/refresh/run`, {});
+    setBusy(false);
+    void load();
+  };
+
+  const removeItem = async (reportId: string) => {
+    await api.del(`/v1/collections/${id}/items/${reportId}`);
+    void load(); onChanged();
+  };
+
+  return (
+    <div style={{
+      margin: 'var(--oi-space-2) 0 var(--oi-space-4)',
+      border: '1px solid var(--oi-border-subtle)', borderRadius: 'var(--oi-radius-md)',
+      padding: 'var(--oi-space-4)',
+    }}>
+      {attr && (
+        <p className="oi-caption" style={{ margin: '0 0 var(--oi-space-3)' }}>
+          <span className="oi-comment__attr">{attr}</span>
+        </p>
+      )}
+      {detail.description && <p className="oi-caption" style={{ margin: '0 0 var(--oi-space-3)' }}>{detail.description}</p>}
+
+      <div className="oi-row" style={{ gap: 'var(--oi-space-2)', marginBottom: 'var(--oi-space-3)', flexWrap: 'wrap' }}>
+        <FilterChip active={tab === 'items'} onClick={() => setTab('items')}>Reports ({detail.items.length})</FilterChip>
+        <FilterChip active={tab === 'members'} onClick={() => setTab('members')}>Members ({detail.members.length})</FilterChip>
+        <FilterChip active={tab === 'updates'} onClick={() => setTab('updates')}>
+          Auto-update{detail.refreshSpec ? ' · on' : ''}
+        </FilterChip>
+        <FilterChip active={tab === 'activity'} onClick={() => setTab('activity')}>Activity</FilterChip>
+      </div>
+
+      {tab === 'items' && (
+        detail.items.length === 0
+          ? <p className="oi-caption">No reports yet — add one from a report page, or let auto-update fill this set.</p>
+          : <div className="oi-stack" style={{ gap: 2 }}>
+              {detail.items.map((it) => (
+                <div key={it.id} className="oi-row" style={{
+                  justifyContent: 'space-between', gap: 'var(--oi-space-3)',
+                  padding: 'var(--oi-space-2) 0', borderBottom: '1px solid var(--oi-border-subtle)',
+                }}>
+                  <span style={{ minWidth: 0 }}>
+                    <Link href={`/intel/${it.report.id}`} style={{ fontWeight: 600 }}>
+                      {it.report.title ?? it.report.publicRef}
+                    </Link>
+                    <span className="oi-caption">
+                      {' · '}{it.report.country?.name ?? ''}{' · '}{relShort(it.report.publishedAt)}
+                      {it.addedVia && it.addedVia !== 'HUMAN' && (
+                        <>
+                          {' · '}added {VIA_LABEL[it.addedVia] ?? 'via AI'}
+                          {it.addedByAgent ? ` by ${it.addedByAgent.name}` : ''}
+                        </>
+                      )}
+                    </span>
+                  </span>
+                  {editable && (
+                    <Button variant="ghost" size="sm" onClick={() => void removeItem(it.report.id)}>Remove</Button>
+                  )}
+                </div>
+              ))}
+            </div>
+      )}
+
+      {tab === 'members' && (
+        <div className="oi-stack" style={{ gap: 'var(--oi-space-2)' }}>
+          <p className="oi-caption" style={{ margin: 0 }}>
+            Owner: {detail.owner.profile?.displayName ?? `@${detail.owner.handle}`}
+          </p>
+          {detail.members.map((m) => (
+            <div key={m.userId} className="oi-row" style={{ justifyContent: 'space-between' }}>
+              <span>
+                {m.user.profile?.displayName ?? `@${m.user.handle}`}
+                <span className="oi-caption"> · {m.role.toLowerCase()}
+                  {m.addedByAgent ? ` · added by ${m.addedByAgent.name}` : ''}</span>
+              </span>
+              {(isOwner || m.userId === detail.viewerId) && (
+                <Button variant="ghost" size="sm" onClick={() => void unshare(m.userId)}>
+                  {m.userId === detail.viewerId ? 'Leave' : 'Remove'}
+                </Button>
+              )}
+            </div>
+          ))}
+          {isOwner && (
+            <div className="oi-row" style={{ gap: 'var(--oi-space-2)', marginTop: 'var(--oi-space-2)', flexWrap: 'wrap' }}>
+              <input
+                className="oi-input" style={{ flex: '1 1 160px' }}
+                placeholder="@handle to share with"
+                value={shareHandle} onChange={(e) => setShareHandle(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') void share(); }}
+              />
+              <select className="oi-select" value={shareRole}
+                onChange={(e) => setShareRole(e.target.value as 'VIEWER' | 'EDITOR')}>
+                <option value="VIEWER">Can view</option>
+                <option value="EDITOR">Can edit</option>
+              </select>
+              <Button size="sm" onClick={() => void share()} disabled={busy || !shareHandle.trim()}>Share</Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'updates' && (
+        <div>
+          {detail.refreshSpec ? (
+            <div>
+              <p className="oi-caption" style={{ margin: '0 0 var(--oi-space-2)' }}>
+                Re-checks every {detail.refreshIntervalMin} min
+                {(detail.refreshSpec as { q?: string }).q ? ` · “${(detail.refreshSpec as { q?: string }).q}”` : ''}
+                {' · '}last ran {relShort(detail.lastRefreshAt)}
+                {' · '}next {detail.nextRefreshAt ? new Date(detail.nextRefreshAt).toLocaleTimeString() : '—'}
+              </p>
+              {editable && (
+                <div className="oi-row" style={{ gap: 'var(--oi-space-2)' }}>
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void runNow()}>Run now</Button>
+                  <Button variant="ghost" size="sm" onClick={() => void disableRefresh()}>Turn off</Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="oi-caption" style={{ margin: '0 0 var(--oi-space-2)' }}>
+              Auto-update is off — the set only changes when someone adds reports.
+            </p>
+          )}
+          {editable && !refreshOpen && !detail.refreshSpec && (
+            <Button variant="ghost" size="sm" onClick={() => setRefreshOpen(true)}>Set up auto-update</Button>
+          )}
+          {editable && (refreshOpen || !detail.refreshSpec) && refreshOpen && (
+            <div className="oi-stack" style={{ gap: 'var(--oi-space-2)', marginTop: 'var(--oi-space-2)' }}>
+              <input className="oi-input" placeholder='Search to keep fresh — e.g. "infrastructure Lagos"'
+                value={refreshQ} onChange={(e) => setRefreshQ(e.target.value)} />
+              <div className="oi-row" style={{ gap: 'var(--oi-space-2)', alignItems: 'center' }}>
+                <span className="oi-caption">Every</span>
+                <select className="oi-select" value={refreshMin} onChange={(e) => setRefreshMin(Number(e.target.value))}>
+                  <option value={60}>hour</option>
+                  <option value={360}>6 hours</option>
+                  <option value={720}>12 hours</option>
+                  <option value={1440}>day</option>
+                </select>
+                <Button size="sm" disabled={busy} onClick={() => void saveRefresh()}>Save</Button>
+                <Button variant="ghost" size="sm" onClick={() => setRefreshOpen(false)}>Cancel</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'activity' && (
+        events.length === 0
+          ? <p className="oi-caption">No activity yet.</p>
+          : <div className="oi-stack" style={{ gap: 2 }}>
+              {events.map((e) => (
+                <p key={e.id} className="oi-caption" style={{ margin: 0, padding: '3px 0' }}>
+                  {EVENT_LABEL[e.action] ?? e.action}
+                  {' — '}{e.actor ? (e.actor.profile?.displayName ?? `@${e.actor.handle}`) : 'system'}
+                  {e.agent ? ` via ${e.agent.name}` : ''}
+                  {' · '}{relShort(e.createdAt)}
+                </p>
+              ))}
+            </div>
+      )}
+    </div>
+  );
+
+}
+
 /** Collections — saved report sets + named watchlists of places you follow. */
 export default function CollectionsPage() {
   const [collections, setCollections] = useState<CollectionRow[]>([]);
@@ -57,6 +368,7 @@ export default function CollectionsPage() {
   const [newName, setNewName] = useState('');
   const [newKind, setNewKind] = useState<'CUSTOM' | 'WATCH'>('WATCH');
   const [addingTo, setAddingTo] = useState<string | null>(null);
+  const [openCol, setOpenCol] = useState<string | null>(null);
   const [geoQuery, setGeoQuery] = useState('');
   const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
   const geoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -259,19 +571,45 @@ export default function CollectionsPage() {
         )}
         <div className="oi-stack" style={{ gap: 'var(--oi-space-2)' }}>
           {saved.map((c) => (
-            <div key={c.id} className="oi-row" style={{
-              justifyContent: 'space-between',
-              padding: 'var(--oi-space-3) 0', borderBottom: '1px solid var(--oi-border-subtle)',
-            }}>
-              <span className="oi-card-title">{c.name}</span>
-              <span className="oi-row" style={{ gap: 'var(--oi-space-3)', alignItems: 'center' }}>
-                <span className="oi-caption">{c._count?.items ?? 0} saved</span>
-                <Button variant="ghost" size="sm" onClick={async () => {
-                  if (confirm(`Delete "${c.name}"? Saved reports stay saved.`)) {
-                    await api.del(`/v1/collections/${c.id}`); void load();
-                  }
-                }}>Delete</Button>
-              </span>
+            <div key={c.id}>
+              <div className="oi-row" style={{
+                justifyContent: 'space-between',
+                padding: 'var(--oi-space-3) 0', borderBottom: '1px solid var(--oi-border-subtle)',
+              }}>
+                <span style={{ minWidth: 0 }}>
+                  <button type="button" className="oi-card-title" style={{
+                    background: 'none', border: 'none', padding: 0, font: 'inherit',
+                    cursor: 'pointer', textAlign: 'left',
+                  }} onClick={() => setOpenCol(openCol === c.id ? null : c.id)}>
+                    {c.name}
+                  </button>
+                  {c.authoredVia && c.authoredVia !== 'HUMAN' && (
+                    <span className="oi-caption">
+                      {' · '}{VIA_LABEL[c.authoredVia] ?? 'AI-assisted'}
+                      {c.authorAgent ? ` · ${c.authorAgent.name}` : ''}
+                    </span>
+                  )}
+                </span>
+                <span className="oi-row" style={{ gap: 'var(--oi-space-3)', alignItems: 'center' }}>
+                  {c.refreshIntervalMin && (
+                    <span className="oi-badge" style={{ color: 'var(--oi-ok, #3fb27f)', borderColor: 'currentColor' }}>
+                      auto-updates
+                    </span>
+                  )}
+                  <span className="oi-caption">{c._count?.items ?? 0} saved{(c._count?.members ?? 0) > 0 ? ` · ${c._count?.members} member${(c._count?.members ?? 0) > 1 ? 's' : ''}` : ''}</span>
+                  <Button variant="ghost" size="sm" onClick={() => setOpenCol(openCol === c.id ? null : c.id)}>
+                    {openCol === c.id ? 'Close' : 'Open'}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={async () => {
+                    if (confirm(`Delete "${c.name}"? Saved reports stay saved.`)) {
+                      await api.del(`/v1/collections/${c.id}`); void load();
+                    }
+                  }}>Delete</Button>
+                </span>
+              </div>
+              {openCol === c.id && (
+                <CollectionDetail id={c.id} onChanged={() => void load()} />
+              )}
             </div>
           ))}
         </div>
