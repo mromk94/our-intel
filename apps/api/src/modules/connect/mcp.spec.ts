@@ -194,6 +194,13 @@ function makeStack(scopes: string[]) {
       remove: { removed: true },
       payloadIsPrecise: false,
     }),
+    collaborations: stub<any>({
+      create: { id: 'collab-1' }, detail: { id: 'collab-1' }, listForAgent: { items: [] },
+      delegate: { id: 'ctask-1' }, myTasks: { items: [] },
+      respond: { id: 'ctask-1' }, start: { id: 'ctask-1' }, report: { id: 'ctask-1' },
+      message: { id: 'cmsg-1' }, messages: { items: [] },
+      consolidate: { id: 'collab-1', status: 'COMPLETED' },
+    }),
     webhooks: stub<any>({
       registerForAgent: { id: 'wh-1', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' },
       listForAgent: [{ id: 'wh-1', events: ['report.created'], status: 'ACTIVE' }],
@@ -210,7 +217,7 @@ function makeStack(scopes: string[]) {
     deps.search, deps.intel, deps.map, deps.interactions, deps.social,
     deps.incidents, deps.collections, deps.evidence, deps.verification,
     deps.notifications, deps.categories, tasks, deps.routes, deps.routines,
-    deps.webhooks as never, deps.memory, deps.config as never,
+    deps.webhooks as never, deps.memory, deps.collaborations as never, deps.config as never,
   );
   const mcp = new ConnectMcpService(actions, connections);
   prisma._users.set(USER.id, USER);

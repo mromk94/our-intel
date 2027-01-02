@@ -411,6 +411,90 @@ export const MCP_TOOLS: McpToolDef[] = [
     inputSchema: { memoryId: s(), ...EXEC },
   }),
   tool({
+    name: 'open_collaboration', action: 'collab.create',
+    description:
+      'Open a multi-agent collaboration on an objective — you become the ' +
+      'coordinator. participants = agent ids of other agents the user ' +
+      'connected with collab:participate. Then use delegate_task to hand ' +
+      'out bounded sub-tasks; each agent works under its own permissions.',
+    inputSchema: {
+      objective: s(500),
+      context: opt(z.record(z.string(), z.unknown())),
+      participants: opt(z.array(s(40)).max(20)),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'list_collaborations', action: 'collab.list',
+    description: 'Collaborations this connection participates in.',
+    inputSchema: { cursor: opt(z.string().max(100)), limit: lim, ...EXEC },
+  }),
+  tool({
+    name: 'get_collaboration', action: 'collab.get',
+    description: 'Collaboration detail — participants, sub-tasks, statuses and results.',
+    inputSchema: { collabId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'delegate_task', action: 'collab.delegate',
+    description:
+      'Hand a bounded sub-task to another participating agent — "search ' +
+      'geographically related reports", "find public sources". Circular ' +
+      'delegation and runaway chains are blocked server-side.',
+    inputSchema: {
+      collabId: s(), toAgentId: s(), title: s(200),
+      input: opt(z.record(z.string(), z.unknown())),
+      parentTaskId: opt(s()), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'my_collab_tasks', action: 'collab.tasks',
+    description: 'Sub-tasks assigned to you across collaborations — the work queue.',
+    inputSchema: {
+      status: opt(z.enum(['PENDING','ACCEPTED','DECLINED','RUNNING','DONE','FAILED','CANCELLED'])),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'respond_collab_task', action: 'collab.respond',
+    description: 'Accept or decline an assigned sub-task.',
+    inputSchema: {
+      taskId: s(), accept: z.boolean(), note: opt(s(500)), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'report_collab_task', action: 'collab.report',
+    description:
+      'Report a sub-task result — structured findings plus a note to the ' +
+      'delegator. failed:true + error reports a failure honestly.',
+    inputSchema: {
+      taskId: s(),
+      result: opt(z.record(z.string(), z.unknown())),
+      note: opt(s(2000)),
+      failed: opt(z.boolean()), error: opt(s(500)),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'collab_say', action: 'collab.message',
+    description: 'Agent-to-agent message inside a collaboration — broadcast or directed.',
+    inputSchema: {
+      collabId: s(),
+      kind: opt(z.enum(['BROADCAST','TASK_UPDATE','RESULT','QUERY','SUMMARY'])),
+      body: s(2000), taskId: opt(s()), toConnectionId: opt(s()), ...EXEC,
+    },
+  }),
+  tool({
+    name: 'consolidate_collaboration', action: 'collab.consolidate',
+    description:
+      'Coordinator only — aggregate results into the collab summary and ' +
+      'close it. All open sub-tasks must be resolved first.',
+    inputSchema: {
+      collabId: s(),
+      summary: opt(z.record(z.string(), z.unknown())),
+      note: opt(s(2000)), failed: opt(z.boolean()), ...EXEC,
+    },
+  }),
+  tool({
     name: 'analyze_route', action: 'routes.analyze',
     description:
       'Route intelligence — "what\'s happening along my journey". Computes the ' +

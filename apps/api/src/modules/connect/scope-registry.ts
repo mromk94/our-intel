@@ -54,6 +54,8 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'memory:write':         def('WRITE', 'AUTO', 'Save and edit the user\'s personal intel memory entries'),
   'memory:forget':        def('WRITE', 'APPROVAL', 'Delete the user\'s memory entries — destructive, approval-gated'),
   'memory:precise':       def('READ', 'APPROVAL', 'Precise-location memory — separately authorized; reading or writing coordinate-bearing entries needs this grant'),
+  'collab:coordinate':    def('WRITE', 'AUTO', 'Open collaborations and delegate bounded sub-tasks to other connected agents — capped depth and task counts'),
+  'collab:participate':   def('WRITE', 'AUTO', 'Join collaborations — receive delegated sub-tasks, work them under this connection\'s own scopes, report results'),
   'bookmarks:create':     def('WRITE', 'AUTO', 'Bookmark reports for the user'),
   'reactions:create':     def('WRITE', 'AUTO', 'Like and react to reports'),
   'locations:follow':     def('WRITE', 'AUTO', 'Follow locations for the user'),
@@ -136,7 +138,7 @@ export const CONNECT_PRESETS: ConnectPreset[] = [
     name: 'Research assistant',
     description: 'Everything Observer does, plus investigation — related reports, historical search, and private intelligence collections.',
     extends: 'observer',
-    scopes: ['intel:research', 'collections:read', 'collections:create', 'collections:update', 'routes:read', 'routes:analyze', 'memory:read', 'memory:write'],
+    scopes: ['intel:research', 'collections:read', 'collections:create', 'collections:update', 'routes:read', 'routes:analyze', 'memory:read', 'memory:write', 'collab:coordinate', 'collab:participate'],
   },
   {
     key: 'community_assistant',

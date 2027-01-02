@@ -21,6 +21,7 @@ import type { RoutinesService } from './routines.service';
 import type { WebhooksService } from './webhooks.service';
 import type { RoutesService } from '../routes/routes.service';
 import type { MemoryService } from '../memory/memory.service';
+import type { CollaborationsService } from './collaborations.service';
 import type { AgentContext } from './credentials.service';
 import type { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
@@ -294,6 +295,7 @@ export interface ActionDeps {
   routes: RoutesService;
   routines: RoutinesService;
   memory: MemoryService;
+  collaborations: CollaborationsService;
   webhooks: WebhooksService;
   /** Secondary-scope checks — e.g. locations:precise inside routes.analyze. */
   connections: ConnectionsService;
@@ -322,6 +324,12 @@ export interface ConnectActionDef {
   description: string;
   /** Canonical CONNECT-04 scope this action requires — enforced per call. */
   scope: string;
+  /**
+   * Alternate scopes that also satisfy the requirement (any-of). Used
+   * where two delegation roles legitimately need the same action — e.g.
+   * a collaboration coordinator reading/messaging its own swarm.
+   */
+  altScopes?: string[];
   /** Ledger resourceType label for executions of this action. */
   resourceType?: string;
   /** Strict shape → normalized input (unknown keys are dropped). */
@@ -1508,6 +1516,170 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       data: await d.memory.remove(ctx.user.id, i.memoryId as string,
         { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled },
         { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
+    }),
+  }),
+
+  /* ----------------- MULTI-AGENT COLLABORATION (CONNECT-18) ----------------- */
+  /* A coordinator agent opens a collaboration and delegates bounded      */
+  /* sub-tasks to OTHER agents the same user connected. Delegation        */
+  /* transfers work, never permission — each participant executes under   */
+  /* its own connection's scopes and approval floors. Cycle + depth +     */
+  /* task-count guards run in the service.                                */
+  'collab.create': act({
+    id: 'collab.create', category: 'PERSONAL',
+    description:
+      'Open a collaboration on a shared objective — the calling agent ' +
+      'becomes coordinator. participants = agent ids of OTHER agents the ' +
+      'user connected with collab:participate granted.',
+    scope: 'collab:coordinate', resourceType: 'connect_collaboration',
+    validate: (i) => ({
+      objective: str(obj(i), 'objective', { max: 500 }),
+      context: optObj(obj(i), 'context'),
+      participants: strArr(obj(i), 'participants', { maxItems: 20, maxLen: 40 }),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.collaborations.create(ctx, {
+        objective: i.objective as string,
+        context: i.context as Record<string, unknown> | undefined,
+        participants: i.participants as string[] | undefined,
+      });
+      return { resourceId: r.id, data: r };
+    },
+  }),
+  'collab.list': act({
+    id: 'collab.list', category: 'PERSONAL',
+    description: 'List collaborations this connection participates in.',
+    scope: 'collab:participate', altScopes: ['collab:coordinate'], resourceType: 'connect_collaboration',
+    validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.listForAgent(ctx, i as never),
+    }),
+  }),
+  'collab.get': act({
+    id: 'collab.get', category: 'PERSONAL',
+    description: 'Collaboration detail — participants, tasks with results and statuses.',
+    scope: 'collab:participate', altScopes: ['collab:coordinate'], resourceType: 'connect_collaboration',
+    validate: (i) => ({ collabId: str(obj(i), 'collabId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.detail(ctx, i.collabId as string),
+    }),
+  }),
+  'collab.delegate': act({
+    id: 'collab.delegate', category: 'PERSONAL',
+    description:
+      'Hand a bounded sub-task to another participating agent. Cycle, ' +
+      'depth and task-count guards enforced — the target works under its ' +
+      'own scopes.',
+    scope: 'collab:coordinate', resourceType: 'connect_collab_task',
+    validate: (i) => ({
+      collabId: str(obj(i), 'collabId'),
+      toAgentId: str(obj(i), 'toAgentId'),
+      title: str(obj(i), 'title', { max: 200 }),
+      input: optObj(obj(i), 'input'),
+      parentTaskId: optStr(obj(i), 'parentTaskId'),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.collaborations.delegate(ctx, i.collabId as string, {
+        toAgentId: i.toAgentId as string,
+        title: i.title as string,
+        input: i.input as Record<string, unknown> | undefined,
+        parentTaskId: i.parentTaskId as string | undefined,
+      });
+      return { resourceId: r.id, data: r };
+    },
+  }),
+  'collab.tasks': act({
+    id: 'collab.tasks', category: 'PERSONAL',
+    description: 'My assigned sub-tasks across collaborations — the work queue.',
+    scope: 'collab:participate', resourceType: 'connect_collab_task',
+    validate: (i) => ({
+      status: optOneOf(obj(i), 'status', ['PENDING','ACCEPTED','DECLINED','RUNNING','DONE','FAILED','CANCELLED'] as const),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.myTasks(ctx, i.status as never),
+    }),
+  }),
+  'collab.respond': act({
+    id: 'collab.respond', category: 'PERSONAL',
+    description: 'Accept or decline an assigned sub-task.',
+    scope: 'collab:participate', resourceType: 'connect_collab_task',
+    validate: (i) => ({
+      taskId: str(obj(i), 'taskId'),
+      accept: (() => { const v = obj(i).accept; if (typeof v !== 'boolean') fail('accept must be a boolean'); return v; })(),
+      note: optStr(obj(i), 'note', { max: 500 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.respond(ctx, i.taskId as string, i.accept as boolean, i.note as string | undefined),
+    }),
+  }),
+  'collab.start': act({
+    id: 'collab.start', category: 'PERSONAL',
+    description: 'Mark an assigned sub-task in progress.',
+    scope: 'collab:participate', resourceType: 'connect_collab_task',
+    validate: (i) => ({ taskId: str(obj(i), 'taskId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.start(ctx, i.taskId as string),
+    }),
+  }),
+  'collab.report': act({
+    id: 'collab.report', category: 'PERSONAL',
+    description:
+      'Report a sub-task result back to the delegator — structured ' +
+      'result payload plus a short note. failed:true reports a failure.',
+    scope: 'collab:participate', resourceType: 'connect_collab_task',
+    validate: (i) => ({
+      taskId: str(obj(i), 'taskId'),
+      result: optObj(obj(i), 'result'),
+      note: optStr(obj(i), 'note', { max: 2000 }),
+      failed: optBool(obj(i), 'failed'),
+      error: optStr(obj(i), 'error', { max: 500 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.report(ctx, i.taskId as string, i as never),
+    }),
+  }),
+  'collab.message': act({
+    id: 'collab.message', category: 'PERSONAL',
+    description: 'Agent-to-agent message — broadcast, or directed to one participant connection.',
+    scope: 'collab:participate', altScopes: ['collab:coordinate'], resourceType: 'connect_collab_message',
+    validate: (i) => ({
+      collabId: str(obj(i), 'collabId'),
+      kind: optOneOf(obj(i), 'kind', ['BROADCAST','TASK_UPDATE','RESULT','QUERY','SUMMARY'] as const),
+      body: str(obj(i), 'body', { max: 2000 }),
+      taskId: optStr(obj(i), 'taskId'),
+      toConnectionId: optStr(obj(i), 'toConnectionId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.message(ctx, i.collabId as string, i as never),
+    }),
+  }),
+  'collab.messages': act({
+    id: 'collab.messages', category: 'PERSONAL',
+    description: 'Read the collaboration channel — broadcasts, and messages directed to or sent by me.',
+    scope: 'collab:participate', altScopes: ['collab:coordinate'], resourceType: 'connect_collab_message',
+    validate: (i) => ({
+      collabId: str(obj(i), 'collabId'),
+      cursor: cursor(obj(i)), limit: limit(obj(i)),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.messages(ctx, i.collabId as string, i as never),
+    }),
+  }),
+  'collab.consolidate': act({
+    id: 'collab.consolidate', category: 'PERSONAL',
+    description:
+      'Coordinator only — aggregate sub-task results into the collab ' +
+      'summary and close it COMPLETED (or FAILED). Open tasks must be ' +
+      'resolved first.',
+    scope: 'collab:coordinate', resourceType: 'connect_collaboration',
+    validate: (i) => ({
+      collabId: str(obj(i), 'collabId'),
+      summary: optObj(obj(i), 'summary'),
+      note: optStr(obj(i), 'note', { max: 2000 }),
+      failed: optBool(obj(i), 'failed'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collaborations.consolidate(ctx, i.collabId as string, i as never),
     }),
   }),
 

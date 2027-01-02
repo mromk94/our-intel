@@ -20,6 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CategoriesService } from '../categories/categories.service';
 import { RoutesService } from '../routes/routes.service';
 import { MemoryService } from '../memory/memory.service';
+import { CollaborationsService } from './collaborations.service';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
 import { ConnectTasksService } from './tasks.service';
@@ -83,6 +84,7 @@ export class ConnectActionsService {
     private readonly routes: RoutesService,
     private readonly routines: RoutinesService,
     private readonly memory: MemoryService,
+    private readonly collaborations: CollaborationsService,
     private readonly webhooks: WebhooksService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
@@ -96,6 +98,7 @@ export class ConnectActionsService {
       notifications: this.notifications, categories: this.categories,
       tasks: this.tasks, routes: this.routes, routines: this.routines,
       memory: this.memory,
+      collaborations: this.collaborations,
       webhooks: this.webhooks,
       connections: this.connections,
       config: this.config,
@@ -135,7 +138,11 @@ export class ConnectActionsService {
     }
 
     // ---- 1. Delegated permission — per action, every call. ----------
-    const scoped = await this.connections.checkScope(ctx.connection.id, action.scope);
+    const required = [action.scope, ...(action.altScopes ?? [])];
+    let scoped = false;
+    for (const s of required) {
+      if (await this.connections.checkScope(ctx.connection.id, s)) { scoped = true; break; }
+    }
     if (!scoped) {
       await this.connections.recordActivity({
         userId: ctx.user.id, agentId: ctx.agent.id, connectionId: ctx.connection.id,

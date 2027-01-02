@@ -13,6 +13,8 @@ import { ConnectTasksService } from './tasks.service';
 import { RoutinesService, type Recurrence, type RoutineNotify } from './routines.service';
 import { WebhooksService, type WebhookFilters } from './webhooks.service';
 import { ConnectOAuthService } from './oauth.service';
+import { CollaborationsService } from './collaborations.service';
+import { CursorQueryDto } from '../../common/pagination/cursor';
 import {
   AgentStatusDto, ApplyPresetDto, ApprovalDecisionDto, AuthorizeDecideDto,
   AuthorizeQueryDto, ConnectAgentToUserDto, CreateAgentDto, DeviceDecideDto,
@@ -37,6 +39,7 @@ export class ConnectController {
     private readonly routines: RoutinesService,
     private readonly webhooks: WebhooksService,
     private readonly oauth: ConnectOAuthService,
+    private readonly collaborations: CollaborationsService,
   ) {}
 
   // ---- agent registry --------------------------------------------------
@@ -250,6 +253,38 @@ export class ConnectController {
       agentId: conn.agentId, agentClientId: conn.agent.clientId,
     });
     return pair;
+  }
+
+  // ---- collaborations (CONNECT-18) ----------------------------------------
+
+  @Get('collaborations')
+  @ApiOperation({ summary: 'My multi-agent collaborations' })
+  listCollabs(@CurrentUser() user: User, @Query() q: CursorQueryDto) {
+    return this.collaborations.listForUser(user.id, q);
+  }
+
+  @Get('collaborations/:id')
+  @ApiOperation({ summary: 'Collaboration detail — participants, tasks, results' })
+  getCollab(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.collaborations.detailForUser(user.id, id);
+  }
+
+  @Get('collaborations/:id/events')
+  @ApiOperation({ summary: 'Collaboration history — the audit trail' })
+  collabEvents(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string, @Query() q: CursorQueryDto) {
+    return this.collaborations.events(user.id, id, q);
+  }
+
+  @Get('collaborations/:id/approvals')
+  @ApiOperation({ summary: 'Consolidated approvals — every pending ask from any participant, one place' })
+  collabApprovals(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.collaborations.approvals(user.id, id);
+  }
+
+  @Post('collaborations/:id/cancel')
+  @ApiOperation({ summary: 'Kill switch — cancel the collaboration and its open tasks' })
+  cancelCollab(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.collaborations.cancelForUser(user.id, id);
   }
 
   // ---- approvals ----------------------------------------------------------

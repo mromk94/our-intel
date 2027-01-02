@@ -466,6 +466,7 @@ model User {
   collectionEvents      CollectionEvent[]
   personalMemories      PersonalMemory[]
   personalMemoryAccesses PersonalMemoryAccess[]
+  collaborations        ConnectCollaboration[]
   notifications      Notification[]
   messagesSent       Message[]              @relation("sender")
   memberships        ConversationMember[]
@@ -1821,6 +1822,169 @@ model PersonalMemoryAccess {
   @@index([userId, createdAt(sort: Desc)])
   @@index([memoryId])
   @@map("personal_memory_access")
+}
+
+/* ------------------------------------------------------------------ */
+/* CONNECT-18 — multi-agent collaboration.                             */
+/* A coordinator agent delegates bounded sub-tasks to other agents the */
+/* SAME user has authorized. Delegation transfers work, never          */
+/* permission — every participant acts through its own connection.     */
+/* ------------------------------------------------------------------ */
+
+enum ConnectCollabStatus {
+  OPEN
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum CollabParticipantRole {
+  COORDINATOR
+  WORKER
+}
+
+enum CollabTaskStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  RUNNING
+  DONE
+  FAILED
+  CANCELLED
+}
+
+enum CollabMessageKind {
+  BROADCAST
+  TASK_UPDATE
+  RESULT
+  QUERY
+  SUMMARY
+}
+
+/// The shared investigation context — one user's agents cooperating on
+/// a bounded objective.
+model ConnectCollaboration {
+  id                      String              @id @default(uuid()) @db.Uuid
+  userId                  String              @map("user_id") @db.Uuid
+  coordinatorConnectionId String              @map("coordinator_connection_id") @db.Uuid
+  coordinatorAgentId      String              @map("coordinator_agent_id") @db.Uuid
+  objective               String              @db.VarChar(500)
+  /// Shared context every participant can read — seeds, findings so far.
+  context                 Json                @default("{}")
+  status                  ConnectCollabStatus @default(OPEN)
+  /// Coordinator's consolidated result on completion.
+  summary                 Json?
+  /// Runaway guards — task count + delegation-chain depth caps.
+  maxTasks                Int                 @default(20) @map("max_tasks")
+  maxDepth                Int                 @default(3) @map("max_depth")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  coordinatorConnection ConnectConnection   @relation("collab_coordinator", fields: [coordinatorConnectionId], references: [id], onDelete: Cascade)
+  coordinatorAgent      ConnectAgent        @relation("collab_coordinator", fields: [coordinatorAgentId], references: [id], onDelete: Cascade)
+  participants          ConnectCollabParticipant[]
+  tasks                 ConnectCollabTask[]
+  messages              ConnectCollabMessage[]
+  events                ConnectCollabEvent[]
+
+  @@index([userId, status])
+  @@map("connect_collaborations")
+}
+
+model ConnectCollabParticipant {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  collabId             String                 @map("collab_id") @db.Uuid
+  agentId              String                 @map("agent_id") @db.Uuid
+  connectionId         String                 @map("connection_id") @db.Uuid
+  role                 CollabParticipantRole  @default(WORKER)
+  addedByConnectionId  String?                @map("added_by_connection_id") @db.Uuid
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz
+
+  collab          ConnectCollaboration @relation(fields: [collabId], references: [id], onDelete: Cascade)
+  agent           ConnectAgent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection      ConnectConnection    @relation("collab_participant", fields: [connectionId], references: [id], onDelete: Cascade)
+  addedBy         ConnectConnection?   @relation("collab_participant_adder", fields: [addedByConnectionId], references: [id], onDelete: SetNull)
+
+  @@unique([collabId, connectionId])
+  @@index([connectionId])
+  @@map("connect_collab_participants")
+}
+
+/// A delegated sub-task. `chainAgentIds` = the delegation path so far —
+/// the target agent must not already appear in it (cycle guard); depth
+/// caps chain length.
+model ConnectCollabTask {
+  id               String           @id @default(uuid()) @db.Uuid
+  collabId         String           @map("collab_id") @db.Uuid
+  parentTaskId     String?          @map("parent_task_id") @db.Uuid
+  fromConnectionId String           @map("from_connection_id") @db.Uuid
+  toConnectionId   String           @map("to_connection_id") @db.Uuid
+  toAgentId        String           @map("to_agent_id") @db.Uuid
+  title            String           @db.VarChar(200)
+  input            Json             @default("{}")
+  status           CollabTaskStatus @default(PENDING)
+  result           Json?
+  error            String?          @db.VarChar(500)
+  depth            Int              @default(0)
+  chainAgentIds    String[]         @default([]) @map("chain_agent_ids") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  completedAt      DateTime?        @map("completed_at") @db.Timestamptz
+
+  collab         ConnectCollaboration  @relation(fields: [collabId], references: [id], onDelete: Cascade)
+  parentTask     ConnectCollabTask?    @relation("collab_task_children", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  childTasks     ConnectCollabTask[]   @relation("collab_task_children")
+  fromConnection ConnectConnection     @relation("collab_task_from", fields: [fromConnectionId], references: [id], onDelete: Cascade)
+  toConnection   ConnectConnection     @relation("collab_task_to", fields: [toConnectionId], references: [id], onDelete: Cascade)
+  toAgent        ConnectAgent          @relation(fields: [toAgentId], references: [id], onDelete: Cascade)
+  messages       ConnectCollabMessage[]
+  events         ConnectCollabEvent[]
+
+  @@index([collabId, status])
+  @@index([toConnectionId, status])
+  @@map("connect_collab_tasks")
+}
+
+/// Agent-to-agent messages — broadcast to the collab or directed to one
+/// connection (null = all participants).
+model ConnectCollabMessage {
+  id               String             @id @default(uuid()) @db.Uuid
+  collabId         String             @map("collab_id") @db.Uuid
+  taskId           String?            @map("task_id") @db.Uuid
+  fromConnectionId String             @map("from_connection_id") @db.Uuid
+  toConnectionId   String?            @map("to_connection_id") @db.Uuid
+  kind             CollabMessageKind  @default(BROADCAST)
+  body             String             @db.VarChar(2000)
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  collab         ConnectCollaboration @relation(fields: [collabId], references: [id], onDelete: Cascade)
+  task           ConnectCollabTask?   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  fromConnection ConnectConnection    @relation("collab_msg_from", fields: [fromConnectionId], references: [id], onDelete: Cascade)
+  toConnection   ConnectConnection?   @relation("collab_msg_to", fields: [toConnectionId], references: [id], onDelete: SetNull)
+
+  @@index([collabId, createdAt])
+  @@map("connect_collab_messages")
+}
+
+/// Collaboration history — the auditable trail of who did what.
+model ConnectCollabEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  collabId  String   @map("collab_id") @db.Uuid
+  agentId   String?  @map("agent_id") @db.Uuid
+  taskId    String?  @map("task_id") @db.Uuid
+  action    String   @db.VarChar(48)
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  collab ConnectCollaboration @relation(fields: [collabId], references: [id], onDelete: Cascade)
+  agent  ConnectAgent?        @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  task   ConnectCollabTask?   @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([collabId, createdAt(sort: Desc)])
+  @@map("connect_collab_events")
 }
 
 /// Community intelligence missions (Prompt 08) — curated calls for
@@ -4251,6 +4415,10 @@ model ConnectAgent {
   collectionEvents    CollectionEvent[]
   authoredMemories    PersonalMemory[]
   memoryAccesses      PersonalMemoryAccess[]
+  coordinatedCollabs    ConnectCollaboration[]   @relation("collab_coordinator")
+  collabParticipations  ConnectCollabParticipant[]
+  collabTasksReceived   ConnectCollabTask[]
+  collabEvents          ConnectCollabEvent[]
   /// Corroboration-layer provenance — assessments + sources + the
   /// user confirmations this agent prepared.
   assessments         AgentAssessment[]
@@ -4302,8 +4470,16 @@ model ConnectConnection {
   @@unique([userId, agentId])
   @@index([agentId])
   @@index([status])
-  @@map("connect_connections")
   memoryAccesses PersonalMemoryAccess[]
+  coordinatedCollabs      ConnectCollaboration[]      @relation("collab_coordinator")
+  collabParticipations    ConnectCollabParticipant[]  @relation("collab_participant")
+  collabParticipantAdds   ConnectCollabParticipant[]  @relation("collab_participant_adder")
+  collabTasksSent         ConnectCollabTask[]         @relation("collab_task_from")
+  collabTasksReceived     ConnectCollabTask[]         @relation("collab_task_to")
+  collabMessagesSent      ConnectCollabMessage[]      @relation("collab_msg_from")
+  collabMessagesReceived  ConnectCollabMessage[]      @relation("collab_msg_to")
+
+  @@map("connect_connections")
 }
 
 /// A hashed delegated bearer credential — sha256 only, like user_sessions.

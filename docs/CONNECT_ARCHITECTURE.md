@@ -1121,3 +1121,57 @@ preferred route, not an inferred profile.
   precise write → `SCOPE_DENIED`; `I am diabetic` → `SENSITIVE_MEMORY`;
   forget → `PENDING_APPROVAL`; owner list unfiltered; access log shows
   agent reads/writes with timestamps.
+
+## CONNECT-18 — Multi-agent collaboration
+
+- **Foundation** — a user can now run a bounded swarm of their own
+  connected agents on one objective. `connect_collaborations` carries
+  the objective, shared `context`, status, aggregate `summary`, and the
+  runaway caps (`maxTasks` 20, `maxDepth` 3, open-collab cap).
+  `connect_collab_participants` pins each agent to *its own*
+  connection with role `COORDINATOR`/`WORKER`; `connect_collab_tasks`
+  carries the delegation chain (`parentTaskId`, `chainAgentIds`,
+  `depth`), status lifecycle, result, and error; `connect_collab_messages`
+  is the directed agent-to-agent channel; `connect_collab_events` is
+  the audit trail.
+- **Delegation** — `collab.create` opens a collab (caller becomes
+  coordinator, invited workers must already have an ACTIVE connection
+  with `collab:participate` granted — agents can't invite strangers).
+  `collab.delegate` assigns a bounded sub-task to any participant;
+  workers can re-delegate one level down through *their own*
+  connection. Cycle prevention rejects any `toAgentId` already in
+  `chainAgentIds`; depth caps at 3; a collab stops at 20 tasks.
+- **Lifecycle** — worker `collab.tasks` → `collab.respond`
+  (accept/decline) → `collab.start` → `collab.report` (DONE with
+  `result` payload, or FAILED with `error`). Coordinator
+  `collab.consolidate` rolls results into `summary` and closes the
+  collab COMPLETED/FAILED; user `cancel` stops it and all open tasks.
+- **Security** — every participant executes under its own connection's
+  scopes and approval floors; the coordinator cannot touch a worker's
+  task (each `ownTask` checks the callee's connection) and workers
+  can't coordinate (`SCOPE_DENIED`). Coordinators can read/message
+  their own swarm via `altScopes: ['collab:coordinate']` on the
+  list/get/message actions — new `altScopes` field on
+  `ConnectActionDef`, any-of enforcement in `actions.execute`.
+  The coordinator can't bypass approval floors — every participant's
+  pending `ConnectApproval`s surface in one place:
+  `GET /v1/connect/collaborations/:id/approvals`.
+- **Surface** — actions `collab.create/list/get/delegate/tasks/
+  respond/start/report/message/messages/consolidate` + matching MCP
+  tools; REST `GET /v1/connect/collaborations`, `GET :id`,
+  `GET :id/events`, `GET :id/approvals`, `POST :id/cancel`. Scopes
+  `collab:coordinate` + `collab:participate` (both AUTO floors; both
+  in the `research_assistant` preset).
+- **Frontend** — `/connect/collaborations` lists swarms with status;
+  detail shows participants, the indented task tree with per-task
+  provenance (from-agent → to-agent), the consolidated pending
+  approvals with approve/deny, activity feed, and cancel.
+- **Verified live** — coordinator opened "Investigate the Lekki-Epe
+  corridor incident", invited Geo Search Agent, delegated a
+  bounded geo-search sub-task; worker accepted/started/reported
+  DONE under its own connection; coordinator messaged it, a
+  `collection_share` approval raised mid-collab surfaced in the
+  consolidated approvals view, `consolidate` closed COMPLETED with
+  summary. Worker `collab.delegate` → `SCOPE_DENIED`;
+  coordinator `collab.respond` on the worker's task → `SCOPE_DENIED`;
+  event trail shows all nine actions attributed to the right agent.

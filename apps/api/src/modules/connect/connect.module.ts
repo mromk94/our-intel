@@ -7,6 +7,7 @@ import { InteractionsModule } from '../interactions/interactions.module';
 import { SocialModule } from '../social/social.module';
 import { IncidentsModule } from '../incidents/incidents.module';
 import { CollectionsModule } from '../collections/collections.module';
+import { CollaborationsService } from './collaborations.service';
 import { MemoryModule } from '../memory/memory.module';
 import { EvidenceModule } from '../evidence/evidence.module';
 import { VerificationModule } from '../verification/verification.module';
@@ -59,6 +60,7 @@ import { ConnectProvidersController } from './providers.controller';
     CredentialsService,
     ConnectApprovalsService,
     ConnectTasksService,
+    CollaborationsService,
     ConnectOAuthService,
     ConnectActionsService,
     ConnectMcpService,

@@ -299,6 +299,19 @@ const makeDeps = () => ({
     payloadIsPrecise: jest.fn().mockReturnValue(false),
     forbiddenPrecise: jest.fn(() => { throw new Error('SCOPE_DENIED'); }),
   },
+  collaborations: {
+    create: jest.fn().mockResolvedValue({ id: 'collab-1' }),
+    detail: jest.fn().mockResolvedValue({ id: 'collab-1' }),
+    listForAgent: jest.fn().mockResolvedValue({ items: [] }),
+    delegate: jest.fn().mockResolvedValue({ id: 'ctask-1' }),
+    myTasks: jest.fn().mockResolvedValue({ items: [] }),
+    respond: jest.fn().mockResolvedValue({ id: 'ctask-1' }),
+    start: jest.fn().mockResolvedValue({ id: 'ctask-1' }),
+    report: jest.fn().mockResolvedValue({ id: 'ctask-1' }),
+    message: jest.fn().mockResolvedValue({ id: 'cmsg-1' }),
+    messages: jest.fn().mockResolvedValue({ items: [] }),
+    consolidate: jest.fn().mockResolvedValue({ id: 'collab-1', status: 'COMPLETED' }),
+  },
   webhooks: {
     registerForAgent: jest.fn().mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' }),
     listForAgent: jest.fn().mockResolvedValue([{ id: '77777777-7777-4777-8777-777777777777', events: ['report.created'], status: 'ACTIVE' }]),
@@ -324,7 +337,7 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
     deps.notifications as never, deps.categories as never, tasks,
-    deps.routes as never, deps.routines as never, deps.memory as never, deps.webhooks as never,
+    deps.routes as never, deps.routines as never, deps.memory as never, deps.collaborations as never, deps.webhooks as never,
     { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);
