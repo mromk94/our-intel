@@ -25,6 +25,14 @@ interface RawHit {
 
 @Injectable()
 export class GeographyService {
+  /**
+   * Path cache — geo hierarchies are effectively static, and search
+   * resolves pathOf() per hit (an N+1 of ~2-4 sequential queries each).
+   * Bounded LRU-style map keeps repeat hits at zero queries.
+   */
+  private readonly pathCache = new Map<string, string[]>();
+  private static readonly PATH_CACHE_MAX = 2000;
+
   constructor(private readonly prisma: PrismaService) {}
 
   // ------------------------------------------------------------------
@@ -110,6 +118,23 @@ export class GeographyService {
    * [country, admin1, …, adminN, locality?].
    */
   async pathOf(type: GeoEntityType, id: string): Promise<string[]> {
+    const key = `${type}:${id}`;
+    const hit = this.pathCache.get(key);
+    if (hit) {
+      // Refresh recency (LRU touch) — delete+set moves it to the tail.
+      this.pathCache.delete(key);
+      this.pathCache.set(key, hit);
+      return hit;
+    }
+    const path = await this.computePathOf(type, id);
+    if (this.pathCache.size >= GeographyService.PATH_CACHE_MAX) {
+      this.pathCache.delete(this.pathCache.keys().next().value!);
+    }
+    this.pathCache.set(key, path);
+    return path;
+  }
+
+  private async computePathOf(type: GeoEntityType, id: string): Promise<string[]> {
     if (type === 'COUNTRY') {
       const c = await this.prisma.country.findUnique({ where: { id }, select: { name: true } });
       return c ? [c.name] : [];
