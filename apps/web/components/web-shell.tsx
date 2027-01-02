@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { BottomNav, Button } from '@our-intel/ui';
+import { usePathname, useRouter } from 'next/navigation';
+import { BottomNav, Button, IconButton } from '@our-intel/ui';
+import { api, getToken } from '../lib/api';
+import { cacheGet, cacheKeys, cacheSet } from '../lib/offline';
 import { Brand } from './logo';
 import {
   IAlert,
@@ -44,9 +46,33 @@ import {
  * secondary destinations in the left rail on desktop and the
  * top-nav overflow on smaller screens.
  */
+interface ShellMe { handle: string; profile?: { displayName?: string; avatarUrl?: string } }
+
 export function WebShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [me, setMe] = useState<ShellMe | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+
+  // Avatar in the mobile topbar — same lazy fetch + cache fallback the feed
+  // uses. The topbar only renders below 1024px, so skip the call on desktop.
+  useEffect(() => {
+    if (!window.matchMedia('(max-width: 1023px)').matches) return;
+    const ok = !!getToken();
+    setSignedIn(ok);
+    if (ok) api.get<ShellMe>('/v1/users/me').then((r) => {
+      if (r.ok && r.data) { setMe(r.data); cacheSet(cacheKeys.me, r.data); }
+      else if (!r.ok) {
+        const cached = cacheGet<ShellMe>(cacheKeys.me);
+        if (cached) setMe(cached.data);
+      }
+    });
+    else {
+      const cached = cacheGet<ShellMe>(cacheKeys.me);
+      if (cached) setMe(cached.data);
+    }
+  }, []);
 
   // Drawer lifecycle — close on route change + Esc, lock body scroll.
   useEffect(() => { setMenuOpen(false); }, [pathname]);
@@ -165,6 +191,9 @@ export function WebShell({ children }: { children: React.ReactNode }) {
           background: transparent; color: var(--oi-text-primary); cursor: pointer;
         }
         .oi-menu-btn:hover { background: var(--oi-bg-elevated); }
+        .oi-web-topbar__actions {
+          margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none;
+        }
         .oi-drawer {
           position: fixed; inset: 0; z-index: var(--oi-z-nav);
           display: none;
@@ -283,6 +312,23 @@ export function WebShell({ children }: { children: React.ReactNode }) {
             <Link href="/" style={{ textDecoration: 'none', display: 'inline-flex' }}>
               <Brand size={24} />
             </Link>
+            <div className="oi-web-topbar__actions">
+              <IconButton label="Search" onClick={() => router.push('/search')}>
+                <ISearch />
+              </IconButton>
+              <IconButton label="Notifications" onClick={() => router.push('/notifications')}>
+                <IBell />
+              </IconButton>
+              <button
+                className="oi-feed-avatar"
+                aria-label={signedIn ? 'Your profile' : 'Sign in'}
+                onClick={() => router.push(signedIn ? '/profile' : '/auth/login')}
+              >
+                {me?.profile?.avatarUrl
+                  ? <img src={me.profile.avatarUrl} alt="" />
+                  : (me?.profile?.displayName ?? me?.handle ?? '?').slice(0, 2).toUpperCase()}
+              </button>
+            </div>
           </div>
           {children}
         </div>
