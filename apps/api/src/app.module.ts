@@ -33,6 +33,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { CollectionsModule } from './modules/collections/collections.module';
 import { MemoryModule } from './modules/memory/memory.module';
+import { MarketplaceModule } from './modules/marketplace/marketplace.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -115,6 +116,7 @@ import { ConnectModule } from './modules/connect/connect.module';
     RealtimeModule,
     CollectionsModule,
     MemoryModule,
+    MarketplaceModule,
     MessagingModule,
     ModerationModule,
     AnalyticsModule,

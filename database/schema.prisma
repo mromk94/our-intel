@@ -467,6 +467,9 @@ model User {
   personalMemories      PersonalMemory[]
   personalMemoryAccesses PersonalMemoryAccess[]
   collaborations        ConnectCollaboration[]
+  developerProfile      AgentDeveloperProfile? @relation("developer_profile")
+  marketplaceReviews    AgentListingReview[]   @relation("listing_reviews")
+  listingsReviewed      AgentListing[]         @relation("listing_reviewer")
   notifications      Notification[]
   messagesSent       Message[]              @relation("sender")
   memberships        ConversationMember[]
@@ -1822,6 +1825,138 @@ model PersonalMemoryAccess {
   @@index([userId, createdAt(sort: Desc)])
   @@index([memoryId])
   @@map("personal_memory_access")
+}
+
+/* ------------------------------------------------------------------ */
+/* CONNECT-19 — agent marketplace. Developers publish listings for     */
+/* their agents; users discover, inspect the disclosure (scopes, data  */
+/* access, background activity, external deps), install (= connect),   */
+/* and review. Pricing columns are reserved for future paid agents —   */
+/* no payments until the marketplace is stable.                        */
+/* ------------------------------------------------------------------ */
+
+enum MarketplaceCategory {
+  ROUTE_SCOUT
+  NEIGHBOURHOOD_WATCH
+  RESEARCH_AGENT
+  COMMUNITY_REPORTER
+  INFRASTRUCTURE_WATCH
+  TRAVEL_INTELLIGENCE
+}
+
+enum MarketplaceListingStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  SUSPENDED
+  REJECTED
+}
+
+enum MarketplacePriceModel {
+  FREE
+}
+
+/// Public developer identity for the marketplace — separate from the
+/// private user record.
+model AgentDeveloperProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @map("user_id") @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(80)
+  bio         String?  @db.VarChar(500)
+  website     String?  @db.VarChar(300)
+  verified    Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User           @relation("developer_profile", fields: [userId], references: [id], onDelete: Cascade)
+  listings AgentListing[]
+
+  @@map("agent_developer_profiles")
+}
+
+/// One listing per agent — the storefront card + install disclosure.
+model AgentListing {
+  id          String   @id @default(uuid()) @db.Uuid
+  agentId     String   @unique @map("agent_id") @db.Uuid
+  developerId String   @map("developer_id") @db.Uuid
+  category    MarketplaceCategory
+  tagline     String   @db.VarChar(160)
+  description String
+  /// Short glyph shown on cards ('🧭', 'NW', …) — no asset pipeline yet.
+  icon        String?  @db.VarChar(16)
+  /// Disclosures shown before install.
+  capabilities       String[]
+  dataAccess         String[]  @map("data_access")
+  requestedScopes    String[]  @map("requested_scopes")
+  preset             String?   @db.VarChar(40)
+  backgroundActivity String?   @map("background_activity") @db.VarChar(500)
+  externalDeps       String[]  @map("external_deps")
+  version   String   @db.VarChar(20)
+  changelog String?
+  status    MarketplaceListingStatus @default(DRAFT)
+  reviewNote  String?   @map("review_note") @db.VarChar(500)
+  reviewedAt  DateTime? @map("reviewed_at") @db.Timestamptz
+  reviewedById String?  @map("reviewed_by_id") @db.Uuid
+  /// Reserved for future paid agents + revenue share — FREE only today.
+  priceModel      MarketplacePriceModel @default(FREE) @map("price_model")
+  priceCents      Int?                  @map("price_cents")
+  revenueShareBps Int?                  @map("revenue_share_bps")
+  installCount Int   @default(0) @map("install_count")
+  ratingAvg    Float @default(0) @map("rating_avg")
+  ratingCount  Int   @default(0) @map("rating_count")
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz
+  suspendedAt   DateTime? @map("suspended_at") @db.Timestamptz
+  suspendReason String?   @map("suspend_reason") @db.VarChar(500)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  agent      ConnectAgent          @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  developer  AgentDeveloperProfile @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  reviewedBy User?                 @relation("listing_reviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  versions   AgentListingVersion[]
+  reviews    AgentListingReview[]
+  installs   ConnectConnection[]
+
+  @@index([status, category])
+  @@index([developerId])
+  @@index([ratingAvg(sort: Desc)])
+  @@index([installCount(sort: Desc)])
+  @@map("agent_listings")
+}
+
+/// Published-version history — a snapshot per release.
+model AgentListingVersion {
+  id             String   @id @default(uuid()) @db.Uuid
+  listingId      String   @map("listing_id") @db.Uuid
+  version        String   @db.VarChar(20)
+  changelog      String?
+  requestedScopes String[] @map("requested_scopes")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  listing AgentListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, version])
+  @@map("agent_listing_versions")
+}
+
+/// One rating per installer per listing — reviewers must have connected.
+model AgentListingReview {
+  id             String    @id @default(uuid()) @db.Uuid
+  listingId      String    @map("listing_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  rating         Int       @db.SmallInt
+  body           String?   @db.VarChar(2000)
+  developerReply String?   @map("developer_reply") @db.VarChar(1000)
+  repliedAt      DateTime? @map("replied_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  listing AgentListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  user    User         @relation("listing_reviews", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, userId])
+  @@index([listingId, createdAt(sort: Desc)])
+  @@map("agent_listing_reviews")
 }
 
 /* ------------------------------------------------------------------ */
@@ -4426,6 +4561,7 @@ model ConnectAgent {
   preparedConfirmations IntelConfirmation[]
   webhooks            ConnectWebhook[]
   usageCounters       ConnectUsageCounter[]
+  marketplaceListing  AgentListing?
 
   @@index([developerId])
   @@index([status])
@@ -4478,6 +4614,9 @@ model ConnectConnection {
   collabTasksReceived     ConnectCollabTask[]         @relation("collab_task_to")
   collabMessagesSent      ConnectCollabMessage[]      @relation("collab_msg_from")
   collabMessagesReceived  ConnectCollabMessage[]      @relation("collab_msg_to")
+  /// Marketplace attribution — which listing this grant came through (null = direct connect).
+  installedListingId String?       @map("installed_listing_id") @db.Uuid
+  installedListing   AgentListing? @relation(fields: [installedListingId], references: [id], onDelete: SetNull)
 
   @@map("connect_connections")
 }

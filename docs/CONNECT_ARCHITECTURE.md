@@ -1175,3 +1175,94 @@ preferred route, not an inferred profile.
   summary. Worker `collab.delegate` → `SCOPE_DENIED`;
   coordinator `collab.respond` on the worker's task → `SCOPE_DENIED`;
   event trail shows all nine actions attributed to the right agent.
+
+## CONNECT-19 — Agent Marketplace
+
+An ecosystem where developers publish agents and users discover,
+inspect, authorize, and install them. **Install = connect** — a
+marketplace agent enters through `ConnectionsService.establish`,
+the same OAuth-grade pipeline as a manually-connected agent, under
+exactly the scopes the listing declared. No side channels: every
+installed agent executes through the normal CONNECT action
+infrastructure with its own connection, scopes, and approval floors.
+
+### Schema (`20270301000000_agent_marketplace`)
+
+- `agent_developer_profiles` — one per user: `displayName`, `bio`,
+  `website`, `verified` (staff-set), `suspendedAt`.
+- `agent_listings` — per `ConnectAgent`: category enum (six specced
+  categories), `tagline`/`description`/`icon`, disclosure fields
+  (`capabilities`, `dataAccess`, `requestedScopes`, `preset`,
+  `backgroundActivity`, `externalDeps`), lifecycle `status`
+  (DRAFT → IN_REVIEW → PUBLISHED, plus REJECTED/SUSPENDED),
+  `reviewNote`/`suspendReason`, aggregates `installCount`/
+  `ratingAvg`/`ratingCount`, and reserved `priceModel`/`priceCents`/
+  `revenueShareBps` (FREE only until marketplace is stable — paid
+  agents + revenue share designed for, not shipped).
+- `agent_listing_versions` — version history per listing with
+  changelog + the scopes that version requested.
+- `agent_listing_reviews` — one review per (listing, user); only
+  installers may review; developer can post one reply.
+- `connect_connections.installedListingId` — stamps which listing
+  an install came from, for analytics + removal.
+
+### Lifecycle
+
+- Developer creates a listing for an agent they own → DRAFT →
+  `submit` → IN_REVIEW → staff `review(approve)` → PUBLISHED;
+  reject sends it back to DRAFT with a note. Publishing a new
+  version on a PUBLISHED listing re-enters review (scope changes
+  can't slip past staff).
+- **Suspension cascades**: staff `suspend` sets the listing
+  SUSPENDED **and** the underlying `ConnectAgent` SUSPENDED — the
+  listing vanishes from directory/detail/install for strangers and
+  every credential minted against the agent stops executing
+  (verified live: fresh token → `Invalid or expired agent
+  credential`). `reinstate` restores both.
+
+### Security / disclosure
+
+`GET /v1/marketplace/agents/:id` returns the full pre-install
+disclosure: developer identity (+ verified flag), `requestedScopes`
+resolved to human descriptions + risk tiers via `CONNECT_SCOPES`,
+`dataAccess`, `capabilities`, `backgroundActivity`, `externalDeps`,
+and version history. Non-published listings 404 for strangers;
+owner + staff can always see them.
+
+### Surface
+
+- Public: `GET /v1/marketplace/categories`, `GET /agents`
+  (search/category/sort), `GET /agents/:id`, `GET /agents/:id/reviews`,
+  `GET /developers/:id`.
+- User: `POST /agents/:id/install`, `GET /installed`,
+  `POST /agents/:id/reviews`, `DELETE /reviews/:id`.
+- Developer: `PUT|GET /developer/profile`, `POST /developer/listings`,
+  `PATCH /developer/listings/:id`, `POST .../submit`,
+  `POST .../versions`, `POST .../unpublish`,
+  `GET .../analytics` (installs, active installs, executions/failure
+  rate over 30d, ratings), `POST /reviews/:id/reply`.
+- Staff (`STAFF_READ`/`TRUST_SAFETY` roles): `GET /staff/queue`,
+  `POST /staff/listings/:id/review|suspend|reinstate`,
+  `POST /staff/developers/:id/verify`.
+
+### Frontends
+
+- Web `/marketplace` — directory w/ category filter + search + sort;
+  `/marketplace/[id]` — detail with the disclosure panel, install,
+  reviews; `/marketplace/developers/[id]` — developer profile +
+  their agents; `/marketplace/manage` — developer console (profile,
+  listings, drafts, submit, analytics).
+- Admin `/marketplace` — staff review queue: pending listings with
+  declared scopes/disclosure, approve/reject, suspend, developer
+  verification.
+
+### Verified live
+
+Profile "Lekki Labs" → listing Geo Search Agent v1.0.0 → DRAFT →
+IN_REVIEW → PUBLISHED; stranger install minted a real connection
+scoped to the listing's declarations; review + developer reply +
+rating aggregates; analytics; suspend killed the directory entry,
+detail, install, AND token execution; reinstate restored all.
+Bug found: `detail` spread a select-shape into `include`
+(`PrismaClientValidationError`) — fixed to `select`, spec mock
+updated to honor both.

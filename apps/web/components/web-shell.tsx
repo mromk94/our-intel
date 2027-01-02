@@ -89,6 +89,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/ai', label: 'Intel AI', icon: <ISpark /> },
     { href: '/connect', label: 'Connect AI', icon: <IShare /> },
     { href: '/connect/collaborations', label: 'Agent teams', icon: <IPeople /> },
+    { href: '/marketplace', label: 'Marketplace', icon: <IGlobe /> },
     { href: '/developers', label: 'Build', icon: <IBolt /> },
     { href: '/pro', label: 'Intel Pro', icon: <IPro /> },
     { href: '/notifications', label: 'Notifications', icon: <IBell /> },
