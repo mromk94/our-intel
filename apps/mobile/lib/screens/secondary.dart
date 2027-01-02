@@ -1128,22 +1128,76 @@ class MessagesScreen extends StatelessWidget {
 }
 
 /// Collections — saved reports (personal + followed-area collections).
-class CollectionsScreen extends StatelessWidget {
+class CollectionsScreen extends StatefulWidget {
   const CollectionsScreen({super.key});
+
+  @override
+  State<CollectionsScreen> createState() => _CollectionsScreenState();
+}
+
+class _CollectionsScreenState extends State<CollectionsScreen> {
+  List<_CollectionRow>? _rows;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = await AuthState.instance.call('GET', '/v1/collections?limit=50');
+    if (!mounted) return;
+    if (!r.ok) {
+      setState(() => _error = 'Could not load collections.');
+      return;
+    }
+    final items = (r.data as Map?)?['items'] as List? ?? const [];
+    setState(() => _rows = [
+      for (final j in items)
+        _CollectionRow(
+          name: j['name'] as String? ?? 'Untitled',
+          count: ((j['_count'] as Map?)?['items'] as num?)?.toInt() ?? 0,
+          kind: j['kind'] as String? ?? 'CUSTOM',
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
     return ScreenScaffold(
       title: 'Collections',
-      child: ListView(
-        padding: const EdgeInsets.all(AppSpacing.s5),
-        children: const [
-          _CollectionTile(name: 'Saved reports', count: 3, icon: Icons.bookmark_outline),
-          _CollectionTile(name: 'Lagos election watch', count: 12, icon: Icons.folder_outlined),
-        ],
-      ),
+      child: _error != null
+          ? EmptyView(icon: Icons.error_outline, title: _error!,
+              body: 'Check your connection and try again.')
+          : _rows == null
+              ? const Center(child: Padding(
+                  padding: EdgeInsets.all(AppSpacing.s9),
+                  child: CircularProgressIndicator()))
+              : _rows!.isEmpty
+                  ? const EmptyView(
+                      icon: Icons.bookmark_outline,
+                      title: 'No collections yet',
+                      body: 'Save reports from the feed to start a collection.')
+                  : ListView(
+                      padding: const EdgeInsets.all(AppSpacing.s5),
+                      children: [
+                        for (final c in _rows!)
+                          _CollectionTile(name: c.name, count: c.count,
+                              icon: c.kind == 'WATCH'
+                                  ? Icons.folder_outlined
+                                  : Icons.bookmark_outline),
+                      ],
+                    ),
     );
   }
+}
+
+class _CollectionRow {
+  const _CollectionRow({required this.name, required this.count, required this.kind});
+  final String name;
+  final int count;
+  final String kind;
 }
 
 class _CollectionTile extends StatelessWidget {
