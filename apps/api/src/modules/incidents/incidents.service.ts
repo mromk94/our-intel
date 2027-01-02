@@ -59,11 +59,25 @@ export class IncidentsService {
     const year = new Date().getUTCFullYear();
     const [{ n }] = await this.prisma.$queryRaw<[{ n: bigint }]>`
       SELECT count(*)::bigint AS n FROM incidents WHERE public_ref LIKE ${`INC-${year}-%`}`;
-    return this.prisma.incident.create({
-      data: {
-        publicRef: `INC-${year}-${String(Number(n) + 1).padStart(4, '0')}`,
-        ...dto,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const incident = await tx.incident.create({
+        data: {
+          publicRef: `INC-${year}-${String(Number(n) + 1).padStart(4, '0')}`,
+          ...dto,
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INCIDENT', aggregateId: incident.id,
+          eventType: 'incident.created',
+          payload: {
+            publicRef: incident.publicRef, title: incident.title,
+            countryId: incident.countryId, adminAreaId: incident.adminAreaId,
+            categoryId: incident.categoryId,
+          },
+        },
+      });
+      return incident;
     });
   }
 

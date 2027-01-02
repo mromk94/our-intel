@@ -149,6 +149,7 @@ function makePrisma() {
       create: async ({ data }: any) => { audits.push(data); return data; },
       _rows: audits,
     },
+    outboxEvent: { create: async ({ data }: any) => data },
     $transaction: async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma)),
     _users: users,
   };

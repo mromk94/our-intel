@@ -165,6 +165,18 @@ export class ConnectAgentsService {
     await this.audit(user.id, 'connect.connection.resumed', connectionId, {
       agentId: conn.agentId, resultingStatus: updated.status,
     });
+    if (updated.status === 'ACTIVE') {
+      await this.prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+          eventType: 'connect.agent.connected',
+          payload: {
+            userId: user.id, agentId: conn.agentId, agentClientId: conn.agent.clientId,
+            agentName: conn.agent.name, provider: conn.agent.provider, via: 'resumed',
+          },
+        },
+      });
+    }
     return updated;
   }
 

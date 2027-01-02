@@ -129,6 +129,17 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
   }
 
   private readonly handlers: Record<string, Handler>;
+  /**
+   * Cross-cutting subscribers (CONNECT webhooks) that need EVERY event —
+   * listener failures retry the outbox row like handler failures.
+   */
+  private readonly listeners: Handler[] = [];
+
+  /** Subscribe to every outbox event after its handler — idempotent
+   *  listeners only (fan-outs must dedupe on event id). */
+  addListener(fn: Handler) {
+    this.listeners.push(fn);
+  }
 
   onModuleInit() {
     // Deliver pending deliveries + process outbox on every tick.
@@ -162,6 +173,9 @@ export class OutboxRelayService implements OnModuleInit, OnModuleDestroy {
   private async process(evt: OutboxEvent) {
     try {
       await this.handlers[evt.eventType]?.(evt);
+      for (const listener of this.listeners) {
+        await listener(evt);
+      }
       await this.prisma.outboxEvent.update({
         where: { id: evt.id },
         data: { processedAt: new Date(), lastError: null },

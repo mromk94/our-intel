@@ -20,7 +20,9 @@ import { GovernanceModule } from '../governance/governance.module';
     OutboxRelayService,
     { provide: PUSH_PROVIDER, useClass: LogPushProvider },
   ],
-  exports: [NotificationDispatchService, NotificationsService],
+  // OutboxRelayService exported so CONNECT webhooks can subscribe to the
+  // event stream (addListener) — the relay remains the single poller.
+  exports: [NotificationDispatchService, NotificationsService, OutboxRelayService],
 })
 export class NotificationsModule implements OnModuleInit {
   constructor(

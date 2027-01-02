@@ -148,6 +148,19 @@ export class ConnectionsService {
         where: { connectionId: conn.id, revokedAt: null },
         data: { revokedAt: now },
       });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'CONNECT_CONNECTION', aggregateId: conn.id,
+          eventType: 'connect.agent.connected',
+          payload: {
+            userId: user.id, agentId: agent.id, agentClientId: agent.clientId,
+            agentName: agent.name, provider: agent.provider,
+            scopes, permissionProfile: conn.permissionProfile,
+            expiresAt: expiresAt?.toISOString() ?? null,
+            via: existing ? 'reconnected' : 'connected',
+          },
+        },
+      });
       return conn;
     });
 
@@ -243,6 +256,18 @@ export class ConnectionsService {
       previous: previous.map((p) => ({ key: p.permissionKey, enabled: p.enabled, approvalRequired: p.approvalRequired })),
       next: canonical,
     });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+        eventType: 'connect.agent.permission_changed',
+        payload: {
+          userId: user.id, agentId: conn.agentId,
+          previous: previous.filter((p) => p.enabled).map((p) => p.permissionKey),
+          next: updated.authorizedScopes,
+          via: 'permissions',
+        },
+      },
+    });
     return updated;
   }
 
@@ -288,6 +313,16 @@ export class ConnectionsService {
     await this.audit(user.id, 'connect.permissions.preset_applied', connectionId, {
       preset: presetKey, grantedScopes: wanted,
     });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+        eventType: 'connect.agent.permission_changed',
+        payload: {
+          userId: user.id, agentId: conn.agentId,
+          next: updated.authorizedScopes, preset: presetKey, via: 'preset',
+        },
+      },
+    });
     return updated;
   }
 
@@ -310,6 +345,13 @@ export class ConnectionsService {
       });
       await this.audit(user.id, 'connect.permissions.revalidated', connectionId, {
         previous, next,
+      });
+      await this.prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+          eventType: 'connect.agent.permission_changed',
+          payload: { userId: user.id, agentId: conn.agentId, previous, next, via: 'revalidated' },
+        },
       });
     }
     return { drifted, authorizedScopes: next };
@@ -355,6 +397,16 @@ export class ConnectionsService {
     await this.audit(user.id, 'connect.connection.revoked', connectionId, {
       agentId: conn.agentId, previousStatus: conn.status,
     });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+        eventType: 'connect.agent.disconnected',
+        payload: {
+          userId: user.id, agentId: conn.agentId, agentClientId: conn.agent.clientId,
+          agentName: conn.agent.name, provider: conn.agent.provider, via: 'revoked',
+        },
+      },
+    });
     return updated;
   }
 
@@ -371,6 +423,16 @@ export class ConnectionsService {
     });
     await this.audit(user.id, 'connect.connection.suspended', connectionId, {
       agentId: conn.agentId, agentClientId: conn.agent.clientId,
+    });
+    await this.prisma.outboxEvent.create({
+      data: {
+        aggregateType: 'CONNECT_CONNECTION', aggregateId: connectionId,
+        eventType: 'connect.agent.disconnected',
+        payload: {
+          userId: user.id, agentId: conn.agentId, agentClientId: conn.agent.clientId,
+          agentName: conn.agent.name, provider: conn.agent.provider, via: 'suspended',
+        },
+      },
     });
     return updated;
   }
@@ -389,6 +451,13 @@ export class ConnectionsService {
       await this.credentials.revokeFamily(conn.id);
       await this.audit(user.id, 'connect.connection.revoked', conn.id, {
         agentId: conn.agentId, previousStatus: conn.status, bulk: true,
+      });
+      await this.prisma.outboxEvent.create({
+        data: {
+          aggregateType: 'CONNECT_CONNECTION', aggregateId: conn.id,
+          eventType: 'connect.agent.disconnected',
+          payload: { userId: user.id, agentId: conn.agentId, via: 'revoked', bulk: true },
+        },
       });
     }
     if (conns.length > 1) {

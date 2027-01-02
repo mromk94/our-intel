@@ -87,6 +87,7 @@ describe('RoutinesService', () => {
       geoFollow: { findMany: jest.fn(async () => []), findUnique: jest.fn(async () => null) },
       intelReport: { findUnique: jest.fn(async () => null) },
       $queryRaw: jest.fn(async () => []),
+      outboxEvent: { create: jest.fn(async ({ data }: any) => data) },
       $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
     };
     return prisma;

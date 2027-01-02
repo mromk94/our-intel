@@ -71,6 +71,40 @@ interface RoutineRun {
   notified?: number | null; error?: string | null;
   startedAt: string; finishedAt?: string | null;
 }
+interface Webhook {
+  id: string; endpointUrl: string; events: string[];
+  filters?: {
+    countryIds?: string[]; adminAreaIds?: string[]; localityIds?: string[];
+    landmarkIds?: string[]; categoryKeys?: string[]; q?: string;
+  } | null;
+  precise: boolean; status: string;
+  consecutiveFailures: number;
+  lastSuccessAt?: string | null; lastFailureAt?: string | null;
+  createdAt: string;
+  agent?: { clientId: string; name: string; provider: string } | null;
+}
+interface WebhookDelivery {
+  id: string; eventId: string; eventType: string; status: string;
+  attempts: number; responseStatus?: number | null; error?: string | null;
+  nextAttemptAt: string; deliveredAt?: string | null; createdAt: string;
+}
+const WEBHOOK_EVENT_GROUPS: { label: string; events: string[] }[] = [
+  { label: 'Reports', events: ['report.created', 'report.updated', 'report.status_changed', 'report.verified', 'report.resolved', 'report.needs_corroboration'] },
+  { label: 'Incidents', events: ['incident.created', 'incident.updated', 'incident.resolved'] },
+  { label: 'Location', events: ['location.alert', 'location.incident_detected'] },
+  { label: 'This agent', events: ['agent.connected', 'agent.disconnected', 'agent.permission_changed', 'agent.authorization_expiring', 'agent.task_completed', 'agent.task_failed'] },
+];
+const WH_TONE: Record<string, string> = {
+  ACTIVE: 'var(--oi-success, #3fb96c)',
+  DISABLED: 'var(--oi-text-tertiary)',
+  AUTO_DISABLED: 'var(--oi-danger, #e05252)',
+};
+const DELIVERY_TONE: Record<string, string> = {
+  DELIVERED: 'var(--oi-success, #3fb96c)',
+  QUEUED: 'var(--oi-warn, #d9a441)',
+  RETRYING: 'var(--oi-warn, #d9a441)',
+  FAILED: 'var(--oi-danger, #e05252)',
+};
 
 const fdate = (s?: string | null) =>
   s ? new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'never';
@@ -182,6 +216,18 @@ export default function ConnectPage() {
   const [reCooldown, setReCooldown] = useState('120');
   const [histFor, setHistFor] = useState<string | null>(null);
   const [history, setHistory] = useState<RoutineRun[]>([]);
+  const [webhooks, setWebhooks] = useState<Webhook[]>([]);
+  const [whConn, setWhConn] = useState('');
+  const [whUrl, setWhUrl] = useState('');
+  const [whEvents, setWhEvents] = useState<Set<string>>(new Set());
+  const [whAreaIds, setWhAreaIds] = useState('');
+  const [whCats, setWhCats] = useState('');
+  const [whQ, setWhQ] = useState('');
+  const [whPrecise, setWhPrecise] = useState(false);
+  const [whFormOpen, setWhFormOpen] = useState(false);
+  const [whSecret, setWhSecret] = useState<{ webhookId: string; value: string } | null>(null);
+  const [deliveriesFor, setDeliveriesFor] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
   const [loading, setLoading] = useState(true);
 
   // connect flow state
@@ -214,6 +260,7 @@ export default function ConnectPage() {
       safe(api.get<TimelineItem[]>('/v1/connect/activity/timeline?limit=60'), setTimeline),
       safe(api.get<SecurityEvent[]>('/v1/connect/security-events?limit=50'), setSecEvents),
       safe(api.get<Routine[]>('/v1/connect/routines'), setRoutines),
+      safe(api.get<Webhook[]>('/v1/connect/webhooks'), setWebhooks),
     ]);
     setLoading(false);
   }, []);
@@ -340,6 +387,57 @@ export default function ConnectPage() {
     const r = await api.get<RoutineRun[]>(`/v1/connect/routines/${id}/history`);
     if (r.ok && r.data) setHistory(r.data);
     else toast(r.error ?? 'Could not load history');
+  };
+
+  const registerWebhook = async () => {
+    if (!whConn || !whUrl.trim() || whEvents.size === 0) return;
+    const areaIds = whAreaIds.split(',').map((x) => x.trim()).filter(Boolean);
+    const cats = whCats.split(',').map((x) => x.trim()).filter(Boolean);
+    const needsGeo = [...whEvents].some((e) => e.startsWith('location.'));
+    const filters = (areaIds.length || cats.length || whQ.trim())
+      ? { localityIds: areaIds, ...(cats.length ? { categoryKeys: cats } : {}), ...(whQ.trim() ? { q: whQ.trim() } : {}) }
+      : undefined;
+    if (needsGeo && !areaIds.length) { toast('Location events need at least one area id'); return; }
+    const r = await api.post<Webhook & { signingSecret?: string }>(
+      `/v1/connect/connections/${whConn}/webhooks`, {
+        endpointUrl: whUrl.trim(), events: [...whEvents],
+        ...(filters ? { filters } : {}), precise: whPrecise,
+      });
+    if (r.ok && r.data) {
+      toast('Webhook registered');
+      if (r.data.signingSecret) setWhSecret({ webhookId: r.data.id, value: r.data.signingSecret });
+      setWhFormOpen(false); setWhUrl(''); setWhEvents(new Set());
+      setWhAreaIds(''); setWhCats(''); setWhQ(''); setWhPrecise(false);
+      void load();
+    } else toast(r.error ?? 'Registration failed');
+  };
+
+  const toggleWebhook = async (wh: Webhook) => {
+    const r = await api.patch(`/v1/connect/webhooks/${wh.id}`, {
+      status: wh.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
+    });
+    if (r.ok) { toast(wh.status === 'ACTIVE' ? 'Webhook paused' : 'Webhook resumed'); void load(); }
+    else toast(r.error ?? 'Update failed');
+  };
+
+  const delWebhook = async (id: string) => {
+    const r = await api.del(`/v1/connect/webhooks/${id}`);
+    if (r.ok) { toast('Webhook deleted'); if (deliveriesFor === id) { setDeliveriesFor(null); setDeliveries([]); } void load(); }
+    else toast(r.error ?? 'Delete failed');
+  };
+
+  const testWebhook = async (id: string) => {
+    const r = await api.post(`/v1/connect/webhooks/${id}/test`);
+    if (r.ok) toast('Test delivery queued — check Deliveries in ~15s');
+    else toast(r.error ?? 'Test failed');
+  };
+
+  const toggleDeliveries = async (id: string) => {
+    if (deliveriesFor === id) { setDeliveriesFor(null); setDeliveries([]); return; }
+    setDeliveriesFor(id); setDeliveries([]);
+    const r = await api.get<{ deliveries: WebhookDelivery[] }>(`/v1/connect/webhooks/${id}/deliveries`);
+    if (r.ok && r.data) setDeliveries(r.data.deliveries);
+    else toast(r.error ?? 'Could not load deliveries');
   };
 
   const scopeByKey = (key: string) => scopes.find((s) => s.key === key);
@@ -678,6 +776,163 @@ export default function ConnectPage() {
               {r.status !== 'CANCELLED' ? (
                 <Button size="sm" variant="secondary" onClick={() => void delRoutine(r.id)}>Delete</Button>
               ) : null}
+            </div>
+          </article>
+        ))}
+      </section>
+
+      {/* Webhook subscriptions */}
+      <section className="oi-card oi-conn__section">
+        <div className="oi-conn__head">
+          <h2>Webhooks</h2>
+          <Button size="sm" variant="secondary" onClick={() => setWhFormOpen(!whFormOpen)}>
+            {whFormOpen ? 'Close' : 'New webhook'}
+          </Button>
+        </div>
+        <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
+          Push endpoints your agents subscribe to — platform events arrive signed
+          (X-OI-Signature) instead of the agent polling. Payloads carry public
+          fields only; coordinates need the precise-location grant.
+        </p>
+        {whSecret ? (
+          <div className="oi-conn__edit" style={{ marginBottom: 12 }}>
+            <p className="oi-caption" style={{ margin: 0, color: 'var(--oi-warn, #d9a441)' }}>
+              Signing secret — shown once. Store it now; receivers verify
+              {' '}<code>t,v1</code> = HMAC-SHA256(secret, "timestamp.body").
+            </p>
+            <code className="oi-conn__payload" style={{ display: 'block', marginTop: 6, userSelect: 'all' }}>
+              {whSecret.value}
+            </code>
+            <Button size="sm" variant="secondary" style={{ marginTop: 8 }} onClick={() => setWhSecret(null)}>Stored it</Button>
+          </div>
+        ) : null}
+        {whFormOpen ? (
+          <div className="oi-conn__edit" style={{ marginBottom: 12 }}>
+            <label className="oi-conn__scope">
+              <span style={{ minWidth: 110 }}>Connection</span>
+              <select className="oi-select" value={whConn} onChange={(e) => setWhConn(e.target.value)}>
+                <option value="">Choose an agent…</option>
+                {connections.filter((c) => c.status === 'ACTIVE').map((c) => (
+                  <option key={c.id} value={c.id}>{c.agent.name} ({c.agent.clientId})</option>
+                ))}
+              </select>
+            </label>
+            <label className="oi-conn__scope">
+              <span style={{ minWidth: 110 }}>Endpoint URL</span>
+              <input className="oi-input" value={whUrl} maxLength={2048}
+                placeholder="https://your-agent.example/events"
+                onChange={(e) => setWhUrl(e.target.value)} />
+            </label>
+            {WEBHOOK_EVENT_GROUPS.map((g) => (
+              <div key={g.label} className="oi-conn__scope" style={{ alignItems: 'flex-start' }}>
+                <span style={{ minWidth: 110 }}>{g.label}</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {g.events.map((ev) => (
+                    <label key={ev} className="oi-caption" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                      <input type="checkbox" checked={whEvents.has(ev)}
+                        onChange={(e) => {
+                          const next = new Set(whEvents);
+                          if (e.target.checked) next.add(ev); else next.delete(ev);
+                          setWhEvents(next);
+                        }} />
+                      {ev}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <label className="oi-conn__scope">
+              <span style={{ minWidth: 110 }}>Area filter</span>
+              <input className="oi-input" value={whAreaIds}
+                placeholder="optional — locality/area ids, comma-separated (required for location.*)"
+                onChange={(e) => setWhAreaIds(e.target.value)} />
+            </label>
+            <label className="oi-conn__scope">
+              <span style={{ minWidth: 110 }}>Topics</span>
+              <input className="oi-input" value={whCats}
+                placeholder="optional — category keys, comma-separated"
+                onChange={(e) => setWhCats(e.target.value)} />
+            </label>
+            <label className="oi-conn__scope">
+              <span style={{ minWidth: 110 }}>Keyword</span>
+              <input className="oi-input" value={whQ} maxLength={100}
+                placeholder="optional — match report titles"
+                onChange={(e) => setWhQ(e.target.value)} />
+            </label>
+            <label className="oi-caption" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+              <input type="checkbox" checked={whPrecise} onChange={(e) => setWhPrecise(e.target.checked)} />
+              Include coordinates (requires the connection's precise-location grant)
+            </label>
+            <div className="oi-conn__row">
+              <Button size="sm" onClick={() => void registerWebhook()}
+                disabled={!whConn || !whUrl.trim() || whEvents.size === 0}>Register</Button>
+              <Button size="sm" variant="secondary" onClick={() => setWhFormOpen(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : null}
+        {!loading && webhooks.length === 0 && !whFormOpen ? (
+          <EmptyState
+            title="No webhooks"
+            body="When an agent registers a push endpoint, it appears here with its delivery history."
+          />
+        ) : null}
+        {webhooks.map((wh) => (
+          <article key={wh.id} className="oi-conn__conn">
+            <div className="oi-conn__conn-main">
+              <div className="oi-conn__row" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  <strong style={{ wordBreak: 'break-all' }}>{wh.endpointUrl}</strong>
+                  <span className="oi-caption oi-text-tertiary">
+                    {' '}· {wh.agent?.name ?? 'agent'} · {fago(wh.createdAt)}
+                  </span>
+                </div>
+                <span className="oi-badge" style={{ color: WH_TONE[wh.status] ?? 'inherit', borderColor: 'currentColor' }}>
+                  {wh.status === 'AUTO_DISABLED' ? 'auto-disabled' : wh.status.toLowerCase()}
+                </span>
+              </div>
+              <div className="oi-conn__meta">
+                <span>{wh.events.length} event{wh.events.length === 1 ? '' : 's'}</span>
+                {wh.filters ? <span>filtered</span> : null}
+                {wh.precise ? <span>precise coords</span> : null}
+                {wh.lastSuccessAt ? <span>last ok {fago(wh.lastSuccessAt)}</span> : null}
+                {wh.consecutiveFailures > 0 ? (
+                  <span style={{ color: 'var(--oi-danger, #e05252)' }}>
+                    {wh.consecutiveFailures} consecutive failure{wh.consecutiveFailures === 1 ? '' : 's'}
+                  </span>
+                ) : null}
+              </div>
+              <div className="oi-conn__meta">
+                {wh.events.map((ev) => <code key={ev} className="oi-caption">{ev}</code>)}
+              </div>
+              {deliveriesFor === wh.id ? (
+                <div className="oi-conn__edit">
+                  {deliveries.length === 0 ? (
+                    <p className="oi-caption oi-text-secondary" style={{ margin: 0 }}>No deliveries yet.</p>
+                  ) : deliveries.map((d) => (
+                    <div key={d.id} className="oi-conn__act">
+                      <span className="oi-conn__act-dot" style={{ background: DELIVERY_TONE[d.status] ?? 'var(--oi-text-tertiary)' }} />
+                      <span className="oi-conn__act-what">
+                        <code>{d.eventType}</code> — {d.status.toLowerCase()}
+                        {d.responseStatus ? ` · HTTP ${d.responseStatus}` : ''}
+                        {d.attempts > 1 ? ` · attempt ${d.attempts}` : ''}
+                        {d.error ? ` · ${d.error}` : ''}
+                        {d.status === 'RETRYING' ? ` · retry ${fago(d.nextAttemptAt) === 'just now' ? 'now' : `in ${fago(d.nextAttemptAt).replace(' ago', '')}`}` : ''}
+                      </span>
+                      <span className="oi-caption oi-text-tertiary">{fago(d.createdAt)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <div className="oi-conn__actions">
+              <Button size="sm" variant="secondary" onClick={() => void toggleWebhook(wh)}>
+                {wh.status === 'ACTIVE' ? 'Pause' : 'Resume'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void testWebhook(wh.id)}>Test</Button>
+              <Button size="sm" variant="secondary" onClick={() => void toggleDeliveries(wh.id)}>
+                {deliveriesFor === wh.id ? 'Hide deliveries' : 'Deliveries'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void delWebhook(wh.id)}>Delete</Button>
             </div>
           </article>
         ))}

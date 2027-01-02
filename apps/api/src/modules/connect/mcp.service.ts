@@ -105,7 +105,16 @@ export class ConnectMcpService {
           'approval-gated. Routines only ever READ and notify — they can ' +
           'never publish or confirm anything. Manage them with ' +
           'list_routines / update_routine (pause|resume|edit) / ' +
-          'delete_routine / get_routine_history.',
+          'delete_routine / get_routine_history.\n\n' +
+          'WEBHOOKS — when polling is wasteful (watch for status changes, ' +
+          'wait for corroboration, mirror activity to an external store): ' +
+          'register_webhook creates a push subscription (approval-gated; ' +
+          'store the returned signing secret — it is shown ONCE and ' +
+          'verifies X-OI-Signature as t,v1 = HMAC-SHA256("t.body")). ' +
+          'location.* events REQUIRE a geographic filter; payloads carry ' +
+          'public fields only — coordinates only when the grant holds ' +
+          'locations:precise AND precise:true. Inspect health with ' +
+          'webhook_deliveries; a webhook failing persistently auto-disables.',
       },
     );
     for (const def of MCP_TOOLS) {

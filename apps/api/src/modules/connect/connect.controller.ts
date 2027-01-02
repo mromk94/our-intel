@@ -11,6 +11,7 @@ import { CredentialsService } from './credentials.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { RoutinesService, type Recurrence, type RoutineNotify } from './routines.service';
+import { WebhooksService, type WebhookFilters } from './webhooks.service';
 import { ConnectOAuthService } from './oauth.service';
 import {
   AgentStatusDto, ApplyPresetDto, ApprovalDecisionDto, AuthorizeDecideDto,
@@ -34,6 +35,7 @@ export class ConnectController {
     private readonly approvals: ConnectApprovalsService,
     private readonly tasks: ConnectTasksService,
     private readonly routines: RoutinesService,
+    private readonly webhooks: WebhooksService,
     private readonly oauth: ConnectOAuthService,
   ) {}
 
@@ -340,5 +342,55 @@ export class ConnectController {
   @ApiOperation({ summary: 'Execution history for a routine — last 50 runs' })
   routineHistory(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
     return this.routines.history(user.id, id);
+  }
+
+  // ---- webhook subscriptions (CONNECT-12) -------------------------------
+  // Agents register endpoints under the webhooks:manage grant; these
+  // endpoints are the owner's visibility + kill-switch.
+
+  @Get('webhooks')
+  @ApiOperation({ summary: 'Every webhook subscription across the user\'s agents' })
+  myWebhooks(@CurrentUser() user: User) {
+    return this.webhooks.listMine(user.id);
+  }
+
+  @Post('connections/:id/webhooks')
+  @ApiOperation({ summary: 'Register a webhook on a connection — the signing secret is returned once' })
+  registerWebhook(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { endpointUrl: string; events: string[]; filters?: WebhookFilters; precise?: boolean },
+  ) {
+    return this.webhooks.registerForUser(user, id, body);
+  }
+
+  @Patch('webhooks/:id')
+  updateWebhook(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { endpointUrl?: string; events?: string[]; filters?: WebhookFilters; precise?: boolean; status?: string },
+  ) {
+    return this.webhooks.updateForUser(user, id, body);
+  }
+
+  @Delete('webhooks/:id')
+  deleteWebhook(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.webhooks.removeForUser(user, id);
+  }
+
+  @Get('webhooks/:id/deliveries')
+  @ApiOperation({ summary: 'Delivery history — status, attempts, response codes, errors' })
+  webhookDeliveries(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.webhooks.historyForUser(user, id, limit ? parseInt(limit, 10) : undefined);
+  }
+
+  @Post('webhooks/:id/test')
+  @ApiOperation({ summary: 'Queue a signed test delivery to the endpoint' })
+  testWebhook(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.webhooks.testForUser(user, id);
   }
 }

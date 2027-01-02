@@ -90,6 +90,15 @@ export const configuration = () => {
     /** Findings older than this are labelled OUTDATED, not threats. */
     staleHours: parseInt(process.env.ROUTING_STALE_HOURS ?? '96', 10),
   },
+  webhooks: {
+    /** Master key deriving per-webhook signing secrets — receivers verify
+     *  HMAC with the secret shown once at registration; plaintext is
+     *  recomputed, never stored. Falls back to the refresh secret in dev. */
+    signingSecret: process.env.CONNECT_WEBHOOK_SECRET ?? process.env.JWT_REFRESH_SECRET ?? 'dev_webhook_secret',
+    timeoutMs: parseInt(process.env.WEBHOOK_TIMEOUT_MS ?? '10000', 10),
+    /** Connections with expiring auth warn this many days ahead. */
+    expiryWarnDays: parseInt(process.env.WEBHOOK_EXPIRY_WARN_DAYS ?? '7', 10),
+  },
   governance: {
     /**
      * Community-governance master switch — the entire /governance surface

@@ -72,6 +72,7 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'reports:create':       def('EXECUTE', 'RESTRICTED', 'Prepare and submit reports under the user\'s name — always approved per call'),
   'reports:update':       def('EXECUTE', 'RESTRICTED', 'Submit updates to existing reports — always approved per call'),
   'webhooks:manage':      def('WRITE', 'RESTRICTED', 'Manage webhook subscriptions — outbound data delivery, always approved'),
+  'webhooks:read':        def('READ', 'AUTO', 'Inspect webhook subscriptions and delivery history'),
 };
 
 /**

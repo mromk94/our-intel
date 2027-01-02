@@ -80,7 +80,7 @@ export class VerificationService {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(reportId), deletedAt: null },
       select: {
-        id: true, verificationStatus: true, authorId: true,
+        id: true, publicRef: true, verificationStatus: true, authorId: true,
         countryId: true, adminAreaId: true, localityId: true,
         corroborationRequestedAt: true,
       },
@@ -323,10 +323,20 @@ export class VerificationService {
     if (report.corroborationRequestedAt) {
       return { requested: true, already: true, corroborationRequestedAt: report.corroborationRequestedAt };
     }
-    const updated = await this.prisma.intelReport.update({
-      where: { id: report.id },
-      data: { corroborationRequestedAt: new Date() },
-      select: { id: true, corroborationRequestedAt: true },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.intelReport.update({
+        where: { id: report.id },
+        data: { corroborationRequestedAt: new Date() },
+        select: { id: true, corroborationRequestedAt: true },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INTEL_REPORT', aggregateId: report.id,
+          eventType: 'intel.report.corroboration_requested',
+          payload: { publicRef: report.publicRef, requestedBy: userId },
+        },
+      });
+      return row;
     });
     return { requested: true, already: false, corroborationRequestedAt: updated.corroborationRequestedAt };
   }

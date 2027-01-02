@@ -299,6 +299,19 @@ export class RoutinesService {
             ...(notified > 0 ? { cooldownUntil: new Date(now.getTime() + cooldownMin * 60_000) } : {}),
           },
         }),
+        ...(!recurring ? [
+          this.prisma.outboxEvent.create({
+            data: {
+              aggregateType: 'CONNECT_TASK', aggregateId: task.id,
+              eventType: 'connect.agent.task_completed',
+              payload: {
+                connectionId: task.connectionId, userId: task.userId, agentId: task.agentId,
+                taskType: task.taskType, routineKind: task.routineKind, name: task.name,
+                summary: outcome.summary, findings: outcome.findings, notified,
+              },
+            },
+          }),
+        ] : []),
       ]);
       return 'ran';
     } catch (e) {
@@ -316,6 +329,19 @@ export class RoutinesService {
             ? { status: 'FAILED', lastError: msg }
             : { status: 'QUEUED', lastError: msg, scheduledAt: new Date(now.getTime() + backoffMin * 60_000) },
         }),
+        ...(dead ? [
+          this.prisma.outboxEvent.create({
+            data: {
+              aggregateType: 'CONNECT_TASK', aggregateId: task.id,
+              eventType: 'connect.agent.task_failed',
+              payload: {
+                connectionId: task.connectionId, userId: task.userId, agentId: task.agentId,
+                taskType: task.taskType, routineKind: task.routineKind, name: task.name,
+                error: msg, attempts: task.attempts + 1,
+              },
+            },
+          }),
+        ] : []),
       ]);
       if (dead) {
         await this.dispatch.notify({

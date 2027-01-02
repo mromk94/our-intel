@@ -814,3 +814,58 @@ plus a security block, all on `/connect`.
   restores; approval rows show RESTRICTED tier for reporting.submit;
   revoke-all killed 6 connections + credentials, reconnect revived the
   same rows.
+
+## CONNECT-12 — Webhooks + event subscriptions (shipped)
+
+Authorized agents receive signed OUR INTEL events over HTTP instead of
+polling. Rides the existing outbox relay — no new queue.
+
+- **Schema** — `connect_webhooks` (endpoint_url, secret_hash, events[],
+  filters jsonb, precise, status, consecutive_failures, last_*_at) +
+  `connect_webhook_deliveries` (event_id, payload, status
+  QUEUED/RETRYING/DELIVERED/DEAD, attempts, next_attempt_at,
+  response_status, error). `connect_connections.expires_warned_at` for
+  the authorization-expiring sweep. Scopes: `webhooks:manage`
+  (RESTRICTED — register/update/delete/test always pend approval),
+  `webhooks:read` (AUTO — list/deliveries).
+- **Fan-out** — `OutboxRelayService` gained a listener hook; each
+  processed outbox event fans to `WebhooksService.fanOut` before typed
+  handlers. fanOut maps platform event names to webhook types
+  (`intel.report.created`→`report.created`, `connect.connection.*`→
+  `agent.*`, `connect.task.*`→`agent.task_*`), applies geo/topic
+  filters, dedupes on (event_id, webhook_id), strips precise coords
+  unless `precise:true` AND the connection holds `locations:precise`,
+  and drops payloads for diplomatic-restricted countries per-user.
+  Emit gaps closed so every spec'd type has a source: correct/update →
+  report.updated, requestCorroboration → report.needs_corroboration,
+  incidents.create → incident.created, connection lifecycle →
+  agent.connected/disconnected/permission_changed, routine terminal
+  states → agent.task_completed/failed.
+- **Delivery worker** — polls QUEUED/RETRYING rows past their slot,
+  SSRF-aware signed POST: scheme allowlist + literal-IP block at
+  registration, per-request DNS lookup pinning (custom `lookup`
+  returning the resolved address only) so DNS-rebind can't smuggle a
+  private target; dev loopback (`localhost`/127.0.0.1) allowed only
+  for loopback endpoints. Signature `X-OI-Signature: t=<ts>,v1=<hmac>`
+  over `timestamp.body` with per-webhook derived secret
+  (`CONNECT_WEBHOOK_SECRET` master, plaintext shown once at
+  registration, only sha256 stored) + `X-OI-Event`/`X-OI-Delivery`
+  headers. Exponential backoff; DEAD after max attempts;
+  consecutive-failure threshold auto-disables the webhook + notifies
+  the owner. `agent.authorization_expiring` sweep fires once per
+  connection off `expires_warned_at`.
+- **Surfaces** — 6 actions (webhooks.register/list/update/delete/
+  deliveries/test) under a new DEVELOPER category; 7 agent REST
+  endpoints under `/v1/connect/agent/webhooks*`; user management
+  endpoints on `connect.controller`; 6 MCP tools (56 total);
+  `/connect` page Webhooks section (register, event picker, geo/topic
+  filters, deliveries viewer, test, delete).
+- **Verified live** — register → PENDING_APPROVAL → approve →
+  SUCCEEDED, secret returned once; real `report.needs_corroboration`
+  event → queued → worker POST → receiver captured body + headers,
+  HMAC verified receiver-side; retry ladder exercised (IPv6 miss →
+  attempt 2 DELIVERED, consecutive_failures reset); precise coords
+  shipped under the precise+scope gate, omitted for area-only reports;
+  dead endpoint → RETRYING + error + backoff + failure counter;
+  webhooks.test → signed webhook.test hit; APPROVAL_MISMATCH on
+  tampered replay; tools/list = 56.

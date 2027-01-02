@@ -142,6 +142,7 @@ function makePrisma() {
     geoFollow: { findMany: async () => [], _rows: [] },
     areaFollow: { findMany: async () => [], _rows: [] },
     auditLog: { create: async ({ data }: any) => { audits.push(data); return data; }, _rows: audits },
+    outboxEvent: { create: async ({ data }: any) => data },
     $transaction: async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma)),
     _users: users,
     _permissions: permissions,
@@ -186,6 +187,14 @@ function makeStack(scopes: string[]) {
     categories: stub<any>({ listActive: [{ id: 'cat-1', key: 'infra', label: 'Infrastructure' }] }),
     routes: stub<any>({ analyze: { findings: [] }, listSaved: { items: [] }, save: { id: 'rt-1' }, remove: { removed: true } }),
     routines: stub<any>({ create: { id: 'rtn-1' }, listForAgent: [], pause: { id: 'rtn-1' }, resume: { id: 'rtn-1' }, update: { id: 'rtn-1' }, remove: { removed: true }, history: [] }),
+    webhooks: stub<any>({
+      registerForAgent: { id: 'wh-1', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' },
+      listForAgent: [{ id: 'wh-1', events: ['report.created'], status: 'ACTIVE' }],
+      updateForAgent: { id: 'wh-1', status: 'DISABLED' },
+      removeForAgent: { deleted: true },
+      historyForAgent: { webhook: { id: 'wh-1' }, deliveries: [] },
+      testForAgent: { queued: true, deliveryId: 'd-1' },
+    }),
     config: { get: () => ({ baseUrl: 'https://app.example' }) },
   };
   const limiter = { assertWithin: jest.fn().mockResolvedValue(undefined) };
@@ -193,7 +202,8 @@ function makeStack(scopes: string[]) {
     prisma, limiter as never, connections, approvals,
     deps.search, deps.intel, deps.map, deps.interactions, deps.social,
     deps.incidents, deps.collections, deps.evidence, deps.verification,
-    deps.notifications, deps.categories, tasks, deps.routes, deps.routines, deps.config as never,
+    deps.notifications, deps.categories, tasks, deps.routes, deps.routines,
+    deps.webhooks, deps.config as never,
   );
   const mcp = new ConnectMcpService(actions, connections);
   prisma._users.set(USER.id, USER);

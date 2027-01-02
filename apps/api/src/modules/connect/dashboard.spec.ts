@@ -61,6 +61,7 @@ describe('agent dashboard — connections service', () => {
           .sort((x, y) => y.createdAt - x.createdAt)
           .slice(0, 200)),
       },
+      outboxEvent: { create: jest.fn(async ({ data }: any) => data) },
       connectApproval: {
         findUnique: jest.fn(async ({ where }: any) => approvals.find((a) => a.id === where.id) ?? null),
         findMany: jest.fn(async ({ where }: any) => approvals

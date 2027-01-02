@@ -455,6 +455,73 @@ export const MCP_TOOLS: McpToolDef[] = [
     inputSchema: { taskId: s(), ...EXEC },
   }),
 
+  /* ------------------------------ WEBHOOKS (developer) ------------------------------ */
+  tool({
+    name: 'register_webhook', action: 'webhooks.register',
+    description:
+      'Register a push endpoint for platform events — replaces polling. ' +
+      'Deliveries are HMAC-signed (X-OI-Signature t,v1) and retried with backoff. ' +
+      'HTTPS endpoints only; location.* subscriptions need a geographic filter; ' +
+      'precise:true payloads need the locations:precise grant. Approval-gated — the signing secret returns ONCE.',
+    inputSchema: {
+      endpointUrl: s(2048).describe('HTTPS POST endpoint receiving deliveries'),
+      events: z.array(s(60)).describe(
+        'Subscriptions: report.created|updated|status_changed|verified|resolved|needs_corroboration, ' +
+        'incident.created|updated|resolved, location.alert|incident_detected, ' +
+        'agent.connected|disconnected|permission_changed|authorization_expiring|task_completed|task_failed'),
+      filters: opt(z.object({
+        countryIds: opt(z.array(s(40)).max(50)),
+        adminAreaIds: opt(z.array(s(40)).max(50)),
+        localityIds: opt(z.array(s(40)).max(50)),
+        landmarkIds: opt(z.array(s(40)).max(50)),
+        categoryKeys: opt(z.array(s(60)).max(50)),
+        q: opt(s(100).describe('Keyword filter on title/excerpt')),
+      }).describe('Geo/topic filter — location.* events REQUIRE at least one geo key')),
+      precise: opt(z.boolean().describe('Include report coordinates — requires locations:precise grant')),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'list_webhooks', action: 'webhooks.list',
+    description: 'List this connection\'s webhook subscriptions — status, events, filters, failure count.',
+    inputSchema: { ...EXEC },
+  }),
+  tool({
+    name: 'update_webhook', action: 'webhooks.update',
+    description: 'Update a webhook — events, filters, endpoint, precise flag, or status ACTIVE/DISABLED. Approval-gated.',
+    inputSchema: {
+      webhookId: s(),
+      endpointUrl: opt(s(2048)),
+      events: opt(z.array(s(60))),
+      filters: opt(z.object({
+        countryIds: opt(z.array(s(40)).max(50)),
+        adminAreaIds: opt(z.array(s(40)).max(50)),
+        localityIds: opt(z.array(s(40)).max(50)),
+        landmarkIds: opt(z.array(s(40)).max(50)),
+        categoryKeys: opt(z.array(s(60)).max(50)),
+        q: opt(s(100)),
+      })),
+      precise: opt(z.boolean()),
+      status: opt(z.enum(['ACTIVE', 'DISABLED'])),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'delete_webhook', action: 'webhooks.delete',
+    description: 'Remove a webhook subscription and its delivery history. Approval-gated.',
+    inputSchema: { webhookId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'webhook_deliveries', action: 'webhooks.deliveries',
+    description: 'Delivery history for a webhook — status (QUEUED/DELIVERED/RETRYING/FAILED), attempts, response codes, errors, next retry.',
+    inputSchema: { webhookId: s(), limit: opt(z.number().int().min(1).max(200)), ...EXEC },
+  }),
+  tool({
+    name: 'test_webhook', action: 'webhooks.test',
+    description: 'Queue a signed test delivery — proves endpoint reachability + signature handling. Approval-gated.',
+    inputSchema: { webhookId: s(), ...EXEC },
+  }),
+
   /* ------------------------------ ACCOUNT (native) ------------------------------ */
   tool({
     name: 'get_connection_status', action: null,

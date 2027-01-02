@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UseGuards,
+  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/auth/public.decorator';
@@ -7,6 +7,7 @@ import { CredentialsService, AgentContext } from './credentials.service';
 import { ConnectionsService } from './connections.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
+import { WebhooksService, WebhookFilters } from './webhooks.service';
 import { AgentTokenGuard, Agent, RequireAgentScope } from './agent-token.guard';
 import { ConnectActionsService } from './actions.service';
 import { ApprovalRequestDto, CreateTaskDto, ExecuteActionDto, RefreshCredentialDto } from './connect.dto';
@@ -27,6 +28,7 @@ export class ConnectAgentController {
     private readonly approvals: ConnectApprovalsService,
     private readonly tasks: ConnectTasksService,
     private readonly actions: ConnectActionsService,
+    private readonly webhooks: WebhooksService,
   ) {}
 
   @Get('me')
@@ -105,6 +107,52 @@ export class ConnectAgentController {
   @ApiOperation({ summary: 'Retrieve a stored execution (this connection only)' })
   getExecution(@Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.actions.getExecution(ctx, id);
+  }
+
+  /* --------------------- Webhook subscriptions --------------------- */
+
+  @Get('webhooks')
+  @RequireAgentScope('webhooks:read')
+  listWebhooks(@Agent() ctx: AgentContext) {
+    return this.webhooks.listForAgent(ctx);
+  }
+
+  @Post('webhooks')
+  @RequireAgentScope('webhooks:manage')
+  @ApiOperation({ summary: 'Register a push endpoint — the signing secret is returned once' })
+  registerWebhook(@Agent() ctx: AgentContext, @Body() dto: {
+    endpointUrl: string; events: string[]; filters?: WebhookFilters; precise?: boolean;
+  }) {
+    return this.webhooks.registerForAgent(ctx, dto);
+  }
+
+  @Patch('webhooks/:id')
+  @RequireAgentScope('webhooks:manage')
+  updateWebhook(@Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: {
+    endpointUrl?: string; events?: string[]; filters?: WebhookFilters; precise?: boolean; status?: string;
+  }) {
+    return this.webhooks.updateForAgent(ctx, id, dto);
+  }
+
+  @Delete('webhooks/:id')
+  @RequireAgentScope('webhooks:manage')
+  deleteWebhook(@Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.webhooks.removeForAgent(ctx, id);
+  }
+
+  @Get('webhooks/:id/deliveries')
+  @RequireAgentScope('webhooks:read')
+  webhookDeliveries(
+    @Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.webhooks.historyForAgent(ctx, id, limit ? parseInt(limit, 10) : undefined);
+  }
+
+  @Post('webhooks/:id/test')
+  @RequireAgentScope('webhooks:manage')
+  testWebhook(@Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.webhooks.testForAgent(ctx, id);
   }
 }
 

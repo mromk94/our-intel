@@ -195,6 +195,7 @@ function makePrisma() {
       create: async ({ data }: any) => { audits.push(data); return data; },
       _rows: audits,
     },
+    outboxEvent: { create: async ({ data }: any) => data },
     $transaction: async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma)),
     _users: users,
     _agents: agents,
@@ -290,6 +291,14 @@ const makeDeps = () => ({
     remove: jest.fn().mockResolvedValue({ removed: true }),
     history: jest.fn().mockResolvedValue([]),
   },
+  webhooks: {
+    registerForAgent: jest.fn().mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' }),
+    listForAgent: jest.fn().mockResolvedValue([{ id: '77777777-7777-4777-8777-777777777777', events: ['report.created'], status: 'ACTIVE' }]),
+    updateForAgent: jest.fn().mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', status: 'DISABLED' }),
+    removeForAgent: jest.fn().mockResolvedValue({ deleted: true }),
+    historyForAgent: jest.fn().mockResolvedValue({ webhook: { id: '77777777-7777-4777-8777-777777777777' }, deliveries: [] }),
+    testForAgent: jest.fn().mockResolvedValue({ queued: true, deliveryId: 'd-1' }),
+  },
 });
 
 function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
@@ -307,7 +316,7 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
     deps.notifications as never, deps.categories as never, tasks,
-    deps.routes as never, deps.routines as never,
+    deps.routes as never, deps.routines as never, deps.webhooks as never,
     { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);

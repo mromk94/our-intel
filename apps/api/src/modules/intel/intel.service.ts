@@ -400,6 +400,13 @@ export class IntelService {
         // Multiple corrections on one report are distinct qualifying actions.
         idempotencyKey: contributionKey('CORRECTION_ACCEPTED', 'intel_report', report.id, crypto.randomUUID()),
       });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INTEL_REPORT', aggregateId: report.id,
+          eventType: 'intel.report.updated',
+          payload: { publicRef: report.publicRef, correction: true, reason: reason ?? 'Author correction', by: user.id },
+        },
+      });
     });
     return this.findOne(report.id, user);
   }
@@ -551,6 +558,13 @@ export class IntelService {
         countryId: existing.countryId, adminAreaId: existing.adminAreaId,
         localityId: existing.localityId,
         idempotencyKey: contributionKey('CORRECTION_ACCEPTED', 'intel_report', existing.id, crypto.randomUUID()),
+      });
+      await tx.outboxEvent.create({
+        data: {
+          aggregateType: 'INTEL_REPORT', aggregateId: existing.id,
+          eventType: 'intel.report.updated',
+          payload: { publicRef: existing.publicRef, fields: Object.keys(diff), by: user.id },
+        },
       });
     });
     return this.findOne(existing.id, user);

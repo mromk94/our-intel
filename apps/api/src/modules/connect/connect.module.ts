@@ -23,6 +23,8 @@ import { ConnectActionsService } from './actions.service';
 import { ConnectMcpService } from './mcp.service';
 import { RoutinesService } from './routines.service';
 import { RoutineScheduler } from './routines.scheduler';
+import { WebhooksService } from './webhooks.service';
+import { WebhooksWorker } from './webhooks.worker';
 import { AgentTokenGuard } from './agent-token.guard';
 import { ConnectController } from './connect.controller';
 import { ConnectOAuthController } from './oauth.controller';
@@ -56,6 +58,8 @@ import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.contro
     ConnectMcpService,
     RoutinesService,
     RoutineScheduler,
+    WebhooksService,
+    WebhooksWorker,
     AgentTokenGuard,
     RateLimiter,
   ],

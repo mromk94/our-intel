@@ -559,6 +559,7 @@ model User {
   agentAssessments        AgentAssessment[]
   independentSources      IndependentSource[]
   savedRoutes             SavedRoute[]
+  connectWebhooks         ConnectWebhook[]
 
   @@index([status])
   @@map("users")
@@ -4064,6 +4065,7 @@ model ConnectAgent {
   assessments         AgentAssessment[]
   independentSources  IndependentSource[]
   preparedConfirmations IntelConfirmation[]
+  webhooks            ConnectWebhook[]
 
   @@index([developerId])
   @@index([status])
@@ -4084,6 +4086,8 @@ model ConnectConnection {
   authorizedScopes String[]                 @map("authorized_scopes")
   connectedAt      DateTime?                @map("connected_at") @db.Timestamptz
   expiresAt        DateTime?                @map("expires_at") @db.Timestamptz
+  /// Marker — authorization_expiring fanned out to webhooks at this time.
+  expiryWarnedAt   DateTime?                @map("expiry_warned_at") @db.Timestamptz
   revokedAt        DateTime?                @map("revoked_at") @db.Timestamptz
   lastActivityAt   DateTime?                @map("last_activity_at") @db.Timestamptz
   createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz
@@ -4100,6 +4104,7 @@ model ConnectConnection {
   deviceCodes ConnectDeviceCode[]
   assessments AgentAssessment[]
   sources     IndependentSource[]
+  webhooks    ConnectWebhook[]
 
   @@unique([userId, agentId])
   @@index([agentId])
@@ -4235,6 +4240,74 @@ model ConnectTaskRun {
 
   @@index([taskId, startedAt])
   @@map("connect_task_runs")
+}
+
+/// A push endpoint an external agent registers to receive OUR INTEL
+/// events without polling. Plaintext secrets are never stored — the
+/// secret is returned once at registration; secret_hash verifies it.
+/// AUTO_DISABLED = the consecutive-failure circuit breaker tripped.
+model ConnectWebhook {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @map("user_id") @db.Uuid
+  agentId            String    @map("agent_id") @db.Uuid
+  connectionId       String    @map("connection_id") @db.Uuid
+  endpointUrl        String    @map("endpoint_url")
+  /// sha256 of the signing secret (oi_whsec_…) — shown once, never stored.
+  secretHash         String    @map("secret_hash") @db.Char(64)
+  /// External event names — report.created, incident.resolved, agent.*, …
+  events             String[]
+  /// Geo/topic filter — {countryIds?, adminAreaIds?, localityIds?,
+  /// landmarkIds?, categoryKeys?, q?}. Null = unfiltered.
+  filters            Json?     @db.JsonB
+  /// Include coordinates in payloads — requires locations:precise on grant.
+  precise            Boolean   @default(false)
+  /// ACTIVE | DISABLED | AUTO_DISABLED
+  status             String    @default("ACTIVE")
+  consecutiveFailures Int      @default(0) @map("consecutive_failures")
+  lastSuccessAt      DateTime? @map("last_success_at") @db.Timestamptz
+  lastFailureAt      DateTime? @map("last_failure_at") @db.Timestamptz
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection ConnectConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  deliveries ConnectWebhookDelivery[]
+
+  @@index([status])
+  @@index([userId])
+  @@index([connectionId])
+  @@map("connect_webhooks")
+}
+
+/// One queued delivery attempt row per (webhook, event). The unique
+/// (webhook_id, event_id, event_type) index makes fan-out idempotent —
+/// outbox retries never double-deliver. Rows are never silently dropped:
+/// terminal state is DELIVERED or FAILED with an error trail.
+model ConnectWebhookDelivery {
+  id             String    @id @default(uuid()) @db.Uuid
+  webhookId      String    @map("webhook_id") @db.Uuid
+  /// Outbox event id (or sweep id) — the idempotency key.
+  eventId        String    @map("event_id")
+  /// External event name actually sent.
+  eventType      String    @map("event_type")
+  /// The signed envelope as transmitted.
+  payload        Json      @db.JsonB
+  /// QUEUED | DELIVERED | RETRYING | FAILED
+  status         String    @default("QUEUED")
+  attempts       Int       @default(0)
+  responseStatus Int?      @map("response_status")
+  error          String?
+  nextAttemptAt  DateTime  @map("next_attempt_at") @db.Timestamptz
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  webhook ConnectWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@unique([webhookId, eventId, eventType])
+  @@index([status, nextAttemptAt])
+  @@index([webhookId, createdAt])
+  @@map("connect_webhook_deliveries")
 }
 
 /// A human-approval request raised by an agent for an APPROVAL-class

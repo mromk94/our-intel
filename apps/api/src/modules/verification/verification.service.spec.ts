@@ -497,11 +497,20 @@ describe('VerificationService — corroboration layers', () => {
   });
 
   it('requestCorroboration — flags UNVERIFIED reports, idempotent, refuses verified', async () => {
+    const tx = {
+      intelReport: { update: jest.fn(async () => ({ id: 'r1', corroborationRequestedAt: new Date() })) },
+      outboxEvent: { create: jest.fn(async ({ data }: any) => data) },
+    };
+    prisma.$transaction.mockImplementation((fn: (t: unknown) => unknown) => fn(tx));
     const out = await service.requestCorroboration('u1', 'r1');
     expect(out.requested).toBe(true);
     expect(out.already).toBe(false);
-    expect(prisma.intelReport.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(tx.intelReport.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ corroborationRequestedAt: expect.any(Date) }),
+    }));
+    // the request fans out — needs_corroboration lands on the event stream
+    expect(tx.outboxEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ eventType: 'intel.report.corroboration_requested' }),
     }));
 
     // already flagged → already:true, no second write

@@ -18,6 +18,7 @@ import type { CategoriesService } from '../categories/categories.service';
 import type { ConnectTasksService } from './tasks.service';
 import type { ConnectionsService } from './connections.service';
 import type { RoutinesService } from './routines.service';
+import type { WebhooksService } from './webhooks.service';
 import type { RoutesService } from '../routes/routes.service';
 import type { AgentContext } from './credentials.service';
 import type { ConfigService } from '@nestjs/config';
@@ -142,6 +143,21 @@ const notifyInput = (o: Rec): Rec | undefined => {
 /** Routine payload — freeform per kind; the service validates semantics. */
 const payloadInput = (o: Rec): Rec => obj(o.payload ?? {});
 
+/** Webhook geo/topic subscription filter — strict shape, service checks semantics. */
+const webhookFiltersInput = (o: Rec): Rec | undefined => {
+  const v = o.filters;
+  if (v === undefined || v === null) return undefined;
+  const e = obj(v);
+  return {
+    countryIds: strArr(e, 'countryIds', { maxItems: 50, maxLen: 40 }),
+    adminAreaIds: strArr(e, 'adminAreaIds', { maxItems: 50, maxLen: 40 }),
+    localityIds: strArr(e, 'localityIds', { maxItems: 50, maxLen: 40 }),
+    landmarkIds: strArr(e, 'landmarkIds', { maxItems: 50, maxLen: 40 }),
+    categoryKeys: strArr(e, 'categoryKeys', { maxItems: 50, maxLen: 60 }),
+    q: optStr(e, 'q', { max: 100 }),
+  };
+};
+
 /** Route-analysis endpoint — raw point, named place, or saved follow. */
 const optEndpoint = (o: Rec, k: string): Rec | undefined => {
   const v = o[k];
@@ -254,7 +270,7 @@ const evidenceInput = (o: Rec) => ({
 /* ------------------------------------------------------------------ */
 
 export type ActionCategory =
-  'INTELLIGENCE' | 'COMMUNITY' | 'REPORTING' | 'VERIFICATION' | 'PERSONAL';
+  'INTELLIGENCE' | 'COMMUNITY' | 'REPORTING' | 'VERIFICATION' | 'PERSONAL' | 'DEVELOPER';
 
 /** Services the executor injects into every handler — domain modules only. */
 export interface ActionDeps {
@@ -273,6 +289,7 @@ export interface ActionDeps {
   tasks: ConnectTasksService;
   routes: RoutesService;
   routines: RoutinesService;
+  webhooks: WebhooksService;
   /** Secondary-scope checks — e.g. locations:precise inside routes.analyze. */
   connections: ConnectionsService;
   config: ConfigService<AppConfig, true>;
@@ -1241,6 +1258,83 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     validate: (i) => ({ routeId: str(obj(i), 'routeId') }),
     run: async (d, ctx, i) => ({
       data: await d.routes.remove(ctx.user.id, i.routeId as string),
+    }),
+  }),
+
+  /* -------------------------------------------------------------- */
+  /* DEVELOPER — webhook subscriptions (CONNECT-12).                 */
+  /* Push endpoints for platform events — RESTRICTED-scope writes;   */
+  /* every register/update/delete rides an approval.                 */
+  /* -------------------------------------------------------------- */
+  'webhooks.register': act({
+    id: 'webhooks.register', category: 'DEVELOPER',
+    description: 'Register a push endpoint for platform events — HMAC-signed deliveries with retry. Approval-gated.',
+    scope: 'webhooks:manage', resourceType: 'connect_webhook',
+    validate: (i) => ({
+      endpointUrl: str(obj(i), 'endpointUrl', { max: 2048 }),
+      events: strArr(obj(i), 'events', { maxItems: 20, maxLen: 60 }),
+      filters: webhookFiltersInput(obj(i)),
+      precise: optBool(obj(i), 'precise'),
+    }),
+    run: async (d, ctx, i) => {
+      const wh = await d.webhooks.registerForAgent(ctx, i as never);
+      return { resourceId: wh.id, data: wh };
+    },
+  }),
+  'webhooks.list': act({
+    id: 'webhooks.list', category: 'DEVELOPER',
+    description: 'List this connection\'s webhook subscriptions.',
+    scope: 'webhooks:read', resourceType: 'connect_webhook',
+    validate: () => ({}),
+    run: async (d, ctx) => ({ data: await d.webhooks.listForAgent(ctx) }),
+  }),
+  'webhooks.update': act({
+    id: 'webhooks.update', category: 'DEVELOPER',
+    description: 'Update a webhook\'s events, filters, endpoint, precise flag, or pause/resume it. Approval-gated.',
+    scope: 'webhooks:manage', resourceType: 'connect_webhook',
+    validate: (i) => ({
+      webhookId: str(obj(i), 'webhookId'),
+      endpointUrl: optStr(obj(i), 'endpointUrl', { max: 2048 }),
+      events: strArr(obj(i), 'events', { maxItems: 20, maxLen: 60 }),
+      filters: webhookFiltersInput(obj(i)),
+      precise: optBool(obj(i), 'precise'),
+      status: optOneOf(obj(i), 'status', ['ACTIVE', 'DISABLED'] as const),
+    }),
+    run: async (d, ctx, i) => ({
+      resourceId: i.webhookId as string,
+      data: await d.webhooks.updateForAgent(ctx, i.webhookId as string, i as never),
+    }),
+  }),
+  'webhooks.delete': act({
+    id: 'webhooks.delete', category: 'DEVELOPER',
+    description: 'Remove a webhook subscription and its delivery history. Approval-gated.',
+    scope: 'webhooks:manage', resourceType: 'connect_webhook',
+    validate: (i) => ({ webhookId: str(obj(i), 'webhookId') }),
+    run: async (d, ctx, i) => ({
+      resourceId: i.webhookId as string,
+      data: await d.webhooks.removeForAgent(ctx, i.webhookId as string),
+    }),
+  }),
+  'webhooks.deliveries': act({
+    id: 'webhooks.deliveries', category: 'DEVELOPER',
+    description: 'Delivery history for a webhook — status, attempts, response codes, errors, retry schedule.',
+    scope: 'webhooks:read', resourceType: 'connect_webhook',
+    validate: (i) => ({
+      webhookId: str(obj(i), 'webhookId'),
+      limit: optNum(obj(i), 'limit', { min: 1, max: 200 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.webhooks.historyForAgent(ctx, i.webhookId as string, i.limit as number | undefined),
+    }),
+  }),
+  'webhooks.test': act({
+    id: 'webhooks.test', category: 'DEVELOPER',
+    description: 'Queue a signed test delivery — proves endpoint, signature and pipeline end-to-end. Approval-gated.',
+    scope: 'webhooks:manage', resourceType: 'connect_webhook',
+    validate: (i) => ({ webhookId: str(obj(i), 'webhookId') }),
+    run: async (d, ctx, i) => ({
+      resourceId: i.webhookId as string,
+      data: await d.webhooks.testForAgent(ctx, i.webhookId as string),
     }),
   }),
 } as const;
