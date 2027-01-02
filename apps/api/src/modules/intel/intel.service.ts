@@ -13,7 +13,7 @@ import { assertNotRestricted } from '../../common/restrictions';
 import { PrismaService } from '../../prisma/prisma.service';
 import { paginateById, type CursorQueryDto, type Paginated } from '../../common/pagination/cursor';
 import { DiplomaticService } from '../diplomatic/diplomatic.service';
-import { InteractionsService } from '../interactions/interactions.service';
+import { InteractionsService, type ActionProvenance, provenanceStamp } from '../interactions/interactions.service';
 import { VerificationService } from '../verification/verification.service';
 import type { CreateIntelDto, DraftIntelDto } from './intel.dto';
 
@@ -47,6 +47,11 @@ const REPORT_SELECT = {
     },
   },
   authorId: true,
+  /// Attribution — stamped server-side at write time (CONNECT-15).
+  authoredVia: true,
+  authorAgent: {
+    select: { id: true, clientId: true, name: true, provider: true, agentType: true },
+  },
   _count: { select: { confirmations: true, comments: true, updates: true } },
 } satisfies Prisma.IntelReportSelect;
 
@@ -72,6 +77,10 @@ export class IntelService {
     if (row.anonymousDisplay && row.authorId !== viewer?.id) {
       r.author = null;
       r.authorId = null;
+      // The filing agent resolves to the author — strip it too, or the
+      // agent id deanonymizes a report the user marked anonymous.
+      r.authorAgent = null;
+      r.authorAgentId = null;
     }
     delete r.anonymousDisplay;
     return row;
@@ -263,7 +272,7 @@ export class IntelService {
    */
   async publish(
     id: string, user: User,
-    provenance?: { agentId?: string; approved?: boolean },
+    provenance?: ActionProvenance,
   ) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
@@ -327,7 +336,8 @@ export class IntelService {
     // Provenance finalizes at publish — stamped from the trusted caller
     // context, never from request input.
     const finalVia = provenance?.agentId
-      ? provenance.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED'
+      ? provenance.scheduled ? 'AGENT_SCHEDULED'
+        : provenance.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED'
       : report.authoredVia === 'AI_ASSISTED' ? 'AI_PREPARED_HUMAN_APPROVED' : report.authoredVia;
 
     await this.prisma.$transaction(async (tx) => {
@@ -365,7 +375,7 @@ export class IntelService {
   }
 
   /** Author issues a correction — public lifecycle marker + revision note. */
-  async correct(id: string, user: User, reason?: string) {
+  async correct(id: string, user: User, reason?: string, provenance?: ActionProvenance) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -386,6 +396,7 @@ export class IntelService {
           reportId: report.id, editorId: user.id,
           diff: { lifecycle: { from: report.lifecycle, to: 'CORRECTED' } },
           reason: reason ?? 'Author correction',
+          ...provenanceStamp(provenance),
         },
       });
       await recordReputation(tx, {
@@ -415,7 +426,7 @@ export class IntelService {
   async revisions(id: string, viewer?: User) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
-      select: { id: true, authorId: true, lifecycle: true },
+      select: { id: true, authorId: true, lifecycle: true, anonymousDisplay: true },
     });
     if (!report) throw new NotFoundException('Report not found');
     if (report.lifecycle === 'DRAFT' && report.authorId !== viewer?.id) {
@@ -426,9 +437,17 @@ export class IntelService {
       orderBy: { createdAt: 'asc' },
       include: {
         editor: { select: { handle: true, profile: { select: { displayName: true } } } },
+        authorAgent: { select: { id: true, clientId: true, name: true, provider: true } },
       },
     });
-    return { items: rows };
+    // Anonymous reports — attribution must not deanonymize, via either
+    // the human editor or the filing agent.
+    const anonymized = report.anonymousDisplay && report.authorId !== viewer?.id;
+    return {
+      items: anonymized
+        ? rows.map((r) => ({ ...r, editor: null, authorAgent: null, editorId: null, authorAgentId: null }))
+        : rows,
+    };
   }
 
   private async nextPublicRef(): Promise<string> {
@@ -504,7 +523,7 @@ export class IntelService {
     return out;
   }
 
-  async update(id: string, user: User, dto: DraftIntelDto) {
+  async update(id: string, user: User, dto: DraftIntelDto, provenance?: ActionProvenance) {
     const existing = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -546,7 +565,7 @@ export class IntelService {
         },
       });
       await tx.intelRevision.create({
-        data: { reportId: existing.id, editorId: user.id, diff },
+        data: { reportId: existing.id, editorId: user.id, diff, ...provenanceStamp(provenance) },
       });
       await recordReputation(tx, {
         userId: user.id, kind: 'CORRECTION',

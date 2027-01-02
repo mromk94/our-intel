@@ -8,6 +8,7 @@ import {
   ContentReportReason,
   ReactionKind,
   TargetType,
+  type ReportProvenance,
   type User,
 } from '@prisma/client';
 import { idOrPublicRef } from '../../common/identifiers';
@@ -21,6 +22,32 @@ const AUTHOR_MINI = {
   id: true, handle: true,
   profile: { select: { displayName: true, avatarUrl: true, isVerified: true } },
 } as const;
+
+const AGENT_MINI = {
+  id: true, clientId: true, name: true, provider: true, agentType: true,
+} as const;
+
+/**
+ * CONNECT-15 — server-side provenance facts. Callers pass WHO the
+ * executor was (agent identity comes from the authenticated context,
+ * never request input); the category is derived here so an agent can
+ * never label its own output human-authored.
+ */
+export interface ActionProvenance {
+  agentId?: string;
+  approved?: boolean;
+  scheduled?: boolean;
+}
+
+export const provenanceStamp = (p?: ActionProvenance): {
+  authoredVia: ReportProvenance; authorAgentId: string | null;
+} => {
+  if (!p?.agentId) return { authoredVia: 'HUMAN', authorAgentId: null };
+  const authoredVia: ReportProvenance = p.scheduled
+    ? 'AGENT_SCHEDULED'
+    : p.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED';
+  return { authoredVia, authorAgentId: p.agentId };
+};
 
 @Injectable()
 export class InteractionsService {
@@ -70,16 +97,18 @@ export class InteractionsService {
       where: { reportId, parentId: null, status: 'VISIBLE', deletedAt: null },
       orderBy: { createdAt: 'desc' },
       select: {
-        id: true, body: true, createdAt: true, updatedAt: true,
+        id: true, body: true, createdAt: true, updatedAt: true, authoredVia: true,
         author: { select: AUTHOR_MINI },
+        authorAgent: { select: AGENT_MINI },
         _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
         replies: {
           where: { status: 'VISIBLE', deletedAt: null },
           orderBy: { createdAt: 'asc' },
           take: 2,
           select: {
-            id: true, body: true, createdAt: true,
+            id: true, body: true, createdAt: true, authoredVia: true,
             author: { select: AUTHOR_MINI },
+            authorAgent: { select: AGENT_MINI },
           },
         },
       },
@@ -148,8 +177,9 @@ export class InteractionsService {
       where: { parentId: commentId, status: 'VISIBLE', deletedAt: null },
       orderBy: { createdAt: 'asc' },
       select: {
-        id: true, body: true, createdAt: true, updatedAt: true,
+        id: true, body: true, createdAt: true, updatedAt: true, authoredVia: true,
         author: { select: AUTHOR_MINI },
+        authorAgent: { select: AGENT_MINI },
         _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
       },
     });
@@ -157,7 +187,7 @@ export class InteractionsService {
     return { items, meta: { nextCursor: page.nextCursor } };
   }
 
-  async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
+  async addComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }, provenance?: ActionProvenance) {
     const reportId = await this.reportUuid(idOrRef);
     await assertNotRestricted(this.prisma, user.id, 'COMMENT', await this.reportGeo(reportId));
     if (dto.parentId) {
@@ -168,10 +198,14 @@ export class InteractionsService {
       if (!parent) throw new BadRequestException('Parent comment not found on this report');
     }
     const comment = await this.prisma.comment.create({
-      data: { reportId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body },
+      data: {
+        reportId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body,
+        ...provenanceStamp(provenance),
+      },
       select: {
-        id: true, body: true, createdAt: true, parentId: true,
+        id: true, body: true, createdAt: true, parentId: true, authoredVia: true,
         author: { select: AUTHOR_MINI },
+        authorAgent: { select: AGENT_MINI },
       },
     });
     await this.prisma.outboxEvent.create({
@@ -194,16 +228,18 @@ export class InteractionsService {
       where: { incidentId, parentId: null, status: 'VISIBLE', deletedAt: null },
       orderBy: { createdAt: 'desc' },
       select: {
-        id: true, body: true, createdAt: true, updatedAt: true,
+        id: true, body: true, createdAt: true, updatedAt: true, authoredVia: true,
         author: { select: AUTHOR_MINI },
+        authorAgent: { select: AGENT_MINI },
         _count: { select: { replies: { where: { status: 'VISIBLE', deletedAt: null } } } },
         replies: {
           where: { status: 'VISIBLE', deletedAt: null },
           orderBy: { createdAt: 'asc' },
           take: 2,
           select: {
-            id: true, body: true, createdAt: true,
+            id: true, body: true, createdAt: true, authoredVia: true,
             author: { select: AUTHOR_MINI },
+            authorAgent: { select: AGENT_MINI },
           },
         },
       },
@@ -212,7 +248,7 @@ export class InteractionsService {
     return { items, meta: { nextCursor: page.nextCursor } };
   }
 
-  async addIncidentComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }) {
+  async addIncidentComment(idOrRef: string, user: User, dto: { body: string; parentId?: string }, provenance?: ActionProvenance) {
     const incidentId = await this.incidentUuid(idOrRef);
     await assertNotRestricted(this.prisma, user.id, 'COMMENT', await this.incidentGeo(incidentId));
     if (dto.parentId) {
@@ -223,10 +259,14 @@ export class InteractionsService {
       if (!parent) throw new BadRequestException('Parent comment not found in this room');
     }
     const comment = await this.prisma.comment.create({
-      data: { incidentId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body },
+      data: {
+        incidentId, parentId: dto.parentId ?? null, authorId: user.id, body: dto.body,
+        ...provenanceStamp(provenance),
+      },
       select: {
-        id: true, body: true, createdAt: true, parentId: true,
+        id: true, body: true, createdAt: true, parentId: true, authoredVia: true,
         author: { select: AUTHOR_MINI },
+        authorAgent: { select: AGENT_MINI },
       },
     });
     await this.prisma.outboxEvent.create({
@@ -263,7 +303,7 @@ export class InteractionsService {
 
   // ---- reactions -------------------------------------------------------------
 
-  async react(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User) {
+  async react(targetType: TargetType, targetIdOrRef: string, kind: ReactionKind, user: User, provenance?: ActionProvenance) {
     if (!Object.values(ReactionKind).includes(kind)) {
       throw new BadRequestException(`Unknown reaction kind '${kind}'`);
     }
@@ -278,7 +318,7 @@ export class InteractionsService {
       where: {
         userId_targetType_targetId_kind: { userId: user.id, targetType, targetId, kind },
       },
-      create: { userId: user.id, targetType, targetId, kind },
+      create: { userId: user.id, targetType, targetId, kind, ...provenanceStamp(provenance) },
       update: {},
     });
     if (targetType === 'REPORT') {
@@ -361,11 +401,11 @@ export class InteractionsService {
 
   // ---- bookmarks -----------------------------------------------------------------
 
-  async bookmark(idOrRef: string, user: User) {
+  async bookmark(idOrRef: string, user: User, provenance?: ActionProvenance) {
     const reportId = await this.reportUuid(idOrRef);
     await this.prisma.bookmark.upsert({
       where: { userId_reportId: { userId: user.id, reportId } },
-      create: { userId: user.id, reportId },
+      create: { userId: user.id, reportId, ...provenanceStamp(provenance) },
       update: {},
     });
     return { reportId, bookmarked: true };

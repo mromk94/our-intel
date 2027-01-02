@@ -16,6 +16,9 @@ export interface CommentData {
   /** Total replies server-side — may exceed loaded `replies.length`. */
   replyCount?: number;
   replies?: CommentData[];
+  /** Agent provenance chip, e.g. "AI-assisted · via Personal Assistant" —
+   *  rendered when the comment was authored through a connected agent. */
+  attribution?: { text: string; href?: string };
 }
 
 export interface CommentItemProps {
@@ -115,6 +118,11 @@ export function CommentItem({
           <span className="oi-comment__time">
             @{comment.author.handle} · {comment.relativeTime}
           </span>
+          {comment.attribution && (
+            comment.attribution.href
+              ? <a className="oi-comment__attr" href={comment.attribution.href}>{comment.attribution.text}</a>
+              : <span className="oi-comment__attr">{comment.attribution.text}</span>
+          )}
         </div>
         <p className="oi-comment__text">{comment.text}</p>
         <div className="oi-comment__actions">

@@ -66,6 +66,7 @@ interface ApiComment {
   author: { handle: string; profile?: { displayName?: string | null; avatarUrl?: string | null } | null };
   reactionCounts?: Record<string, number>; viewerReactions?: string[];
   replyCount?: number; _count?: { replies: number }; replies?: ApiComment[];
+  authoredVia?: string; authorAgent?: { id: string; name: string } | null;
 }
 
 const STATUS_META: Record<IncidentStatus, { label: string; cls: string; note: string }> = {
@@ -89,6 +90,23 @@ const relTime = (iso?: string | null) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
+const VIA_LABEL: Record<string, string> = {
+  AI_ASSISTED: 'AI-assisted',
+  AI_PREPARED_HUMAN_APPROVED: 'AI-assisted · human-approved',
+  AGENT_SUBMITTED: 'AI agent · delegated',
+  AGENT_SCHEDULED: 'AI agent · scheduled',
+};
+
+const attributionFor = (
+  via: string | undefined, agent: { id: string; name: string } | null | undefined,
+) => {
+  if (!via || via === 'HUMAN') return undefined;
+  const base = VIA_LABEL[via] ?? 'AI-assisted';
+  return agent
+    ? { text: `${base} · ${agent.name}`, href: `/connect/agents/${agent.id}` }
+    : { text: base };
+};
+
 const toCommentData = (c: ApiComment): CommentData => ({
   id: c.id,
   author: {
@@ -102,6 +120,7 @@ const toCommentData = (c: ApiComment): CommentData => ({
   viewerReactions: c.viewerReactions,
   replyCount: c.replyCount ?? c._count?.replies,
   replies: c.replies?.map(toCommentData),
+  attribution: attributionFor(c.authoredVia, c.authorAgent),
 });
 
 const SECTIONS = [

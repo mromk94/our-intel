@@ -122,7 +122,7 @@ export class ConnectActionsService {
     });
   }
 
-  async execute(ctx: AgentContext, body: ExecuteActionInput) {
+  async execute(ctx: AgentContext, body: ExecuteActionInput, opts?: { scheduled?: boolean }) {
     const action = CONNECT_ACTIONS[body.action];
     if (!action) {
       throw new BadRequestException({
@@ -188,6 +188,7 @@ export class ConnectActionsService {
       result = await action.run(this.deps(), ctx, input, {
         approved: approval?.status === 'APPROVED',
         approvalId: approval?.id,
+        scheduled: opts?.scheduled,
       });
     } catch (err) {
       await this.connections.recordActivity({

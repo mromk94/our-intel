@@ -321,7 +321,8 @@ describe('mcp — execution through the central engine', () => {
       reportId: 'r1', body: 'ok', approvalId: sc(pending).approval.id,
     });
     expect(sc(done).executionStatus).toBe('SUCCEEDED');
-    expect(stack.deps.interactions.addComment).toHaveBeenCalledWith('r1', USER, { body: 'ok' });
+    expect(stack.deps.interactions.addComment).toHaveBeenCalledWith('r1', USER, { body: 'ok' },
+      expect.objectContaining({ agentId: 'agent-1', approved: true }));
   });
 
   it('idempotencyKey through MCP replays the stored execution', async () => {

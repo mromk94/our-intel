@@ -448,7 +448,7 @@ describe('action engine — catalog + enforcement', () => {
 describe('action engine — approval gate', () => {
   it('approval-floored action → PENDING_APPROVAL, approval row bound to payload', async () => {
     const stack = makeStack([]);
-    const { ctx } = await makeCtx(stack, ['comments:create']);
+    const { ctx, agent } = await makeCtx(stack, ['comments:create']);
     const res: any = await stack.actions.execute(ctx, {
       action: 'community.comment', input: { reportId: 'r1', body: 'on scene' },
     });
@@ -472,7 +472,8 @@ describe('action engine — approval gate', () => {
       approvalId: pending.approval.id,
     });
     expect(done.executionStatus).toBe('SUCCEEDED');
-    expect(stack.deps.interactions.addComment).toHaveBeenCalledWith('r1', USER, { body: 'ok' });
+    expect(stack.deps.interactions.addComment).toHaveBeenCalledWith('r1', USER, { body: 'ok' },
+      expect.objectContaining({ agentId: 'agent-1', approved: true }));
     // single-use — second execution with the same approval refuses
     await expect(stack.actions.execute(ctx, {
       action: 'community.comment', input: { reportId: 'r1', body: 'ok' },
@@ -544,7 +545,8 @@ describe('action engine — category coverage', () => {
     const stack = makeStack([]);
     const { ctx } = await makeCtx(stack, ['reactions:create', 'bookmarks:create', 'locations:follow', 'accounts:follow']);
     await stack.actions.execute(ctx, { action: 'community.like', input: { reportId: 'r1' } });
-    expect(stack.deps.interactions.react).toHaveBeenCalledWith('REPORT', 'r1', 'UPVOTE', USER);
+    expect(stack.deps.interactions.react).toHaveBeenCalledWith('REPORT', 'r1', 'UPVOTE', USER,
+      expect.objectContaining({ agentId: 'agent-1' }));
     await stack.actions.execute(ctx, { action: 'community.follow_location', input: { targetType: 'LOCALITY', targetId: 'loc-1' } });
     expect(stack.deps.social.followGeo).toHaveBeenCalledWith('u1', 'LOCALITY', 'loc-1');
     await stack.actions.execute(ctx, { action: 'community.follow_account', input: { userId: 'u2' } });

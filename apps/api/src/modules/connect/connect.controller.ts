@@ -63,6 +63,15 @@ export class ConnectController {
     return this.agents.get(id);
   }
 
+  @Get('agents/:id/identity')
+  @ApiOperation({
+    summary: 'Public agent identity',
+    description: 'Attribution-facing identity card for an agent — shown where content carries agent provenance. Public-safe fields only; no credentials, no user data.',
+  })
+  agentIdentity(@Param('id', ParseUUIDPipe) id: string) {
+    return this.agents.identity(id);
+  }
+
   @Patch('agents/:id')
   updateAgent(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAgentDto) {
     return this.agents.update(user, id, dto);

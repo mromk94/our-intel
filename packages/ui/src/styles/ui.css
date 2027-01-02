@@ -355,6 +355,13 @@
 .oi-comment__head { display: flex; align-items: baseline; gap: 8px; }
 .oi-comment__author { font-size: 13px; font-weight: 600; }
 .oi-comment__time { font-size: 12px; color: var(--oi-text-tertiary); }
+.oi-comment__attr {
+  font-size: 11px; color: var(--oi-accent-secondary, var(--oi-text-tertiary));
+  border: 1px solid currentColor; border-radius: 999px; padding: 0 7px;
+  line-height: 16px; display: inline-flex; align-items: center; gap: 4px;
+  text-decoration: none; white-space: nowrap;
+}
+a.oi-comment__attr:hover { color: var(--oi-accent-primary); }
 .oi-comment__text { font-size: 14px; line-height: 1.5; margin: 4px 0 6px; }
 .oi-comment__actions { display: flex; gap: 14px; font-size: 12px; color: var(--oi-text-secondary); flex-wrap: wrap; }
 .oi-comment__action { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }

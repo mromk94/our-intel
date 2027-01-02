@@ -299,6 +299,9 @@ export interface ActionDeps {
 export interface ActionMeta {
   approved: boolean;
   approvalId?: string;
+  /** Set when a scheduler (routine/task worker) triggered the action —
+   *  stamps AGENT_SCHEDULED provenance rather than AGENT_SUBMITTED. */
+  scheduled?: boolean;
 }
 
 export interface ActionResult {
@@ -476,9 +479,10 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       reportId: str(obj(i), 'reportId'),
       kind: optOneOf(obj(i), 'kind', REACTIONS) ?? 'UPVOTE',
     }),
-    run: async (d, ctx, i) => ({
+    run: async (d, ctx, i, meta) => ({
       data: await d.interactions.react(
-        'REPORT', i.reportId as string, i.kind as ReactionKind, ctx.user),
+        'REPORT', i.reportId as string, i.kind as ReactionKind, ctx.user,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
     }),
   }),
   'community.unlike': act({
@@ -499,7 +503,10 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     description: 'Bookmark a report for the user.',
     scope: 'bookmarks:create', resourceType: 'intel_report',
     validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
-    run: async (d, ctx, i) => ({ data: await d.interactions.bookmark(i.reportId as string, ctx.user) }),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.interactions.bookmark(i.reportId as string, ctx.user,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled }),
+    }),
   }),
   'community.unbookmark': act({
     id: 'community.unbookmark', category: 'COMMUNITY',
@@ -583,10 +590,11 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       reportId: str(obj(i), 'reportId'),
       body: str(obj(i), 'body', { max: 4000 }),
     }),
-    run: async (d, ctx, i) => {
+    run: async (d, ctx, i, meta) => {
       const r = await d.interactions.addComment(
-        i.reportId as string, ctx.user, { body: i.body as string });
-      return { resourceId: (r as { comment?: { id?: string } }).comment?.id, data: r };
+        i.reportId as string, ctx.user, { body: i.body as string },
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled });
+      return { resourceId: (r as { comment?: { id?: string } }).comment?.id ?? (r as { id?: string }).id, data: r };
     },
   }),
   'community.reply': act({
@@ -598,11 +606,11 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       parentId: str(obj(i), 'parentId'),
       body: str(obj(i), 'body', { max: 4000 }),
     }),
-    run: async (d, ctx, i) => {
+    run: async (d, ctx, i, meta) => {
       const r = await d.interactions.addComment(i.reportId as string, ctx.user, {
         body: i.body as string, parentId: i.parentId as string,
-      });
-      return { resourceId: (r as { comment?: { id?: string } }).comment?.id, data: r };
+      }, { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled });
+      return { resourceId: (r as { comment?: { id?: string } }).comment?.id ?? (r as { id?: string }).id, data: r };
     },
   }),
 
@@ -681,7 +689,7 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     validate: (i) => ({ draftId: str(obj(i), 'draftId') }),
     run: async (d, ctx, i, meta) => {
       const r = await d.intel.publish(i.draftId as string, ctx.user, {
-        agentId: ctx.agent.id, approved: meta?.approved ?? false,
+        agentId: ctx.agent.id, approved: meta?.approved ?? false, scheduled: meta?.scheduled,
       }) as {
         id: string; publicRef: string; lifecycle: string;
         verificationStatus: string; visibility?: string;
@@ -696,7 +704,9 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
           publicationStatus: 'PUBLISHED',
           verificationStatus: r.verificationStatus,
           url: `${base}/reports/${r.publicRef}`,
-          provenance: meta?.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED',
+          provenance: meta?.scheduled
+            ? 'AGENT_SCHEDULED'
+            : meta?.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED',
           report: r,
         },
       };
@@ -710,8 +720,9 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       reportId: str(obj(i), 'reportId'),
       reason: optStr(obj(i), 'reason', { max: 500 }),
     }),
-    run: async (d, ctx, i) => {
-      const r = await d.intel.correct(i.reportId as string, ctx.user, i.reason as string | undefined);
+    run: async (d, ctx, i, meta) => {
+      const r = await d.intel.correct(i.reportId as string, ctx.user, i.reason as string | undefined,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled });
       return { resourceId: (r as { id?: string }).id, data: r };
     },
   }),

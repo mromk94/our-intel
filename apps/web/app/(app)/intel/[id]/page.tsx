@@ -41,6 +41,9 @@ interface ReportDetail {
   locality?: { id: string; name: string };
   landmark?: { id: string; name: string };
   author?: { id: string; handle: string; profile?: { displayName?: string; avatarUrl?: string; isVerified?: boolean } } | null;
+  /** Provenance — server-stamped, never client-set (CONNECT-15). */
+  authoredVia?: 'HUMAN' | 'AI_ASSISTED' | 'AI_PREPARED_HUMAN_APPROVED' | 'AGENT_SUBMITTED' | 'AGENT_SCHEDULED';
+  authorAgent?: { id: string; clientId: string; name: string; provider?: string } | null;
   media?: { id: string; kind: string; url: string; thumbnailUrl?: string; renditions?: { label: string; url: string; width: number; height: number; format?: string }[] }[];
   evidence?: { id: string; kind: string; url: string; mimeType?: string | null; note?: string | null; status: string; createdAt: string; mine?: boolean; publicView?: boolean }[];
   _count?: { confirmations: number; comments: number; updates: number };
@@ -53,6 +56,8 @@ interface ApiComment {
   body: string;
   createdAt: string;
   author: { handle: string; profile?: { displayName?: string; avatarUrl?: string } };
+  authoredVia?: string;
+  authorAgent?: { id: string; name: string } | null;
   _count?: { replies: number };
   replyCount?: number;
   reactionCounts?: Record<string, number>;
@@ -130,6 +135,23 @@ function relTime(iso?: string) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+const VIA_LABEL: Record<string, string> = {
+  AI_ASSISTED: 'AI-assisted',
+  AI_PREPARED_HUMAN_APPROVED: 'AI-assisted · human-approved',
+  AGENT_SUBMITTED: 'AI agent · delegated',
+  AGENT_SCHEDULED: 'AI agent · scheduled',
+};
+
+const attributionFor = (
+  via: string | undefined, agent: { id: string; name: string } | null | undefined,
+): { text: string; href?: string } | undefined => {
+  if (!via || via === 'HUMAN') return undefined;
+  const base = VIA_LABEL[via] ?? 'AI-assisted';
+  return agent
+    ? { text: `${base} · ${agent.name}`, href: `/connect/agents/${agent.id}` }
+    : { text: base };
+};
+
 const toCommentData = (c: ApiComment): import('@our-intel/ui').CommentData => ({
   id: c.id,
   author: {
@@ -143,6 +165,7 @@ const toCommentData = (c: ApiComment): import('@our-intel/ui').CommentData => ({
   viewerReactions: c.viewerReactions,
   replyCount: c.replyCount ?? c._count?.replies,
   replies: c.replies?.map(toCommentData),
+  attribution: attributionFor(c.authoredVia, c.authorAgent),
 });
 
 /** Intel detail — full report, confirmation, evidence-weighted actions, comment thread. */
@@ -438,6 +461,17 @@ export default function IntelDetailPage({ params }: { params: Promise<{ id: stri
           ? <Link href={`/u/${report.author.handle}`}>{report.author.profile?.displayName ?? `@${report.author.handle}`}</Link>
           : 'Anonymous report'}
         {' · '}{relTime(report.publishedAt)}{' · '}{report.publicRef}
+        {(() => {
+          const attr = attributionFor(report.authoredVia, report.authorAgent);
+          return attr ? (
+            <>
+              {' · '}
+              {attr.href
+                ? <Link href={attr.href} className="oi-comment__attr">{attr.text}</Link>
+                : <span className="oi-comment__attr">{attr.text}</span>}
+            </>
+          ) : null;
+        })()}
       </p>
 
       <div className="oi-row" style={{ margin: 'var(--oi-space-4) 0' }}>

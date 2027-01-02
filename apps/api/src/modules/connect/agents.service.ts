@@ -61,9 +61,34 @@ export class ConnectAgentsService {
   }
 
   async get(id: string) {
+    // Explicit select — the row carries clientSecretHash, which must
+    // never leave this service.
     const agent = await this.prisma.connectAgent.findUnique({
       where: { id },
-      include: { _count: { select: { connections: true } } },
+      select: {
+        id: true, clientId: true, name: true, description: true,
+        provider: true, agentType: true, status: true,
+        developerId: true, applicationId: true, redirectUris: true,
+        statusReason: true, statusById: true, suspendedAt: true, revokedAt: true,
+        createdAt: true, updatedAt: true,
+        _count: { select: { connections: true } },
+      },
+    });
+    if (!agent) throw new NotFoundException('Agent not found');
+    return agent;
+  }
+
+  /** Attribution-facing identity — what a user sees when content is
+   *  stamped "posted by this agent". Public-safe fields only. */
+  async identity(id: string) {
+    const agent = await this.prisma.connectAgent.findUnique({
+      where: { id },
+      select: {
+        id: true, clientId: true, name: true, description: true,
+        provider: true, agentType: true, status: true, createdAt: true,
+        application: { select: { id: true, name: true } },
+        _count: { select: { connections: true } },
+      },
     });
     if (!agent) throw new NotFoundException('Agent not found');
     return agent;

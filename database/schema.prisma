@@ -100,6 +100,8 @@ enum ReportProvenance {
   AI_PREPARED_HUMAN_APPROVED
   /// Submitted directly by an authorized agent (no approval step).
   AGENT_SUBMITTED
+  /// Produced by a scheduled routine run (automated, no live human action).
+  AGENT_SCHEDULED
 }
 
 enum MediaKind {
@@ -1429,10 +1431,17 @@ model IntelRevision {
   reason    String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  editor User?       @relation(fields: [editorId], references: [id], onDelete: SetNull)
+  /// Authoring provenance — stamped server-side, never from request input.
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  /// The CONNECT agent that authored the revision (null for human-authored).
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+
+  report      IntelReport  @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  editor      User?        @relation(fields: [editorId], references: [id], onDelete: SetNull)
+  authorAgent ConnectAgent? @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
 
   @@index([reportId, createdAt])
+  @@index([authorAgentId])
   @@map("intel_revisions")
 }
 
@@ -1571,15 +1580,22 @@ model Comment {
   updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt  DateTime?     @map("deleted_at") @db.Timestamptz
 
-  report   IntelReport? @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  incident Incident?    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
-  parent   Comment?     @relation("comment_thread", fields: [parentId], references: [id], onDelete: SetNull)
-  replies  Comment[]    @relation("comment_thread")
-  author   User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  /// Authoring provenance — stamped server-side, never from request input.
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  /// The CONNECT agent that authored (null for human-authored).
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+
+  report      IntelReport?  @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  incident    Incident?     @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  parent      Comment?      @relation("comment_thread", fields: [parentId], references: [id], onDelete: SetNull)
+  replies     Comment[]     @relation("comment_thread")
+  author      User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  authorAgent ConnectAgent? @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
 
   @@index([reportId, createdAt])
   @@index([incidentId, createdAt])
   @@index([authorId])
+  @@index([authorAgentId])
   @@map("comments")
 }
 
@@ -1591,10 +1607,17 @@ model Reaction {
   kind       ReactionKind
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Authoring provenance — stamped server-side, never from request input.
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  /// The CONNECT agent that reacted (null for human-authored).
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  authorAgent ConnectAgent? @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
 
   @@unique([userId, targetType, targetId, kind])
   @@index([targetType, targetId])
+  @@index([authorAgentId])
   @@map("reactions")
 }
 
@@ -1605,12 +1628,19 @@ model Bookmark {
   collectionId String?  @map("collection_id") @db.Uuid
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  report     IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  collection Collection? @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  /// Authoring provenance — stamped server-side, never from request input.
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  /// The CONNECT agent that bookmarked (null for human-authored).
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report      IntelReport  @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  collection  Collection?  @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  authorAgent ConnectAgent? @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
 
   @@unique([userId, reportId])
   @@index([reportId])
+  @@index([authorAgentId])
   @@map("bookmarks")
 }
 
@@ -4067,6 +4097,10 @@ model ConnectAgent {
   deviceCodes ConnectDeviceCode[]
   /// Reports authored/submitted through this agent (provenance).
   authoredReports     IntelReport[]
+  authoredComments    Comment[]
+  authoredReactions   Reaction[]
+  authoredBookmarks   Bookmark[]
+  authoredRevisions   IntelRevision[]
   /// Corroboration-layer provenance — assessments + sources + the
   /// user confirmations this agent prepared.
   assessments         AgentAssessment[]

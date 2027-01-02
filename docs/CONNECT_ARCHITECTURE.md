@@ -977,3 +977,52 @@ resolves to the same agent/grant/credential architecture.
   returns RFC-shaped client metadata, row owned by connect-registry,
   rejects insecure URIs + unknown auth methods; AS metadata returns
   full endpoint map.
+
+## 16. Transparent attribution (CONNECT-15)
+
+Every contribution surface carries server-stamped provenance — the
+platform decides what something IS, the client never asserts it.
+
+- **Four categories** — `ReportProvenance`: `HUMAN`,
+  `AI_PREPARED_HUMAN_APPROVED` (agent acted under a consumed approval),
+  `AGENT_SUBMITTED` (delegated authorization, no approval), and
+  `AGENT_SCHEDULED` (scheduler-triggered run — `ActionMeta.scheduled`,
+  outranks `approved`).
+- **Where it lands** — `authored_via` + `author_agent_id` on
+  `intel_reports` (pre-existing), and now `comments`, `reactions`,
+  `bookmarks`, `intel_revisions` (migration
+  `20270222000000_agent_attribution`). `provenanceStamp()` in
+  `interactions.service.ts` is the single derivation point;
+  `actions.registry` passes `{agentId: ctx.agent.id, approved:
+  meta.approved, scheduled: meta.scheduled}` into every community +
+  reporting write. Input cannot carry provenance — strict validators
+  strip unknown fields, and the stamp comes from `ctx`/`meta` only.
+- **Publish finalization** — `intel.publish` resolves the final stamp:
+  agent+approved → `AI_PREPARED_HUMAN_APPROVED`; agent alone →
+  `AGENT_SUBMITTED`; scheduled → `AGENT_SCHEDULED`; a human publishing
+  an `AI_ASSISTED` draft upgrades it to `AI_PREPARED_HUMAN_APPROVED`.
+- **Serialization** — `REPORT_SELECT` returns `authoredVia` + a lean
+  `authorAgent` card; comment/reply and incident-comment selects
+  return the same; revisions include `authorAgent`.
+- **Anonymity preserved** — `present()` strips `authorAgent` +
+  `authorAgentId` alongside `author`/`authorId` on anonymous reports
+  (the agent resolves to the author — leaving it would deanonymize);
+  `revisions()` strips `editor` + `authorAgent` for anonymous reports
+  the same way (fixes a pre-existing editor leak). The provenance
+  *category* stays visible — only the identity is hidden.
+- **Agent identity** — `GET /v1/connect/agents/:id/identity` is the
+  public attribution card (name, provider, type, status, application,
+  connection count). `agents.get` now selects explicit fields —
+  `clientSecretHash` no longer leaves the service (was returned to any
+  session user before).
+- **Frontend** — `CommentData.attribution` renders a pill chip on
+  comments (`/intel` + `/incidents` threads) and an attribution link on
+  the report meta line; `/connect/agents/[id]` is the agent
+  information view — what the agent IS, never private conversations.
+- **Verified live** — agent like → `AGENT_SUBMITTED` row; approval-
+  gated comment → `AI_PREPARED_HUMAN_APPROVED` + serialized
+  `authorAgent` card on read; bookmark → `AGENT_SUBMITTED`;
+  `reporting.update_report` → revision stamped
+  `AI_PREPARED_HUMAN_APPROVED`; forged `authoredVia`/`authorAgentId`
+  input stripped by validation; identity endpoint returns slim card;
+  `agents/:id` no longer carries `clientSecretHash`.
