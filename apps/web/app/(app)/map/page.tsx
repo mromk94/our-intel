@@ -16,14 +16,14 @@ import { ISearch } from '../../../components/icons';
 import { ICheck, IX, inlineIcon } from '../../../components/icons';
 
 /**
- * Basemap: CARTO Dark Matter raster tiles for the dark intelligence theme.
- * Free with attribution, OSM-derived, designed for data overlays — roads
- * and labels stay readable. Env override + OSM fallback documented in
- * docs/MAP-PROVIDERS.md.
+ * Basemap: OSM standard raster tiles — CARTO's free basemaps started
+ * requiring an API key (watermarked "API KEY REQUIRED" tiles). Env
+ * override via NEXT_PUBLIC_MAP_TILE_URL; dark basemap options documented
+ * in docs/MAP-PROVIDERS.md.
  */
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL
-  ?? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
-const ATTRIBUTION = '© OpenStreetMap contributors © CARTO';
+  ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIBUTION = '© OpenStreetMap contributors';
 const LITE_KEY = 'oi-map-lite';
 
 interface MarkerItem {
@@ -78,7 +78,7 @@ const isRinged = (status: string | null) =>
   status === 'ESCALATING' || status === 'DEVELOPING' || status === 'ACTIVE';
 
 /**
- * Intel map — MapLibre over dark CARTO tiles with server-side clustering.
+ * Intel map — MapLibre over raster tiles with server-side clustering.
  * Floating glass control panel (collapsible advanced filters), floating
  * geo search (explore without sharing GPS), glass marker preview, density
  * heatmap labelled as report volume, hotspot panel, and a persisted

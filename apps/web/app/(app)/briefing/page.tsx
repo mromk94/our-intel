@@ -19,8 +19,8 @@ import {
 } from '../../../components/icons';
 
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL
-  ?? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
-const ATTRIBUTION = '© OpenStreetMap contributors © CARTO';
+  ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIBUTION = '© OpenStreetMap contributors';
 
 type Kind = 'MORNING' | 'EVENING' | 'WEEKLY' | 'MANUAL';
 const KINDS: { key: Kind; label: string; hint: string }[] = [

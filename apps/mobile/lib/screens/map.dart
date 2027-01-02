@@ -17,9 +17,9 @@ import '../design_system/motion.dart';
 import '../design_system/theme.dart';
 import '../design_system/tokens.dart';
 
-/// CARTO Dark Matter raster tiles for the dark intelligence theme —
-/// mirrors the web basemap; provider/licensing in docs/MAP-PROVIDERS.md.
-const _tileUrl = 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+/// OSM standard raster tiles — CARTO basemaps now require an API key;
+/// provider/licensing in docs/MAP-PROVIDERS.md.
+const _tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const _liteKey = 'oi-map-lite';
 
 /// Intel map — server-side clustered markers over dark tiles. Floating
@@ -232,7 +232,7 @@ class _MapScreenState extends State<MapScreen> {
               MarkerLayer(markers: markers),
               const RichAttributionWidget(
                 attributions: [
-                  TextSourceAttribution('© OpenStreetMap contributors © CARTO'),
+                  TextSourceAttribution('© OpenStreetMap contributors'),
                 ],
               ),
             ],

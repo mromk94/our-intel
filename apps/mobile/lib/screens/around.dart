@@ -16,7 +16,7 @@ import '../design_system/theme.dart';
 import '../design_system/motion.dart';
 import '../design_system/tokens.dart';
 
-const _tileUrl = 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+const _tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const _storeKey = 'oi-around-v1';
 
 String _relTime(String? iso) {
@@ -532,7 +532,7 @@ class _AroundScreenState extends State<AroundScreen> {
                     CircleLayer(circles: circles),
                     MarkerLayer(markers: markers),
                     const RichAttributionWidget(attributions: [
-                      TextSourceAttribution('© OpenStreetMap contributors © CARTO'),
+                      TextSourceAttribution('© OpenStreetMap contributors'),
                     ]),
                   ],
                 ),
