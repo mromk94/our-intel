@@ -252,7 +252,7 @@ body {
 .live-card h3 { margin: 8px 0 4px; font-size: 15px; }
 .live-card-meta { color: var(--oi-text-secondary); font-size: 12px; margin: 0; }
 .live-card-tags { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
-.live-card-tags span { background: rgba(255,255,255,.1); padding: 2px 8px; border-radius: 10px; font-size: 11px; color: #d1d5db; }
+.live-card-tags span { background: var(--oi-bg-secondary); border: 1px solid var(--oi-border-subtle); padding: 2px 8px; border-radius: 10px; font-size: 11px; color: var(--oi-text-secondary); }
 .live-map {
   position: relative; height: 480px; border-radius: 12px; overflow: hidden;
   background: linear-gradient(160deg, #0f172a, #1e293b); border: 1px solid #1f2937;

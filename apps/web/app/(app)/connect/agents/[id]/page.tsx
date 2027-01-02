@@ -49,7 +49,7 @@ export default function AgentIdentityPage({ params }: { params: Promise<{ id: st
 
   useEffect(() => {
     let live = true;
-    api.get<AgentIdentity>(`/connect/agents/${id}/identity`)
+    api.get<AgentIdentity>(`/v1/connect/agents/${id}/identity`)
       .then((r) => {
         if (!live) return;
         if (r.ok && r.data) setAgent(r.data);

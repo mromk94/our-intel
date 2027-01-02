@@ -65,10 +65,10 @@ export default function GoLivePage() {
             () => resolve({}), { timeout: 5000 },
           ));
       } else {
-        const geoId = localityId ?? adminAreaId ?? countryId;
-        const geoType = localityId ? 'localities' : adminAreaId ? 'admin-areas' : 'countries';
+        const geoParam = localityId ? `localityId=${localityId}`
+          : adminAreaId ? `adminAreaId=${adminAreaId}` : `countryId=${countryId}`;
         const rp = await api.get<{ lat: number; lng: number }>(
-          `/v1/geography/${geoType}/${geoId}/representative-point`);
+          `/v1/geography/representative-point?${geoParam}`);
         if (rp.ok && rp.data) coords = { lat: rp.data.lat, lng: rp.data.lng };
       }
     }

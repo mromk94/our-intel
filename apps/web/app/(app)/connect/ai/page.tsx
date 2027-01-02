@@ -66,7 +66,7 @@ export default function ConnectAiPage() {
 
   const provision = async (p: ProviderAdapter) => {
     setBusy(p.key);
-    const r = await api.post<ProvisionResult>(`/connect/providers/${p.key}/provision`, {
+    const r = await api.post<ProvisionResult>(`/v1/connect/providers/${p.key}/provision`, {
       preset,
       secret: p.needsClientCreds,
     });
