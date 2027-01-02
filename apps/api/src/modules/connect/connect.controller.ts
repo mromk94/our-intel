@@ -10,6 +10,7 @@ import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
+import { RoutinesService, type Recurrence, type RoutineNotify } from './routines.service';
 import { ConnectOAuthService } from './oauth.service';
 import {
   AgentStatusDto, ApplyPresetDto, ApprovalDecisionDto, AuthorizeDecideDto,
@@ -32,6 +33,7 @@ export class ConnectController {
     private readonly credentials: CredentialsService,
     private readonly approvals: ConnectApprovalsService,
     private readonly tasks: ConnectTasksService,
+    private readonly routines: RoutinesService,
     private readonly oauth: ConnectOAuthService,
   ) {}
 
@@ -259,5 +261,47 @@ export class ConnectController {
   @Delete('tasks/:id')
   cancelTask(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
     return this.tasks.cancel(user, id);
+  }
+
+  // ---- personal intel routines (CONNECT-10) ------------------------------
+  // User control surface — view, pause, resume, edit, delete, history.
+  // Routines are created by agents under the routines:manage grant; these
+  // endpoints are the owner's kill-switch.
+
+  @Get('routines')
+  @ApiOperation({ summary: 'The user\'s standing intelligence routines across all agents' })
+  myRoutines(@CurrentUser() user: User) {
+    return this.routines.listMine(user.id);
+  }
+
+  @Patch('routines/:id')
+  @ApiOperation({ summary: 'Edit a routine — name, payload, schedule or notification preference' })
+  editRoutine(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { name?: string; payload?: Record<string, unknown>; recurrence?: Recurrence; notify?: RoutineNotify },
+  ) {
+    return this.routines.update(user, id, body);
+  }
+
+  @Post('routines/:id/pause')
+  pauseRoutine(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.routines.pause(user, id);
+  }
+
+  @Post('routines/:id/resume')
+  resumeRoutine(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.routines.resume(user, id);
+  }
+
+  @Delete('routines/:id')
+  deleteRoutine(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.routines.remove(user, id);
+  }
+
+  @Get('routines/:id/history')
+  @ApiOperation({ summary: 'Execution history for a routine — last 50 runs' })
+  routineHistory(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.routines.history(user.id, id);
   }
 }

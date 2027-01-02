@@ -281,6 +281,15 @@ const makeDeps = () => ({
     save: jest.fn().mockResolvedValue({ id: '99999999-9999-4999-8999-999999999999' }),
     remove: jest.fn().mockResolvedValue({ removed: true }),
   },
+  routines: {
+    create: jest.fn().mockResolvedValue({ id: '88888888-8888-4888-8888-888888888888' }),
+    listForAgent: jest.fn().mockResolvedValue([]),
+    pause: jest.fn().mockResolvedValue({ id: '88888888-8888-4888-8888-888888888888', status: 'PAUSED' }),
+    resume: jest.fn().mockResolvedValue({ id: '88888888-8888-4888-8888-888888888888', status: 'QUEUED' }),
+    update: jest.fn().mockResolvedValue({ id: '88888888-8888-4888-8888-888888888888' }),
+    remove: jest.fn().mockResolvedValue({ removed: true }),
+    history: jest.fn().mockResolvedValue([]),
+  },
 });
 
 function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
@@ -298,7 +307,7 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
     deps.notifications as never, deps.categories as never, tasks,
-    deps.routes as never,
+    deps.routes as never, deps.routines as never,
     { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);
@@ -797,6 +806,91 @@ describe('action engine — category coverage', () => {
     });
     expect(done.executionStatus).toBe('SUCCEEDED');
     expect(done.resourceId).toBe('99999999-9999-4999-8999-999999999999');
+  });
+
+  it('ROUTINES — create is approval-floored; manage + history are agent-scoped reads/writes', async () => {
+    const stack = makeStack([]);
+    const { ctx } = await makeCtx(stack, ['routines:manage', 'tasks:manage']);
+    // create → pending until the user confirms the standing watch
+    const pending: any = await stack.actions.execute(ctx, {
+      action: 'personal.create_routine',
+      input: {
+        routineKind: 'route_monitor',
+        payload: { routeId: 'rt-1' },
+        recurrence: { kind: 'daily', hour: 7, weekdays: [1, 2, 3, 4, 5], tz: 'Africa/Lagos' },
+      },
+    });
+    expect(pending.executionStatus).toBe('PENDING_APPROVAL');
+    expect(stack.deps.routines.create).not.toHaveBeenCalled();
+    const appr = stack.prisma.connectApproval._rows[0];
+    appr.status = 'APPROVED'; appr.approvedAt = new Date();
+    const done: any = await stack.actions.execute(ctx, {
+      action: 'personal.create_routine',
+      input: {
+        routineKind: 'route_monitor',
+        payload: { routeId: 'rt-1' },
+        recurrence: { kind: 'daily', hour: 7, weekdays: [1, 2, 3, 4, 5], tz: 'Africa/Lagos' },
+      },
+      approvalId: appr.id,
+    });
+    expect(done.executionStatus).toBe('SUCCEEDED');
+    expect(stack.deps.routines.create).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ routineKind: 'route_monitor' }),
+    );
+    // pause/resume/edit/delete — approval floor, service handles ownership
+    const pausePend: any = await stack.actions.execute(ctx, {
+      action: 'personal.update_routine',
+      input: { routineId: 'rtn-1', op: 'pause' },
+    });
+    expect(pausePend.executionStatus).toBe('PENDING_APPROVAL');
+    const a2 = stack.prisma.connectApproval._rows[1];
+    a2.status = 'APPROVED'; a2.approvedAt = new Date();
+    await stack.actions.execute(ctx, {
+      action: 'personal.update_routine', input: { routineId: 'rtn-1', op: 'pause' }, approvalId: a2.id,
+    });
+    expect(stack.deps.routines.pause).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'u1' }), 'rtn-1');
+    // list + history are reads — no approval
+    const list: any = await stack.actions.execute(ctx, { action: 'personal.list_routines', input: {} });
+    expect(list.executionStatus).toBe('SUCCEEDED');
+    const hist: any = await stack.actions.execute(ctx, {
+      action: 'personal.routine_history', input: { routineId: 'rtn-1' },
+    });
+    expect(hist.executionStatus).toBe('SUCCEEDED');
+    expect(stack.deps.routines.history).toHaveBeenCalledWith('u1', 'rtn-1');
+    // no routines:manage grant → denied before anything
+    const denied = await makeCtx(stack, ['intel:search']);
+    await expect(stack.actions.execute(denied.ctx, {
+      action: 'personal.create_routine',
+      input: { routineKind: 'digest', payload: {}, recurrence: { kind: 'daily', hour: 19 } },
+    })).rejects.toMatchObject({ status: 403 });
+    await expect(stack.actions.execute(denied.ctx, {
+      action: 'personal.list_routines', input: {},
+    })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('ROUTINES — monitor_route still works on routes:monitor and creates a real routine', async () => {
+    const stack = makeStack([]);
+    const { ctx } = await makeCtx(stack, ['routes:monitor']); // no routines:manage
+    const pending: any = await stack.actions.execute(ctx, {
+      action: 'personal.route_monitor', input: { routeId: 'rt-1' },
+    });
+    expect(pending.executionStatus).toBe('PENDING_APPROVAL');
+    const appr = stack.prisma.connectApproval._rows[0];
+    appr.status = 'APPROVED'; appr.approvedAt = new Date();
+    const done: any = await stack.actions.execute(ctx, {
+      action: 'personal.route_monitor', input: { routeId: 'rt-1' }, approvalId: appr.id,
+    });
+    expect(done.executionStatus).toBe('SUCCEEDED');
+    // delegates to the routine engine under the caller's routes:monitor grant
+    expect(stack.deps.routines.create).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ routineKind: 'route_monitor' }),
+      'routes:monitor',
+    );
+    // nothing falls back to the legacy one-shot task path
+    expect(stack.prisma.connectTask._rows).toHaveLength(0);
   });
 
   it('getExecution — stored executions are connection-scoped', async () => {

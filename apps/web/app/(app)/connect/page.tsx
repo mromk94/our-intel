@@ -43,6 +43,23 @@ interface Activity {
   executionStatus: string; createdAt: string;
   agent?: { clientId: string; name: string } | null;
 }
+interface Routine {
+  id: string; name?: string | null; routineKind: string; status: string;
+  recurrence?: {
+    kind: string; everyMinutes?: number; hour?: number; minute?: number;
+    weekday?: number; weekdays?: number[]; tz?: string;
+  } | null;
+  notify?: { frequency?: string; minDisruption?: string; cooldownMinutes?: number } | null;
+  scheduledAt?: string | null;
+  lastResult?: { summary?: string; findings?: number; notified?: number; at?: string } | null;
+  lastError?: string | null; attempts?: number; createdAt: string;
+  agent?: { clientId: string; name: string } | null;
+}
+interface RoutineRun {
+  id: string; status: string; summary?: string | null; findings?: number | null;
+  notified?: number | null; error?: string | null;
+  startedAt: string; finishedAt?: string | null;
+}
 
 const fdate = (s?: string | null) =>
   s ? new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'never';
@@ -68,6 +85,32 @@ const LEVEL_TONE: Record<string, string> = {
   WRITE: 'var(--oi-warn, #d9a441)',
   EXECUTE: 'var(--oi-danger, #e05252)',
 };
+const ROUTINE_TONE: Record<string, string> = {
+  QUEUED: 'var(--oi-success, #3fb96c)',
+  RUNNING: 'var(--oi-success, #3fb96c)',
+  PAUSED: 'var(--oi-warn, #d9a441)',
+  FAILED: 'var(--oi-danger, #e05252)',
+  CANCELLED: 'var(--oi-text-tertiary)',
+  COMPLETED: 'var(--oi-text-tertiary)',
+};
+const KIND_LABEL: Record<string, string> = {
+  route_monitor: 'Route monitor',
+  neighbourhood_watch: 'Neighbourhood watch',
+  topic_monitor: 'Topic monitor',
+  report_watch: 'Report watch',
+  corroboration_scout: 'Corroboration scout',
+  digest: 'Daily digest',
+};
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const frec = (r?: Routine['recurrence']) => {
+  if (!r) return '—';
+  if (r.kind === 'once') return 'one-off';
+  if (r.kind === 'interval') return `every ${r.everyMinutes ?? 60}m`;
+  const time = `${String(r.hour ?? 7).padStart(2, '0')}:${String(r.minute ?? 0).padStart(2, '0')}`;
+  if (r.kind === 'weekly') return `${DAYS[r.weekday ?? 1]} at ${time}`;
+  const days = r.weekdays?.length ? r.weekdays.map((d) => DAYS[d]).join(' ') : 'daily';
+  return `${days} at ${time}`;
+};
 
 export default function ConnectPage() {
   const { toast } = useToast();
@@ -79,6 +122,14 @@ export default function ConnectPage() {
   const [directory, setDirectory] = useState<Agent[]>([]);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [routineEdit, setRoutineEdit] = useState<string | null>(null);
+  const [reName, setReName] = useState('');
+  const [reFreq, setReFreq] = useState('INSTANT');
+  const [reMin, setReMin] = useState('SIGNIFICANT');
+  const [reCooldown, setReCooldown] = useState('120');
+  const [histFor, setHistFor] = useState<string | null>(null);
+  const [history, setHistory] = useState<RoutineRun[]>([]);
   const [loading, setLoading] = useState(true);
 
   // connect flow state
@@ -109,6 +160,7 @@ export default function ConnectPage() {
       safe(api.get<Agent[]>('/v1/connect/agents/directory'), setDirectory),
       safe(api.get<Agent[]>('/v1/connect/agents/mine'), setMyAgents),
       safe(api.get<Activity[]>('/v1/connect/activity?limit=20'), setActivity),
+      safe(api.get<Routine[]>('/v1/connect/routines'), setRoutines),
     ]);
     setLoading(false);
   }, []);
@@ -181,6 +233,40 @@ export default function ConnectPage() {
     const r = await api.put(`/v1/connect/agents/${agent.id}/redirect-uris`, { uris });
     if (r.ok) { toast('Redirect URIs saved'); setUriAgent(null); void load(); }
     else toast(r.error ?? 'Save failed');
+  };
+
+  const routineOp = async (id: string, op: 'pause' | 'resume') => {
+    const r = await api.post(`/v1/connect/routines/${id}/${op}`);
+    if (r.ok) { toast(op === 'pause' ? 'Routine paused' : 'Routine resumed'); void load(); }
+    else toast(r.error ?? 'Routine update failed');
+  };
+
+  const delRoutine = async (id: string) => {
+    const r = await api.del(`/v1/connect/routines/${id}`);
+    if (r.ok) { toast('Routine deleted'); if (histFor === id) { setHistFor(null); setHistory([]); } void load(); }
+    else toast(r.error ?? 'Delete failed');
+  };
+
+  const saveRoutine = async (r: Routine) => {
+    const res = await api.patch(`/v1/connect/routines/${r.id}`, {
+      name: reName.trim() || undefined,
+      notify: {
+        ...(r.notify ?? {}),
+        frequency: reFreq,
+        ...(r.routineKind === 'route_monitor' ? { minDisruption: reMin } : {}),
+        cooldownMinutes: Math.max(0, Math.min(1440, Number(reCooldown) || 0)),
+      },
+    });
+    if (res.ok) { toast('Routine updated'); setRoutineEdit(null); void load(); }
+    else toast(res.error ?? 'Update failed');
+  };
+
+  const toggleHistory = async (id: string) => {
+    if (histFor === id) { setHistFor(null); setHistory([]); return; }
+    setHistFor(id); setHistory([]);
+    const r = await api.get<RoutineRun[]>(`/v1/connect/routines/${id}/history`);
+    if (r.ok && r.data) setHistory(r.data);
+    else toast(r.error ?? 'Could not load history');
   };
 
   const scopeByKey = (key: string) => scopes.find((s) => s.key === key);
@@ -314,6 +400,144 @@ export default function ConnectPage() {
               ) : null}
               {c.status === 'SUSPENDED' ? (
                 <Button size="sm" variant="secondary" onClick={() => void resume(c.id)}>Resume</Button>
+              ) : null}
+            </div>
+          </article>
+        ))}
+      </section>
+
+      {/* Standing routines */}
+      <section className="oi-card oi-conn__section">
+        <div className="oi-conn__head"><h2>Your routines</h2></div>
+        <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
+          Standing intelligence work your agents set up — it runs on OUR INTEL's
+          servers even while you're offline, and every run is recorded. Pause,
+          retune or delete anything here.
+        </p>
+        {!loading && routines.length === 0 ? (
+          <EmptyState
+            title="No routines yet"
+            body="Ask a connected agent to watch a route, neighbourhood, topic or report — it'll appear here."
+          />
+        ) : null}
+        {routines.map((r) => (
+          <article key={r.id} className="oi-conn__conn">
+            <div className="oi-conn__conn-main">
+              <div className="oi-conn__row" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  <strong>{r.name ?? KIND_LABEL[r.routineKind] ?? r.routineKind}</strong>
+                  <span className="oi-caption oi-text-tertiary">
+                    {' '}· {KIND_LABEL[r.routineKind] ?? r.routineKind} · by {r.agent?.name ?? 'agent'}
+                  </span>
+                </div>
+                <span className="oi-badge" style={{ color: ROUTINE_TONE[r.status] ?? 'inherit', borderColor: 'currentColor' }}>
+                  {r.status.toLowerCase()}
+                </span>
+              </div>
+              <div className="oi-conn__meta">
+                <span>{frec(r.recurrence)}</span>
+                {r.status !== 'CANCELLED' && r.status !== 'COMPLETED' && r.scheduledAt
+                  ? <span>next run {fago(r.scheduledAt) === 'just now' ? 'now' : `in ${fago(r.scheduledAt).replace(' ago', '')}`}</span>
+                  : null}
+                {r.notify?.frequency === 'MUTED' ? <span>muted</span>
+                  : r.notify?.frequency === 'DIGEST' ? <span>digest notifications</span> : null}
+              </div>
+              {r.lastResult?.summary ? (
+                <p className="oi-caption oi-text-secondary" style={{ margin: '4px 0 0' }}>
+                  Last run — {r.lastResult.summary}
+                  {typeof r.lastResult.notified === 'number' && r.lastResult.notified > 0
+                    ? ` · ${r.lastResult.notified} notification${r.lastResult.notified === 1 ? '' : 's'} sent` : ''}
+                </p>
+              ) : null}
+              {r.lastError ? (
+                <p className="oi-caption" style={{ margin: '4px 0 0', color: 'var(--oi-danger, #e05252)' }}>
+                  {r.lastError}
+                </p>
+              ) : null}
+              {routineEdit === r.id ? (
+                <div className="oi-conn__edit">
+                  <label className="oi-conn__scope">
+                    <span style={{ minWidth: 90 }}>Name</span>
+                    <input className="oi-input" value={reName} maxLength={120}
+                      placeholder={KIND_LABEL[r.routineKind]}
+                      onChange={(e) => setReName(e.target.value)} />
+                  </label>
+                  <label className="oi-conn__scope">
+                    <span style={{ minWidth: 90 }}>Notify</span>
+                    <select className="oi-select" value={reFreq} onChange={(e) => setReFreq(e.target.value)}>
+                      <option value="INSTANT">Instant</option>
+                      <option value="DIGEST">Digest</option>
+                      <option value="MUTED">Muted</option>
+                    </select>
+                  </label>
+                  {r.routineKind === 'route_monitor' ? (
+                    <label className="oi-conn__scope">
+                      <span style={{ minWidth: 90 }}>Alert at</span>
+                      <select className="oi-select" value={reMin} onChange={(e) => setReMin(e.target.value)}>
+                        <option value="MINOR">Minor disruption</option>
+                        <option value="SIGNIFICANT">Significant disruption</option>
+                        <option value="SEVERE">Severe only</option>
+                      </select>
+                    </label>
+                  ) : null}
+                  <label className="oi-conn__scope">
+                    <span style={{ minWidth: 90 }}>Cooldown</span>
+                    <select className="oi-select" value={reCooldown} onChange={(e) => setReCooldown(e.target.value)}>
+                      <option value="0">No cooldown</option>
+                      <option value="60">1 hour</option>
+                      <option value="120">2 hours</option>
+                      <option value="360">6 hours</option>
+                      <option value="720">12 hours</option>
+                    </select>
+                  </label>
+                  <div className="oi-conn__row">
+                    <Button size="sm" onClick={() => void saveRoutine(r)}>Save</Button>
+                    <Button size="sm" variant="secondary" onClick={() => setRoutineEdit(null)}>Cancel</Button>
+                  </div>
+                </div>
+              ) : null}
+              {histFor === r.id ? (
+                <div className="oi-conn__edit">
+                  {history.length === 0 ? (
+                    <p className="oi-caption oi-text-secondary" style={{ margin: 0 }}>No runs recorded yet.</p>
+                  ) : history.map((run) => (
+                    <div key={run.id} className="oi-conn__act">
+                      <span className="oi-conn__act-dot" style={{
+                        background: run.status === 'SUCCEEDED'
+                          ? 'var(--oi-success, #3fb96c)' : 'var(--oi-danger, #e05252)',
+                      }} />
+                      <span className="oi-conn__act-what">
+                        {run.summary ?? run.status.toLowerCase()}
+                        {run.notified ? ` · ${run.notified} sent` : ''}
+                        {run.error ? ` · ${run.error}` : ''}
+                      </span>
+                      <span className="oi-caption oi-text-tertiary">{fago(run.startedAt)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <div className="oi-conn__actions">
+              {r.status === 'QUEUED' || r.status === 'RUNNING' ? (
+                <Button size="sm" variant="secondary" onClick={() => void routineOp(r.id, 'pause')}>Pause</Button>
+              ) : null}
+              {r.status === 'PAUSED' || r.status === 'FAILED' ? (
+                <Button size="sm" variant="secondary" onClick={() => void routineOp(r.id, 'resume')}>Resume</Button>
+              ) : null}
+              {r.status !== 'CANCELLED' && r.status !== 'COMPLETED' ? (
+                <Button size="sm" variant="secondary" onClick={() => {
+                  setRoutineEdit(routineEdit === r.id ? null : r.id);
+                  setReName(r.name ?? '');
+                  setReFreq(r.notify?.frequency ?? 'INSTANT');
+                  setReMin(r.notify?.minDisruption ?? 'SIGNIFICANT');
+                  setReCooldown(String(r.notify?.cooldownMinutes ?? 120));
+                }}>Edit</Button>
+              ) : null}
+              <Button size="sm" variant="secondary" onClick={() => void toggleHistory(r.id)}>
+                {histFor === r.id ? 'Hide history' : 'History'}
+              </Button>
+              {r.status !== 'CANCELLED' ? (
+                <Button size="sm" variant="secondary" onClick={() => void delRoutine(r.id)}>Delete</Button>
               ) : null}
             </div>
           </article>

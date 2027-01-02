@@ -22,6 +22,7 @@ import { RoutesService } from '../routes/routes.service';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
 import { ConnectTasksService } from './tasks.service';
+import { RoutinesService } from './routines.service';
 import { ConnectionsService } from './connections.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { canonicalScope, scopeDef } from './scope-registry';
@@ -78,6 +79,7 @@ export class ConnectActionsService {
     private readonly categories: CategoriesService,
     private readonly tasks: ConnectTasksService,
     private readonly routes: RoutesService,
+    private readonly routines: RoutinesService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
 
@@ -88,7 +90,8 @@ export class ConnectActionsService {
       incidents: this.incidents, collections: this.collections,
       evidence: this.evidence, verification: this.verification,
       notifications: this.notifications, categories: this.categories,
-      tasks: this.tasks, routes: this.routes, connections: this.connections,
+      tasks: this.tasks, routes: this.routes, routines: this.routines,
+      connections: this.connections,
       config: this.config,
     };
   }

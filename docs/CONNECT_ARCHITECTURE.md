@@ -713,3 +713,68 @@ honest routing, privacy-tiered geometry and labelled findings.
   Saved-route analyze, approval-gated save (PENDING→APPROVED→SUCCEEDED),
   idempotent replay, point-endpoint SCOPE_DENIED without precise,
   generalized geometry for non-precise agents.
+
+## CONNECT-10 — Personal intel routines + task orchestration (shipped)
+
+Standing, agent-managed intelligence routines that run server-side on a
+schedule — offline users unaffected. Built on `connect_tasks` (extended,
+migration 60) rather than a parallel engine: every routine IS a task row
+with `routineKind`, `recurrence`, `notify`, `state`, `cooldownUntil`,
+`lastResult` + a `connect_task_runs` history table.
+
+- **Six routine kinds** — `route_monitor` (rides RoutesService corridor
+  analysis; alerts once per disruption *signature* at/above
+  `minDisruption` floor), `neighbourhood_watch` (significant new reports
+  in a locality/adminArea/landmark/geoFollow), `topic_monitor`
+  (keyword/category sweep), `report_watch` (verification/incident/
+  resolution transitions + confirmation-bucket growth on one report),
+  `corroboration_scout` (UNVERIFIED reports near the user's saved
+  places), `digest` (evening rollup near saved places). Executors only
+  ever READ + notify — routines physically cannot publish or confirm.
+- **Recurrence** — `once | interval | daily | weekly` with hour/minute,
+  weekday allowlist, and IANA `tz` evaluated via Intl wall-clock math
+  (DST-safe two-pass offset correction). `once` schedules `scheduledAt =
+  now` — due immediately.
+- **Scheduler** — `RoutineScheduler` mirrors `BriefingScheduler`: 60s
+  tick, `due()` pulls QUEUED routines past their slot, atomic claim
+  (`updateMany` QUEUED→RUNNING) makes multi-replica safe. Linear-backoff
+  retries; 3 consecutive failures → FAILED + one SYSTEM notification
+  (`routine-fail:{id}` dedupe). Success resets `attempts`.
+- **Dedupe/cooldown** — executors return `notices[]` each with a
+  `dedupeKey`; delivery rides `NotificationDispatchService.notify`
+  (`routine:{taskId}:{key}` dedupe + the user's notification frequency
+  prefs). `cooldownUntil` suppresses further notices for
+  `cooldownMinutes` (default 120). `state` persists `seen` sets +
+  baselines so repeated runs stay silent until something *changes*.
+- **User control** — REST `GET/PATCH/POST/DELETE /v1/connect/routines`
+  (+`/pause` `/resume` `/:id/history`, owner-scoped). Frontend `/connect`
+  "Your routines" card: status badges, humanized schedules, next run,
+  last-result summary + error, edit (name/notify/minDisruption/cooldown),
+  pause/resume, history expansion, delete (soft CANCELLED — audit kept).
+- **Agent surface** — `personal.create_routine` (`routines:manage`
+  APPROVAL floor — the user confirms the standing watch),
+  `personal.list_routines` + `personal.routine_history` (`tasks:manage`
+  AUTO reads), `personal.update_routine` + `personal.delete_routine`
+  (`routines:manage`). `personal.route_monitor` now delegates to the
+  routine engine under `routes:monitor` and maps legacy taskTypes
+  (`monitor.area`→neighbourhood_watch, `monitor.topic`→topic_monitor,
+  `watch.incident`→report_watch) — legacy `{targetType,targetId}`
+  payloads normalize to area fields at the validator.
+- **MCP** — 5 new tools (create_routine, list_routines, update_routine,
+  delete_routine, get_routine_history — 50 total) + routine doctrine in
+  server instructions (confirm schedule+scope first, honest about what
+  kinds exist). Tool defs gained `fixedInput` so monitor_route/
+  monitor_location pin their legacy taskType.
+- **Verified live** — create → PENDING_APPROVAL → approve → SUCCEEDED;
+  scheduler tick ran a `once` scout (COMPLETED, "no saved locations" —
+  honest); topic_monitor found the seeded flood report and delivered
+  the SYSTEM notification; pause/DELETE via REST; SCOPE_DENIED without
+  routines:manage; tools/list = 50.
+
+### Defects found during spec/live runs — fixed
+- `wallToUtc` subtracted the tz offset twice unconditionally — every
+  non-DST-zone schedule landed early by the offset (Africa/Lagos → 1h).
+  Now only re-corrects when the offset differs across the boundary.
+- `attempts` was cumulative across successes — a routine with 3+ runs
+  would FAILED on its next single failure. Success now resets the
+  consecutive-failure counter.

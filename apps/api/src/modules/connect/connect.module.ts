@@ -12,6 +12,7 @@ import { VerificationModule } from '../verification/verification.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { CategoriesModule } from '../categories/categories.module';
 import { RoutesModule } from '../routes/routes.module';
+import { DiplomaticModule } from '../diplomatic/diplomatic.module';
 import { ConnectAgentsService } from './agents.service';
 import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
@@ -20,6 +21,8 @@ import { ConnectTasksService } from './tasks.service';
 import { ConnectOAuthService } from './oauth.service';
 import { ConnectActionsService } from './actions.service';
 import { ConnectMcpService } from './mcp.service';
+import { RoutinesService } from './routines.service';
+import { RoutineScheduler } from './routines.scheduler';
 import { AgentTokenGuard } from './agent-token.guard';
 import { ConnectController } from './connect.controller';
 import { ConnectOAuthController } from './oauth.controller';
@@ -40,7 +43,7 @@ import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.contro
   imports: [
     SearchModule, IntelModule, MapModule, InteractionsModule, SocialModule,
     IncidentsModule, CollectionsModule, EvidenceModule, VerificationModule,
-    NotificationsModule, CategoriesModule, RoutesModule,
+    NotificationsModule, CategoriesModule, RoutesModule, DiplomaticModule,
   ],
   providers: [
     ConnectAgentsService,
@@ -51,6 +54,8 @@ import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.contro
     ConnectOAuthService,
     ConnectActionsService,
     ConnectMcpService,
+    RoutinesService,
+    RoutineScheduler,
     AgentTokenGuard,
     RateLimiter,
   ],

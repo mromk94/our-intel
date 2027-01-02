@@ -12,6 +12,8 @@ export interface McpToolDef {
   name: string;
   /** CONNECT catalog action id — null for native introspection tools. */
   action: string | null;
+  /** Arguments the tool pins itself — merged OVER caller input. */
+  fixedInput?: Record<string, unknown>;
   description: string;
   inputSchema: Record<string, z.ZodTypeAny>;
 }
@@ -351,7 +353,78 @@ export const MCP_TOOLS: McpToolDef[] = [
     inputSchema: { routeId: s(), ...EXEC },
   }),
   tool({
+    name: 'create_routine', action: 'personal.create_routine',
+    description:
+      'Create a standing intelligence routine the SERVER runs on a schedule ' +
+      '(works while the user is offline): route_monitor (corridor disruption ' +
+      'alerts), neighbourhood_watch (significant new reports in an area), ' +
+      'topic_monitor (new reports matching q/categoryKey), report_watch ' +
+      '(verification/status/resolution transitions on one report), ' +
+      'corroboration_scout (UNVERIFIED reports near saved places), digest ' +
+      '(daily rollup near saved places). Approval-gated — the user confirms ' +
+      'the standing watch.',
+    inputSchema: {
+      routineKind: z.enum(['route_monitor', 'neighbourhood_watch', 'topic_monitor', 'report_watch', 'corroboration_scout', 'digest']),
+      name: opt(s(120)),
+      payload: z.record(z.string(), z.unknown()).describe(
+        'Per-kind config — route_monitor:{routeId|origin,destination,corridorKm}; neighbourhood_watch:{localityId|adminAreaId|geoFollowId}; topic_monitor:{q|categoryKey|categoryId,countryId?}; report_watch:{reportId}; scout/digest:{}'),
+      recurrence: z.object({
+        kind: z.enum(['once', 'interval', 'daily', 'weekly']),
+        everyMinutes: opt(z.number().int().min(15).max(1440)),
+        hour: opt(z.number().int().min(0).max(23)), minute: opt(z.number().int().min(0).max(59)),
+        weekdays: opt(z.array(z.number().int().min(0).max(6)).max(7)),
+        weekday: opt(z.number().int().min(0).max(6)),
+        tz: opt(s(60).describe('IANA zone, e.g. Africa/Lagos')),
+      }).describe('e.g. {kind:"daily", hour:7, weekdays:[1,2,3,4,5], tz:"Africa/Lagos"} — weekday 0=Sunday'),
+      notify: opt(z.object({
+        frequency: opt(z.enum(['INSTANT', 'DIGEST', 'MUTED'])),
+        minDisruption: opt(z.enum(['MINOR', 'SIGNIFICANT', 'SEVERE'])),
+        cooldownMinutes: opt(z.number().int().min(0).max(1440)),
+      })),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'list_routines', action: 'personal.list_routines',
+    description: 'List the routines this agent created on the connection — status, schedule, last result.',
+    inputSchema: { ...EXEC },
+  }),
+  tool({
+    name: 'update_routine', action: 'personal.update_routine',
+    description: 'Pause, resume or edit a routine — name, payload, schedule, notification preference. Approval-gated.',
+    inputSchema: {
+      routineId: s(),
+      op: z.enum(['pause', 'resume', 'edit']),
+      name: opt(s(120)),
+      payload: opt(z.record(z.string(), z.unknown())),
+      recurrence: opt(z.object({
+        kind: z.enum(['once', 'interval', 'daily', 'weekly']),
+        everyMinutes: opt(z.number().int().min(15).max(1440)),
+        hour: opt(z.number().int().min(0).max(23)), minute: opt(z.number().int().min(0).max(59)),
+        weekdays: opt(z.array(z.number().int().min(0).max(6)).max(7)),
+        weekday: opt(z.number().int().min(0).max(6)), tz: opt(s(60)),
+      })),
+      notify: opt(z.object({
+        frequency: opt(z.enum(['INSTANT', 'DIGEST', 'MUTED'])),
+        minDisruption: opt(z.enum(['MINOR', 'SIGNIFICANT', 'SEVERE'])),
+        cooldownMinutes: opt(z.number().int().min(0).max(1440)),
+      })),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'delete_routine', action: 'personal.delete_routine',
+    description: 'Delete a standing routine. Approval-gated.',
+    inputSchema: { routineId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'get_routine_history', action: 'personal.routine_history',
+    description: 'Execution history for a routine — the last 50 runs (status, findings, notices sent, errors).',
+    inputSchema: { routineId: s(), ...EXEC },
+  }),
+  tool({
     name: 'monitor_route', action: 'personal.route_monitor',
+    fixedInput: { taskType: 'monitor.route' },
     description: 'Create a route-monitoring task — watches an area/corridor and alerts on new reports. Approval-gated.',
     inputSchema: {
       payload: z.record(z.string(), z.unknown()).describe(
@@ -361,6 +434,7 @@ export const MCP_TOOLS: McpToolDef[] = [
   }),
   tool({
     name: 'monitor_location', action: 'personal.route_monitor',
+    fixedInput: { taskType: 'monitor.area' },
     description: 'Create a location-monitoring task — watches an admin area/locality for new reports. Approval-gated.',
     inputSchema: {
       payload: z.record(z.string(), z.unknown()).describe(

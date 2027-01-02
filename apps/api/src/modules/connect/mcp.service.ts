@@ -92,7 +92,20 @@ export class ConnectMcpService {
           'Route geometry comes from a road-routing engine only when one is ' +
           'configured — otherwise it is a straight-line corridor estimate, and ' +
           'NEVER claim live traffic or delay data. (4) Offer save_route or ' +
-          'monitor_route to keep watching the corridor.',
+          'monitor_route to keep watching the corridor.\n\n' +
+          'PERSONAL INTEL ROUTINES — when the user asks for standing ' +
+          'monitoring ("check my commute every morning", "watch this ' +
+          'report", "alert me about outages"): create_routine with the ' +
+          'matching kind and a real recurrence (weekday-morning commute → ' +
+          '{kind:"daily", hour:7, weekdays:[1-5], tz:"Africa/Lagos"}; ' +
+          'evening digest → {kind:"daily", hour:19}; frequent checks → ' +
+          '{kind:"interval", everyMinutes:60}). Routines run server-side ' +
+          'even when the user is offline — say so. Confirm the schedule ' +
+          'and scope with the user before creating; the call is ' +
+          'approval-gated. Routines only ever READ and notify — they can ' +
+          'never publish or confirm anything. Manage them with ' +
+          'list_routines / update_routine (pause|resume|edit) / ' +
+          'delete_routine / get_routine_history.',
       },
     );
     for (const def of MCP_TOOLS) {
@@ -141,7 +154,7 @@ export class ConnectMcpService {
       if (!def.action) return asResult(await this.accountTool(def.name, ctx), { tool: def.name });
       const { approvalId, idempotencyKey, ...input } = args;
       const res = await this.actions.execute(ctx, {
-        action: def.action, input,
+        action: def.action, input: { ...input, ...def.fixedInput },
         approvalId: approvalId as string | undefined,
         idempotencyKey: idempotencyKey as string | undefined,
       });

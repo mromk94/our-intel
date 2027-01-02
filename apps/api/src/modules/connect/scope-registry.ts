@@ -65,6 +65,7 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'reports:corroborate':  def('EXECUTE', 'APPROVAL', 'Corroborate or validate reports — each call needs approval'),
   'reports:confirm-eyewitness': def('EXECUTE', 'APPROVAL', 'Confirm eyewitness status on reports — each call needs approval'),
   'routes:monitor':       def('WRITE', 'APPROVAL', 'Set up standing route/area monitoring — the user confirms the watch'),
+  'routines:manage':      def('WRITE', 'APPROVAL', 'Create, edit or delete standing intelligence routines — the user confirms each change'),
   'locations:precise':    def('READ', 'APPROVAL', 'Raw coordinates — precise location access for the user\'s own endpoints — each call needs approval'),
 
   // ---- the user's name + data egress (restricted — approval can never be removed) ----

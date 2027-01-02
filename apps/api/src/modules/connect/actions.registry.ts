@@ -17,6 +17,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { CategoriesService } from '../categories/categories.service';
 import type { ConnectTasksService } from './tasks.service';
 import type { ConnectionsService } from './connections.service';
+import type { RoutinesService } from './routines.service';
 import type { RoutesService } from '../routes/routes.service';
 import type { AgentContext } from './credentials.service';
 import type { ConfigService } from '@nestjs/config';
@@ -95,6 +96,51 @@ const optOneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T
 
 const limit = (o: Rec): number | undefined => optNum(o, 'limit', { min: 1, max: 100 });
 const cursor = (o: Rec): string | undefined => optStr(o, 'cursor', { max: 100 });
+
+/** Integer-array input (≤7) — weekday lists and the like. */
+const numArr = (o: Rec, k: string): number[] | undefined => {
+  const v = o[k];
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length > 7
+    || v.some((n) => typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 6)) {
+    throw new BadRequestException(`${k} must be an array of integers 0–6 (≤7)`);
+  }
+  return v;
+};
+
+/** Routine recurrence spec. */
+const recurrenceInput = (o: Rec, required = true): Rec | undefined => {
+  const v = o.recurrence;
+  if (v === undefined || v === null) {
+    if (required) throw new BadRequestException('recurrence is required');
+    return undefined;
+  }
+  const e = obj(v);
+  return {
+    kind: oneOf(e, 'kind', ['once', 'interval', 'daily', 'weekly'] as const),
+    everyMinutes: optNum(e, 'everyMinutes', { min: 15, max: 1440 }),
+    hour: optNum(e, 'hour', { min: 0, max: 23 }),
+    minute: optNum(e, 'minute', { min: 0, max: 59 }),
+    weekdays: numArr(e, 'weekdays'),
+    weekday: optNum(e, 'weekday', { min: 0, max: 6 }),
+    tz: optStr(e, 'tz', { max: 60 }),
+  };
+};
+
+/** Routine notification preference. */
+const notifyInput = (o: Rec): Rec | undefined => {
+  const v = o.notify;
+  if (v === undefined || v === null) return undefined;
+  const e = obj(v);
+  return {
+    frequency: optOneOf(e, 'frequency', ['INSTANT', 'DIGEST', 'MUTED'] as const),
+    minDisruption: optOneOf(e, 'minDisruption', ['MINOR', 'SIGNIFICANT', 'SEVERE'] as const),
+    cooldownMinutes: optNum(e, 'cooldownMinutes', { min: 0, max: 1440 }),
+  };
+};
+
+/** Routine payload — freeform per kind; the service validates semantics. */
+const payloadInput = (o: Rec): Rec => obj(o.payload ?? {});
 
 /** Route-analysis endpoint — raw point, named place, or saved follow. */
 const optEndpoint = (o: Rec, k: string): Rec | undefined => {
@@ -226,6 +272,7 @@ export interface ActionDeps {
   categories: CategoriesService;
   tasks: ConnectTasksService;
   routes: RoutesService;
+  routines: RoutinesService;
   /** Secondary-scope checks — e.g. locations:precise inside routes.analyze. */
   connections: ConnectionsService;
   config: ConfigService<AppConfig, true>;
@@ -877,27 +924,141 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
   }),
   'personal.route_monitor': act({
     id: 'personal.route_monitor', category: 'PERSONAL',
-    description: 'Create a route/area monitoring task for the user. Approval-gated.',
+    description:
+      'Create a standing monitoring routine — route corridor, watched ' +
+      'area, topic, or report follow-up. Runs server-side on the ' +
+      'recurrence schedule; approval-gated.',
     scope: 'routes:monitor', resourceType: 'connect_task',
     validate: (i) => {
       const o = obj(i);
-      const taskType = optOneOf(o, 'taskType', ['monitor.area', 'monitor.topic', 'watch.incident'] as const)
-        ?? 'monitor.area';
-      const payload = o.payload === undefined ? {} : obj(o.payload);
+      // legacy taskType names map onto routine kinds
+      const legacy: Record<string, string> = {
+        'monitor.area': 'neighbourhood_watch',
+        'monitor.topic': 'topic_monitor',
+        'watch.incident': 'report_watch',
+      };
+      const taskType = optOneOf(o, 'taskType',
+        [...Object.keys(legacy), 'monitor.route', 'routine.digest'] as const);
+      const routineKind = optOneOf(o, 'routineKind',
+        ['route_monitor', 'neighbourhood_watch', 'topic_monitor', 'report_watch', 'corroboration_scout', 'digest'] as const)
+        ?? (taskType ? legacy[taskType as string] ?? (taskType === 'monitor.route' ? 'route_monitor' : 'digest') : 'route_monitor');
+      const payload = payloadInput(o);
+      // Legacy monitor.area payloads carry {targetType, targetId} — map
+      // onto the routine area fields (country watches are too coarse).
+      if (routineKind === 'neighbourhood_watch' && payload.targetType && payload.targetId) {
+        const map: Record<string, string> = {
+          LOCALITY: 'localityId', ADMIN_AREA: 'adminAreaId', LANDMARK: 'landmarkId',
+        };
+        const key = map[String(payload.targetType)];
+        if (!key) fail('targetType must be LOCALITY, ADMIN_AREA or LANDMARK for area watches');
+        payload[key] = payload.targetId;
+        delete payload.targetType; delete payload.targetId;
+      }
       return {
-        taskType,
+        routineKind,
+        name: optStr(o, 'name', { max: 120 }),
         payload,
-        scheduledAt: optStr(o, 'scheduledAt', { max: 40 }),
+        recurrence: recurrenceInput(o, false) ?? { kind: 'interval', everyMinutes: 60 },
+        notify: notifyInput(o),
       };
     },
     run: async (d, ctx, i) => {
-      const t = await d.tasks.create(ctx, {
-        taskType: i.taskType as string,
-        payload: i.payload as never,
-        scheduledAt: i.scheduledAt ? new Date(i.scheduledAt as string) : undefined,
+      const t = await d.routines.create(ctx, {
+        routineKind: i.routineKind as string,
+        name: i.name as string | undefined,
+        payload: i.payload as Record<string, unknown>,
+        recurrence: i.recurrence as never,
+        notify: i.notify as never,
       }, 'routes:monitor');
       return { resourceId: t.id, data: t };
     },
+  }),
+  'personal.create_routine': act({
+    id: 'personal.create_routine', category: 'PERSONAL',
+    description:
+      'Create a standing intelligence routine — route_monitor, ' +
+      'neighbourhood_watch, topic_monitor, report_watch, ' +
+      'corroboration_scout or digest — running server-side on its ' +
+      'recurrence schedule. Approval-gated: the user confirms the watch.',
+    scope: 'routines:manage', resourceType: 'connect_task',
+    validate: (i) => {
+      const o = obj(i);
+      return {
+        routineKind: oneOf(o, 'routineKind',
+          ['route_monitor', 'neighbourhood_watch', 'topic_monitor', 'report_watch', 'corroboration_scout', 'digest'] as const),
+        name: optStr(o, 'name', { max: 120 }),
+        payload: payloadInput(o),
+        recurrence: recurrenceInput(o),
+        notify: notifyInput(o),
+      };
+    },
+    run: async (d, ctx, i) => {
+      const t = await d.routines.create(ctx, {
+        routineKind: i.routineKind as string,
+        name: i.name as string | undefined,
+        payload: i.payload as Record<string, unknown>,
+        recurrence: i.recurrence as never,
+        notify: i.notify as never,
+      });
+      return { resourceId: t.id, data: t };
+    },
+  }),
+  'personal.list_routines': act({
+    id: 'personal.list_routines', category: 'PERSONAL',
+    description: 'List this agent\'s standing routines on the connection.',
+    scope: 'tasks:manage', resourceType: 'connect_task',
+    validate: () => ({}),
+    run: async (d, ctx) => ({ data: await d.routines.listForAgent(ctx) }),
+  }),
+  'personal.update_routine': act({
+    id: 'personal.update_routine', category: 'PERSONAL',
+    description:
+      'Pause, resume or edit a routine — name, payload, schedule or ' +
+      'notification preference. Approval-gated; resuming a failed routine ' +
+      'resets its retry counter.',
+    scope: 'routines:manage', resourceType: 'connect_task',
+    validate: (i) => {
+      const o = obj(i);
+      return {
+        routineId: str(o, 'routineId'),
+        op: oneOf(o, 'op', ['pause', 'resume', 'edit'] as const),
+        name: optStr(o, 'name', { max: 120 }),
+        payload: o.payload === undefined ? undefined : obj(o.payload),
+        recurrence: recurrenceInput(o, false),
+        notify: notifyInput(o),
+      };
+    },
+    run: async (d, ctx, i) => {
+      const t = i.op === 'pause'
+        ? await d.routines.pause(ctx.user, i.routineId as string)
+        : i.op === 'resume'
+          ? await d.routines.resume(ctx.user, i.routineId as string)
+          : await d.routines.update(ctx.user, i.routineId as string, {
+              name: i.name as string | undefined,
+              payload: i.payload as Record<string, unknown> | undefined,
+              recurrence: i.recurrence as never,
+              notify: i.notify as never,
+            });
+      return { resourceId: t.id, data: t };
+    },
+  }),
+  'personal.delete_routine': act({
+    id: 'personal.delete_routine', category: 'PERSONAL',
+    description: 'Delete a standing routine. Approval-gated.',
+    scope: 'routines:manage', resourceType: 'connect_task',
+    validate: (i) => ({ routineId: str(obj(i), 'routineId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.routines.remove(ctx.user, i.routineId as string),
+    }),
+  }),
+  'personal.routine_history': act({
+    id: 'personal.routine_history', category: 'PERSONAL',
+    description: 'Execution history for a routine — the last 50 runs.',
+    scope: 'tasks:manage', resourceType: 'connect_task',
+    validate: (i) => ({ routineId: str(obj(i), 'routineId') }),
+    run: async (d, ctx, i) => ({
+      data: await d.routines.history(ctx.user.id, i.routineId as string),
+    }),
   }),
   'personal.create_collection': act({
     id: 'personal.create_collection', category: 'PERSONAL',

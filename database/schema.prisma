@@ -4013,6 +4013,7 @@ enum ConnectTaskStatus {
   COMPLETED
   FAILED
   CANCELLED
+  PAUSED
 }
 
 enum ConnectActivityStatus {
@@ -4192,16 +4193,48 @@ model ConnectTask {
   runAt        DateTime?         @map("run_at") @db.Timestamptz
   completedAt  DateTime?         @map("completed_at") @db.Timestamptz
   lastError    String?           @map("last_error")
+  /// Routine kind — set for standing routines; null = one-shot task.
+  routineKind  String?           @map("routine_kind")
+  name         String?
+  /// {kind: once|interval|daily|weekly, everyMinutes?, hour?, minute?,
+  ///  weekdays?, weekday?, tz?}
+  recurrence   Json?             @map("recurrence") @db.JsonB
+  /// Notification preference — {frequency: INSTANT|DIGEST|MUTED, minDisruption?…}
+  notify       Json?             @map("notify") @db.JsonB
+  /// Executor bookkeeping — seen ids, last tallies, signatures.
+  state        Json?             @map("state") @db.JsonB
+  lastResult   Json?             @map("last_result") @db.JsonB
+  /// Per-task notification cooldown.
+  cooldownUntil DateTime?        @map("cooldown_until") @db.Timestamptz
   createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz
 
   user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
   connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  runs       ConnectTaskRun[]
 
   @@index([status, scheduledAt])
   @@index([userId, createdAt])
   @@map("connect_tasks")
+}
+
+/// One execution of a task/routine — the audit trail users can inspect.
+model ConnectTaskRun {
+  id         String    @id @default(uuid()) @db.Uuid
+  taskId     String    @map("task_id") @db.Uuid
+  status     String    /// SUCCEEDED | FAILED | SKIPPED
+  summary    String?
+  findings   Int       @default(0)
+  notified   Int       @default(0)
+  error      String?
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz
+
+  task ConnectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, startedAt])
+  @@map("connect_task_runs")
 }
 
 /// A human-approval request raised by an agent for an APPROVAL-class

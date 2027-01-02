@@ -185,6 +185,7 @@ function makeStack(scopes: string[]) {
     notifications: stub<any>({ list: { items: [], meta: {} } }),
     categories: stub<any>({ listActive: [{ id: 'cat-1', key: 'infra', label: 'Infrastructure' }] }),
     routes: stub<any>({ analyze: { findings: [] }, listSaved: { items: [] }, save: { id: 'rt-1' }, remove: { removed: true } }),
+    routines: stub<any>({ create: { id: 'rtn-1' }, listForAgent: [], pause: { id: 'rtn-1' }, resume: { id: 'rtn-1' }, update: { id: 'rtn-1' }, remove: { removed: true }, history: [] }),
     config: { get: () => ({ baseUrl: 'https://app.example' }) },
   };
   const limiter = { assertWithin: jest.fn().mockResolvedValue(undefined) };
@@ -192,7 +193,7 @@ function makeStack(scopes: string[]) {
     prisma, limiter as never, connections, approvals,
     deps.search, deps.intel, deps.map, deps.interactions, deps.social,
     deps.incidents, deps.collections, deps.evidence, deps.verification,
-    deps.notifications, deps.categories, tasks, deps.routes, deps.config as never,
+    deps.notifications, deps.categories, tasks, deps.routes, deps.routines, deps.config as never,
   );
   const mcp = new ConnectMcpService(actions, connections);
   prisma._users.set(USER.id, USER);
@@ -386,6 +387,14 @@ describe('mcp — required behaviours', () => {
       approvalId: sc(res).approval.id,
     });
     expect(sc(done).executionStatus).toBe('SUCCEEDED');
-    expect(stack.prisma.connectTask._rows[0].taskType).toBe('monitor.area');
+    // monitor.area → a standing neighbourhood_watch routine on the task engine
+    expect(stack.deps.routines.create).toHaveBeenCalledWith(
+      expect.objectContaining({ user: expect.objectContaining({ id: 'u1' }) }),
+      expect.objectContaining({
+        routineKind: 'neighbourhood_watch',
+        payload: expect.objectContaining({ adminAreaId: 'aa-1' }),
+      }),
+      'routes:monitor',
+    );
   });
 });
