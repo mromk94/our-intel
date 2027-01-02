@@ -1,0 +1,817 @@
+import { BadRequestException } from '@nestjs/common';
+import type {
+  ConfirmationType, GeoTargetType,
+  MediaKind, NotificationFrequency, ReactionKind,
+} from '@prisma/client';
+import type { PrismaService } from '../../prisma/prisma.service';
+import type { SearchService } from '../search/search.service';
+import type { IntelService } from '../intel/intel.service';
+import type { MapService } from '../map/map.service';
+import type { InteractionsService } from '../interactions/interactions.service';
+import type { SocialService } from '../social/social.service';
+import type { IncidentsService } from '../incidents/incidents.service';
+import type { CollectionsService } from '../collections/collections.service';
+import type { EvidenceService } from '../evidence/evidence.service';
+import type { VerificationService } from '../verification/verification.service';
+import type { NotificationsService } from '../notifications/notifications.service';
+import type { ConnectTasksService } from './tasks.service';
+import type { AgentContext } from './credentials.service';
+
+/* ------------------------------------------------------------------ */
+/* Strict input validation                                             */
+/* ------------------------------------------------------------------ */
+
+type Rec = Record<string, unknown>;
+
+const fail = (msg: string): never => {
+  throw new BadRequestException(`input: ${msg}`);
+};
+
+const obj = (input: unknown): Rec => {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    fail('must be an object');
+  }
+  return input as Rec;
+};
+
+const str = (o: Rec, k: string, opts: { max?: number } = {}): string => {
+  const v = o[k];
+  if (typeof v !== 'string' || v.trim().length === 0) fail(`${k} must be a non-empty string`);
+  const s = (v as string).trim();
+  if (s.length > (opts.max ?? 500)) fail(`${k} exceeds ${opts.max ?? 500} chars`);
+  return s;
+};
+
+const optStr = (o: Rec, k: string, opts: { max?: number } = {}): string | undefined =>
+  o[k] === undefined || o[k] === null ? undefined : str(o, k, opts);
+
+const num = (o: Rec, k: string, opts: { min?: number; max?: number } = {}): number => {
+  const v = o[k];
+  if (typeof v !== 'number' || !Number.isFinite(v)) fail(`${k} must be a number`);
+  const n = v as number;
+  if (opts.min !== undefined && n < opts.min) fail(`${k} below ${opts.min}`);
+  if (opts.max !== undefined && n > opts.max) fail(`${k} above ${opts.max}`);
+  return n;
+};
+
+const optNum = (o: Rec, k: string, opts: { min?: number; max?: number } = {}): number | undefined =>
+  o[k] === undefined || o[k] === null ? undefined : num(o, k, opts);
+
+const optBool = (o: Rec, k: string): boolean | undefined =>
+  o[k] === undefined || o[k] === null
+    ? undefined
+    : typeof o[k] === 'boolean'
+      ? (o[k] as boolean)
+      : fail(`${k} must be a boolean`);
+
+const oneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T => {
+  const v = str(o, k, { max: 60 });
+  if (!(allowed as readonly string[]).includes(v)) {
+    fail(`${k} must be one of ${allowed.join('|')}`);
+  }
+  return v as T;
+};
+
+const optOneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T | undefined =>
+  o[k] === undefined || o[k] === null ? undefined : oneOf(o, k, allowed);
+
+const limit = (o: Rec): number | undefined => optNum(o, 'limit', { min: 1, max: 100 });
+const cursor = (o: Rec): string | undefined => optStr(o, 'cursor', { max: 100 });
+
+/** Whitelist — drop every key not in `allowed` (strict shape). */
+const pick = (o: Rec, allowed: readonly string[]): Rec => {
+  const out: Rec = {};
+  for (const k of allowed) if (o[k] !== undefined) out[k] = o[k];
+  return out;
+};
+
+const GEO_TYPES = ['COUNTRY', 'ADMIN_AREA', 'LOCALITY', 'LANDMARK'] as const;
+const REACTIONS = ['UPVOTE', 'SUPPORT', 'INSIGHTFUL', 'URGENT'] as const;
+const CONFIRMATIONS = [
+  'FIRSTHAND_EYEWITNESS', 'INDEPENDENT_OBSERVER', 'SUPPORTING_EVIDENCE',
+  'SECONDHAND_INFORMATION', 'CONFLICTING_ACCOUNT',
+] as const;
+const MEDIA = ['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT'] as const;
+const VERIF = ['UNVERIFIED', 'CORROBORATED', 'VERIFIED', 'DISPUTED', 'FALSE_OR_RETRACTED'] as const;
+const INCIDENT = ['DEVELOPING', 'ESCALATING', 'STABILIZING', 'RESOLVED', 'MONITORING'] as const;
+const REPORT_TYPES = [
+  'OBSERVATION', 'INCIDENT', 'ANNOUNCEMENT', 'INTELLIGENCE', 'REQUEST', 'CLIP',
+] as const;
+const FREQUENCIES = ['INSTANT', 'DIGEST', 'MUTED'] as const;
+const AROUND_MODES = ['AROUND', 'NEIGHBOURHOOD', 'CITY', 'REGION', 'CUSTOM'] as const;
+const TASK_TYPES = [
+  'monitor.area', 'monitor.topic', 'draft.report', 'summarize.feed',
+  'watch.incident', 'digest.daily', 'custom',
+] as const;
+const COLLECTION_KINDS = ['SAVED', 'CUSTOM', 'WATCH'] as const;
+
+const geoInput = (o: Rec) => pick({
+  countryId: optStr(o, 'countryId'),
+  adminAreaId: optStr(o, 'adminAreaId'),
+  localityId: optStr(o, 'localityId'),
+  categoryId: optStr(o, 'categoryId'),
+  subcategoryId: optStr(o, 'subcategoryId'),
+}, ['countryId', 'adminAreaId', 'localityId', 'categoryId', 'subcategoryId']);
+
+const searchInput = (o: Rec) => ({
+  q: optStr(o, 'q'),
+  ...geoInput(o),
+  from: optStr(o, 'from', { max: 40 }),
+  to: optStr(o, 'to', { max: 40 }),
+  verification: optOneOf(o, 'verification', VERIF),
+  incidentStatus: optOneOf(o, 'incidentStatus', INCIDENT),
+  cursor: cursor(o),
+  limit: limit(o),
+});
+
+const draftInput = (o: Rec) => {
+  const dto = pick({
+    reportType: optOneOf(o, 'reportType', REPORT_TYPES),
+    categoryId: optStr(o, 'categoryId'),
+    subcategoryId: optStr(o, 'subcategoryId'),
+    title: optStr(o, 'title', { max: 200 }),
+    description: optStr(o, 'description', { max: 2000 }),
+    countryId: optStr(o, 'countryId'),
+    adminAreaId: optStr(o, 'adminAreaId'),
+    localityId: optStr(o, 'localityId'),
+    landmarkId: optStr(o, 'landmarkId'),
+    lng: optNum(o, 'lng', { min: -180, max: 180 }),
+    lat: optNum(o, 'lat', { min: -90, max: 90 }),
+    restrictedLng: optNum(o, 'restrictedLng', { min: -180, max: 180 }),
+    restrictedLat: optNum(o, 'restrictedLat', { min: -90, max: 90 }),
+    eventAt: optStr(o, 'eventAt', { max: 40 }),
+    anonymousDisplay: optBool(o, 'anonymousDisplay'),
+    language: optStr(o, 'language', { max: 5 }),
+    addressText: optStr(o, 'addressText', { max: 300 }),
+  }, [
+    'reportType', 'categoryId', 'subcategoryId', 'title', 'description',
+    'countryId', 'adminAreaId', 'localityId', 'landmarkId',
+    'lng', 'lat', 'restrictedLng', 'restrictedLat',
+    'eventAt', 'anonymousDisplay', 'language', 'addressText',
+  ]);
+  return dto;
+};
+
+const evidenceInput = (o: Rec) => ({
+  kind: oneOf(o, 'kind', MEDIA) as MediaKind,
+  url: str(o, 'url', { max: 2000 }),
+  note: optStr(o, 'note', { max: 1000 }),
+  storageKey: optStr(o, 'storageKey', { max: 500 }),
+  mimeType: optStr(o, 'mimeType', { max: 120 }),
+  byteSize: optNum(o, 'byteSize', { min: 1 }),
+  sha256: optStr(o, 'sha256', { max: 128 }),
+  allowPublicView: optBool(o, 'allowPublicView'),
+});
+
+/* ------------------------------------------------------------------ */
+/* The registry                                                        */
+/* ------------------------------------------------------------------ */
+
+export type ActionCategory =
+  'INTELLIGENCE' | 'COMMUNITY' | 'REPORTING' | 'VERIFICATION' | 'PERSONAL';
+
+/** Services the executor injects into every handler — domain modules only. */
+export interface ActionDeps {
+  prisma: PrismaService;
+  search: SearchService;
+  intel: IntelService;
+  map: MapService;
+  interactions: InteractionsService;
+  social: SocialService;
+  incidents: IncidentsService;
+  collections: CollectionsService;
+  evidence: EvidenceService;
+  verification: VerificationService;
+  notifications: NotificationsService;
+  tasks: ConnectTasksService;
+}
+
+export interface ActionResult {
+  /** Affected resource id (must be a UUID to land in the ledger column). */
+  resourceId?: string;
+  /** Structured result payload returned to the agent. */
+  data?: unknown;
+}
+
+export interface ConnectActionDef {
+  id: string;
+  category: ActionCategory;
+  description: string;
+  /** Canonical CONNECT-04 scope this action requires — enforced per call. */
+  scope: string;
+  /** Ledger resourceType label for executions of this action. */
+  resourceType?: string;
+  /** Strict shape → normalized input (unknown keys are dropped). */
+  validate(input: unknown): Rec;
+  /** Runs against existing domain services — never bespoke business logic. */
+  run(deps: ActionDeps, ctx: AgentContext, input: Rec): Promise<ActionResult>;
+}
+
+const act = (d: ConnectActionDef) => d;
+
+/** The bounded action catalog — the ONLY surface agents can execute. */
+export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
+  /* ------------------------------ A. INTELLIGENCE ------------------------------ */
+  'intel.search_reports': act({
+    id: 'intel.search_reports', category: 'INTELLIGENCE',
+    description: 'Full-text + filtered search over published intelligence reports.',
+    scope: 'intel:search', resourceType: 'intel_report',
+    validate: (i) => searchInput(obj(i)),
+    run: async (d, ctx, i) => ({ data: await d.search.run(i as never, ctx.user) }),
+  }),
+  'intel.get_report': act({
+    id: 'intel.get_report', category: 'INTELLIGENCE',
+    description: 'Retrieve a single report by id or public reference.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, ctx, i) => {
+      const r = await d.intel.findOne(i.reportId as string, ctx.user);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'intel.list_reports': act({
+    id: 'intel.list_reports', category: 'INTELLIGENCE',
+    description: 'Page the published intelligence feed (cursor pagination).',
+    scope: 'intel:read', resourceType: 'intel_report',
+    validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => ({ data: await d.intel.list(i as never, ctx.user) }),
+  }),
+  'intel.search_incidents': act({
+    id: 'intel.search_incidents', category: 'INTELLIGENCE',
+    description: 'List incidents (cursor pagination).',
+    scope: 'intel:search', resourceType: 'incident',
+    validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, _ctx, i) => ({ data: await d.incidents.list(i as never) }),
+  }),
+  'intel.get_incident': act({
+    id: 'intel.get_incident', category: 'INTELLIGENCE',
+    description: 'Retrieve a single incident.',
+    scope: 'reports:read', resourceType: 'incident',
+    validate: (i) => ({ incidentId: str(obj(i), 'incidentId') }),
+    run: async (d, _ctx, i) => {
+      const r = await d.incidents.findOne(i.incidentId as string);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'intel.incident_room': act({
+    id: 'intel.incident_room', category: 'INTELLIGENCE',
+    description: 'Retrieve the incident room — live updates and corroboration state.',
+    scope: 'reports:read', resourceType: 'incident',
+    validate: (i) => ({ incidentId: str(obj(i), 'incidentId') }),
+    run: async (d, ctx, i) => {
+      const r = await d.incidents.room(i.incidentId as string, ctx.user);
+      return { resourceId: (r as { incident?: { id?: string } }).incident?.id, data: r };
+    },
+  }),
+  'intel.geo_search': act({
+    id: 'intel.geo_search', category: 'INTELLIGENCE',
+    description: 'Search reports within a geographic bounding box.',
+    scope: 'locations:read', resourceType: 'intel_report',
+    validate: (i) => {
+      const o = obj(i);
+      return {
+        minLng: String(num(o, 'minLng', { min: -180, max: 180 })),
+        minLat: String(num(o, 'minLat', { min: -90, max: 90 })),
+        maxLng: String(num(o, 'maxLng', { min: -180, max: 180 })),
+        maxLat: String(num(o, 'maxLat', { min: -90, max: 90 })),
+        zoom: optNum(o, 'zoom', { min: 1, max: 20 }),
+        categoryId: optStr(o, 'categoryId'),
+        since: optStr(o, 'since', { max: 40 }),
+        verification: optStr(o, 'verification', { max: 30 }),
+        incidentStatus: optStr(o, 'incidentStatus', { max: 30 }),
+        limit: optNum(o, 'limit', { min: 1, max: 50 }),
+      };
+    },
+    run: async (d, ctx, i) => ({ data: await d.map.markers(i as never, ctx.user) }),
+  }),
+  'intel.nearby': act({
+    id: 'intel.nearby', category: 'INTELLIGENCE',
+    description: 'Reports around a point or named place (discovery ring).',
+    scope: 'locations:read', resourceType: 'intel_report',
+    validate: (i) => {
+      const o = obj(i);
+      const mode = optOneOf(o, 'mode', AROUND_MODES);
+      if (!o.lat && !o.lng && !o.localityId && !o.adminAreaId) {
+        fail('one of lat/lng, localityId or adminAreaId is required');
+      }
+      return {
+        lat: optNum(o, 'lat', { min: -90, max: 90 }),
+        lng: optNum(o, 'lng', { min: -180, max: 180 }),
+        localityId: optStr(o, 'localityId'),
+        adminAreaId: optStr(o, 'adminAreaId'),
+        mode,
+        radius: optNum(o, 'radius', { min: 2, max: 500 }),
+        categoryId: optStr(o, 'categoryId'),
+      };
+    },
+    run: async (d, ctx, i) => ({ data: await d.map.around(i as never, ctx.user) }),
+  }),
+  'intel.research_topic': act({
+    id: 'intel.research_topic', category: 'INTELLIGENCE',
+    description: 'Deep-dive a topic — keyword search with temporal and verification filters.',
+    scope: 'intel:research', resourceType: 'intel_report',
+    validate: (i) => ({ ...searchInput(obj(i)), q: str(obj(i), 'q', { max: 300 }) }),
+    run: async (d, ctx, i) => ({ data: await d.search.run(i as never, ctx.user) }),
+  }),
+  'intel.verification_info': act({
+    id: 'intel.verification_info', category: 'INTELLIGENCE',
+    description: 'Verification state of a report — tally, status and explanation.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.verification.explain(i.reportId as string) }),
+  }),
+  'intel.related_reports': act({
+    id: 'intel.related_reports', category: 'INTELLIGENCE',
+    description: 'Reports related to a given report — same category and geography.',
+    scope: 'intel:research', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId'), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => {
+      const src = await d.intel.findOne(i.reportId as string, ctx.user) as {
+        id: string; categoryId?: string | null; countryId?: string | null;
+      };
+      const page = await d.search.run({
+        categoryId: src.categoryId ?? undefined,
+        countryId: src.countryId ?? undefined,
+        limit: ((i.limit as number) ?? 20) + 1,
+      } as never, ctx.user);
+      const items = ((page as { items?: Array<{ id: string }> }).items ?? [])
+        .filter((r) => r.id !== src.id).slice(0, (i.limit as number) ?? 20);
+      return { resourceId: src.id, data: { sourceReportId: src.id, items } };
+    },
+  }),
+
+  /* ------------------------------ B. COMMUNITY ------------------------------ */
+  'community.like': act({
+    id: 'community.like', category: 'COMMUNITY',
+    description: 'React to a report (default UPVOTE — also SUPPORT/INSIGHTFUL/URGENT).',
+    scope: 'reactions:create', resourceType: 'intel_report',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      kind: optOneOf(obj(i), 'kind', REACTIONS) ?? 'UPVOTE',
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.interactions.react(
+        'REPORT', i.reportId as string, i.kind as ReactionKind, ctx.user),
+    }),
+  }),
+  'community.unlike': act({
+    id: 'community.unlike', category: 'COMMUNITY',
+    description: 'Remove a reaction from a report.',
+    scope: 'reactions:create', resourceType: 'intel_report',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      kind: optOneOf(obj(i), 'kind', REACTIONS) ?? 'UPVOTE',
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.interactions.unreact(
+        'REPORT', i.reportId as string, i.kind as ReactionKind, ctx.user),
+    }),
+  }),
+  'community.bookmark': act({
+    id: 'community.bookmark', category: 'COMMUNITY',
+    description: 'Bookmark a report for the user.',
+    scope: 'bookmarks:create', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, ctx, i) => ({ data: await d.interactions.bookmark(i.reportId as string, ctx.user) }),
+  }),
+  'community.unbookmark': act({
+    id: 'community.unbookmark', category: 'COMMUNITY',
+    description: 'Remove a report bookmark.',
+    scope: 'bookmarks:create', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, ctx, i) => ({ data: await d.interactions.unbookmark(i.reportId as string, ctx.user) }),
+  }),
+  'community.follow_location': act({
+    id: 'community.follow_location', category: 'COMMUNITY',
+    description: 'Follow a geography (country, admin area, locality or landmark) for the user.',
+    scope: 'locations:follow', resourceType: 'geo_follow',
+    validate: (i) => ({
+      targetType: oneOf(obj(i), 'targetType', GEO_TYPES) as GeoTargetType,
+      targetId: str(obj(i), 'targetId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.social.followGeo(ctx.user.id, i.targetType as GeoTargetType, i.targetId as string),
+    }),
+  }),
+  'community.unfollow_location': act({
+    id: 'community.unfollow_location', category: 'COMMUNITY',
+    description: 'Unfollow a geography.',
+    scope: 'locations:follow', resourceType: 'geo_follow',
+    validate: (i) => ({
+      targetType: oneOf(obj(i), 'targetType', GEO_TYPES) as GeoTargetType,
+      targetId: str(obj(i), 'targetId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.social.unfollowGeo(ctx.user.id, i.targetType as GeoTargetType, i.targetId as string),
+    }),
+  }),
+  'community.follow_topic': act({
+    id: 'community.follow_topic', category: 'COMMUNITY',
+    description: 'Follow a report category/subcategory for the user.',
+    scope: 'topics:follow', resourceType: 'category_follow',
+    validate: (i) => ({
+      categoryId: str(obj(i), 'categoryId'),
+      subcategoryId: optStr(obj(i), 'subcategoryId'),
+      frequency: optOneOf(obj(i), 'frequency', FREQUENCIES) as NotificationFrequency | undefined,
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.social.followTopic(ctx.user.id, i.categoryId as string, {
+        subcategoryId: i.subcategoryId as string | undefined,
+        frequency: i.frequency as NotificationFrequency | undefined,
+      }),
+    }),
+  }),
+  'community.unfollow_topic': act({
+    id: 'community.unfollow_topic', category: 'COMMUNITY',
+    description: 'Unfollow a report category.',
+    scope: 'topics:follow', resourceType: 'category_follow',
+    validate: (i) => ({
+      categoryId: str(obj(i), 'categoryId'),
+      subcategoryId: optStr(obj(i), 'subcategoryId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.social.unfollowTopic(
+        ctx.user.id, i.categoryId as string, i.subcategoryId as string | undefined),
+    }),
+  }),
+  'community.follow_account': act({
+    id: 'community.follow_account', category: 'COMMUNITY',
+    description: 'Follow another account for the user.',
+    scope: 'accounts:follow', resourceType: 'user_follow',
+    validate: (i) => ({ userId: str(obj(i), 'userId') }),
+    run: async (d, ctx, i) => ({ data: await d.social.follow(ctx.user.id, i.userId as string) }),
+  }),
+  'community.unfollow_account': act({
+    id: 'community.unfollow_account', category: 'COMMUNITY',
+    description: 'Unfollow an account.',
+    scope: 'accounts:follow', resourceType: 'user_follow',
+    validate: (i) => ({ userId: str(obj(i), 'userId') }),
+    run: async (d, ctx, i) => ({ data: await d.social.unfollow(ctx.user.id, i.userId as string) }),
+  }),
+  'community.comment': act({
+    id: 'community.comment', category: 'COMMUNITY',
+    description: 'Post a comment on a report. Approval-gated by scope floor.',
+    scope: 'comments:create', resourceType: 'comment',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      body: str(obj(i), 'body', { max: 4000 }),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.interactions.addComment(
+        i.reportId as string, ctx.user, { body: i.body as string });
+      return { resourceId: (r as { comment?: { id?: string } }).comment?.id, data: r };
+    },
+  }),
+  'community.reply': act({
+    id: 'community.reply', category: 'COMMUNITY',
+    description: 'Reply to an existing comment on a report. Approval-gated.',
+    scope: 'comments:create', resourceType: 'comment',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      parentId: str(obj(i), 'parentId'),
+      body: str(obj(i), 'body', { max: 4000 }),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.interactions.addComment(i.reportId as string, ctx.user, {
+        body: i.body as string, parentId: i.parentId as string,
+      });
+      return { resourceId: (r as { comment?: { id?: string } }).comment?.id, data: r };
+    },
+  }),
+
+  /* ------------------------------ C. REPORTING ------------------------------ */
+  'reporting.create_draft': act({
+    id: 'reporting.create_draft', category: 'REPORTING',
+    description: 'Create a report draft (not published).',
+    scope: 'reports:create', resourceType: 'intel_report',
+    validate: (i) => draftInput(obj(i)),
+    run: async (d, ctx, i) => {
+      const r = await d.intel.createDraft(ctx.user, i as never);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'reporting.update_draft': act({
+    id: 'reporting.update_draft', category: 'REPORTING',
+    description: 'Update an existing report draft.',
+    scope: 'reports:update', resourceType: 'intel_report',
+    validate: (i) => ({ draftId: str(obj(i), 'draftId'), ...draftInput(obj(i)) }),
+    run: async (d, ctx, i) => {
+      const { draftId, ...dto } = i;
+      const r = await d.intel.updateDraft(draftId as string, ctx.user, dto as never);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'reporting.list_drafts': act({
+    id: 'reporting.list_drafts', category: 'REPORTING',
+    description: 'List the user\'s unpublished drafts.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: () => ({}),
+    run: async (d, ctx) => ({ data: await d.intel.listDrafts(ctx.user) }),
+  }),
+  'reporting.check_duplicates': act({
+    id: 'reporting.check_duplicates', category: 'REPORTING',
+    description: 'Pre-flight duplicate check — search before submitting a report.',
+    scope: 'intel:search', resourceType: 'intel_report',
+    validate: (i) => ({ ...searchInput(obj(i)), q: str(obj(i), 'q', { max: 300 }) }),
+    run: async (d, ctx, i) => ({ data: await d.search.run(i as never, ctx.user) }),
+  }),
+  'reporting.sign_evidence_upload': act({
+    id: 'reporting.sign_evidence_upload', category: 'REPORTING',
+    description: 'Get a presigned upload URL for an evidence file on a report.',
+    scope: 'reports:evidence', resourceType: 'intel_evidence',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      kind: oneOf(obj(i), 'kind', MEDIA) as MediaKind,
+      contentType: str(obj(i), 'contentType', { max: 120 }),
+      byteSize: num(obj(i), 'byteSize', { min: 1 }),
+      sha256: optStr(obj(i), 'sha256', { max: 128 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.evidence.signUpload(ctx.user.id, i.reportId as string, {
+        kind: i.kind as MediaKind, contentType: i.contentType as string,
+        byteSize: i.byteSize as number, sha256: i.sha256 as string | undefined,
+      }),
+    }),
+  }),
+  'reporting.attach_evidence': act({
+    id: 'reporting.attach_evidence', category: 'REPORTING',
+    description: 'Attach evidence (uploaded file or external link) to a report. Approval-gated.',
+    scope: 'reports:evidence', resourceType: 'intel_evidence',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId'), ...evidenceInput(obj(i)) }),
+    run: async (d, ctx, i) => {
+      const { reportId, ...dto } = i;
+      const r = await d.evidence.submit(ctx.user.id, reportId as string, dto as never);
+      return { resourceId: (r as { evidence?: { id?: string } }).evidence?.id, data: r };
+    },
+  }),
+  'reporting.submit': act({
+    id: 'reporting.submit', category: 'REPORTING',
+    description: 'Publish a draft as a live report. Always approval-gated.',
+    scope: 'reports:create', resourceType: 'intel_report',
+    validate: (i) => ({ draftId: str(obj(i), 'draftId') }),
+    run: async (d, ctx, i) => {
+      const r = await d.intel.publish(i.draftId as string, ctx.user);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'reporting.update_report': act({
+    id: 'reporting.update_report', category: 'REPORTING',
+    description: 'Post a correction/update to an existing report. Always approval-gated.',
+    scope: 'reports:update', resourceType: 'intel_report',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      reason: optStr(obj(i), 'reason', { max: 500 }),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.intel.correct(i.reportId as string, ctx.user, i.reason as string | undefined);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'reporting.submission_status': act({
+    id: 'reporting.submission_status', category: 'REPORTING',
+    description: 'Retrieve the current state of a report or draft submission.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, ctx, i) => {
+      const r = await d.intel.findOne(i.reportId as string, ctx.user);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'reporting.add_observation': act({
+    id: 'reporting.add_observation', category: 'REPORTING',
+    description: 'File an observation on a report (confirmation taxonomy). Approval-gated.',
+    scope: 'reports:corroborate', resourceType: 'intel_confirmation',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      type: optOneOf(obj(i), 'type', CONFIRMATIONS) ?? 'SECONDHAND_INFORMATION',
+      note: optStr(obj(i), 'note', { max: 1000 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
+        type: i.type as ConfirmationType, note: i.note as string | undefined,
+      }),
+    }),
+  }),
+
+  /* ------------------------------ D. VERIFICATION ------------------------------ */
+  'verification.corroboration_queue': act({
+    id: 'verification.corroboration_queue', category: 'VERIFICATION',
+    description: 'Published reports still unverified — the corroboration queue.',
+    scope: 'reports:corroborate', resourceType: 'intel_report',
+    validate: (i) => ({
+      ...geoInput(obj(i)),
+      verification: 'UNVERIFIED' as const,
+      cursor: cursor(obj(i)),
+      limit: limit(obj(i)),
+    }),
+    run: async (d, ctx, i) => ({ data: await d.search.run(i as never, ctx.user) }),
+  }),
+  'verification.list_evidence': act({
+    id: 'verification.list_evidence', category: 'VERIFICATION',
+    description: 'List evidence attached to a report — analysis input.',
+    scope: 'intel:research', resourceType: 'intel_evidence',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.evidence.listForReport(i.reportId as string) }),
+  }),
+  'verification.attach_source': act({
+    id: 'verification.attach_source', category: 'VERIFICATION',
+    description: 'Attach an independent source to a report. Approval-gated.',
+    scope: 'reports:evidence', resourceType: 'intel_evidence',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId'), ...evidenceInput(obj(i)) }),
+    run: async (d, ctx, i) => {
+      const { reportId, ...dto } = i;
+      const r = await d.evidence.submit(ctx.user.id, reportId as string, dto as never);
+      return { resourceId: (r as { evidence?: { id?: string } }).evidence?.id, data: r };
+    },
+  }),
+  'verification.submit_observation': act({
+    id: 'verification.submit_observation', category: 'VERIFICATION',
+    description: 'Submit a user-authorized observation (eyewitness/corroboration). Approval-gated.',
+    scope: 'reports:corroborate', resourceType: 'intel_confirmation',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      type: optOneOf(obj(i), 'type', CONFIRMATIONS) ?? 'INDEPENDENT_OBSERVER',
+      note: optStr(obj(i), 'note', { max: 1000 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
+        type: i.type as ConfirmationType, note: i.note as string | undefined,
+      }),
+    }),
+  }),
+  'verification.confirm_eyewitness': act({
+    id: 'verification.confirm_eyewitness', category: 'VERIFICATION',
+    description: 'Confirm a report as firsthand eyewitness. Approval-gated.',
+    scope: 'reports:confirm-eyewitness', resourceType: 'intel_confirmation',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      note: optStr(obj(i), 'note', { max: 1000 }),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
+        type: 'FIRSTHAND_EYEWITNESS', note: i.note as string | undefined,
+      }),
+    }),
+  }),
+  'verification.progress': act({
+    id: 'verification.progress', category: 'VERIFICATION',
+    description: 'Verification progress of a report — status, tally, escalation state.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.verification.explain(i.reportId as string) }),
+  }),
+
+  /* ------------------------------ E. PERSONAL ------------------------------ */
+  'personal.save_location': act({
+    id: 'personal.save_location', category: 'PERSONAL',
+    description: 'Save a location for the user (geo follow).',
+    scope: 'locations:follow', resourceType: 'geo_follow',
+    validate: (i) => ({
+      targetType: oneOf(obj(i), 'targetType', GEO_TYPES) as GeoTargetType,
+      targetId: str(obj(i), 'targetId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.social.followGeo(ctx.user.id, i.targetType as GeoTargetType, i.targetId as string),
+    }),
+  }),
+  'personal.saved_locations': act({
+    id: 'personal.saved_locations', category: 'PERSONAL',
+    description: 'List the user\'s saved locations and area follows.',
+    scope: 'locations:read', resourceType: 'geo_follow',
+    validate: () => ({}),
+    run: async (d, ctx) => {
+      const [geo, areas] = await Promise.all([
+        d.prisma.geoFollow.findMany({
+          where: { userId: ctx.user.id },
+          orderBy: { createdAt: 'desc' }, take: 200,
+        }),
+        d.prisma.areaFollow.findMany({
+          where: { userId: ctx.user.id },
+          orderBy: { createdAt: 'desc' }, take: 200,
+        }),
+      ]);
+      return { data: { geoFollows: geo, areaFollows: areas } };
+    },
+  }),
+  'personal.route_monitor': act({
+    id: 'personal.route_monitor', category: 'PERSONAL',
+    description: 'Create a route/area monitoring task for the user. Approval-gated.',
+    scope: 'routes:monitor', resourceType: 'connect_task',
+    validate: (i) => {
+      const o = obj(i);
+      const taskType = optOneOf(o, 'taskType', ['monitor.area', 'monitor.topic', 'watch.incident'] as const)
+        ?? 'monitor.area';
+      const payload = o.payload === undefined ? {} : obj(o.payload);
+      return {
+        taskType,
+        payload,
+        scheduledAt: optStr(o, 'scheduledAt', { max: 40 }),
+      };
+    },
+    run: async (d, ctx, i) => {
+      const t = await d.tasks.create(ctx, {
+        taskType: i.taskType as string,
+        payload: i.payload as never,
+        scheduledAt: i.scheduledAt ? new Date(i.scheduledAt as string) : undefined,
+      });
+      return { resourceId: t.id, data: t };
+    },
+  }),
+  'personal.create_collection': act({
+    id: 'personal.create_collection', category: 'PERSONAL',
+    description: 'Create a private intelligence collection for the user.',
+    scope: 'collections:create', resourceType: 'collection',
+    validate: (i) => ({
+      name: str(obj(i), 'name', { max: 120 }),
+      isPrivate: optBool(obj(i), 'isPrivate'),
+      kind: optOneOf(obj(i), 'kind', COLLECTION_KINDS),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.collections.create(ctx.user.id, i as never);
+      return { resourceId: (r as { id?: string }).id, data: r };
+    },
+  }),
+  'personal.collection_add_item': act({
+    id: 'personal.collection_add_item', category: 'PERSONAL',
+    description: 'Add a report to one of the user\'s collections.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      reportId: str(obj(i), 'reportId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collections.addItem(ctx.user.id, i.collectionId as string, i.reportId as string),
+    }),
+  }),
+  'personal.collection_watch_area': act({
+    id: 'personal.collection_watch_area', category: 'PERSONAL',
+    description: 'Attach a watched geography to a collection.',
+    scope: 'collections:update', resourceType: 'collection',
+    validate: (i) => ({
+      collectionId: str(obj(i), 'collectionId'),
+      targetType: oneOf(obj(i), 'targetType', GEO_TYPES) as GeoTargetType,
+      targetId: str(obj(i), 'targetId'),
+    }),
+    run: async (d, ctx, i) => ({
+      data: await d.collections.addArea(
+        ctx.user.id, i.collectionId as string,
+        i.targetType as GeoTargetType, i.targetId as string),
+    }),
+  }),
+  'personal.list_collections': act({
+    id: 'personal.list_collections', category: 'PERSONAL',
+    description: 'List the user\'s intelligence collections.',
+    scope: 'collections:read', resourceType: 'collection',
+    validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => ({ data: await d.collections.list(ctx.user.id, i as never) }),
+  }),
+  'personal.create_task': act({
+    id: 'personal.create_task', category: 'PERSONAL',
+    description: 'Queue a background task for this agent on the user\'s behalf.',
+    scope: 'tasks:manage', resourceType: 'connect_task',
+    validate: (i) => {
+      const o = obj(i);
+      return {
+        taskType: oneOf(o, 'taskType', TASK_TYPES),
+        payload: o.payload === undefined ? {} : obj(o.payload),
+        scheduledAt: optStr(o, 'scheduledAt', { max: 40 }),
+      };
+    },
+    run: async (d, ctx, i) => {
+      const t = await d.tasks.create(ctx, {
+        taskType: i.taskType as string,
+        payload: i.payload as never,
+        scheduledAt: i.scheduledAt ? new Date(i.scheduledAt as string) : undefined,
+      });
+      return { resourceId: t.id, data: t };
+    },
+  }),
+  'personal.list_tasks': act({
+    id: 'personal.list_tasks', category: 'PERSONAL',
+    description: 'List this agent\'s queued/running/completed tasks on the connection.',
+    scope: 'tasks:manage', resourceType: 'connect_task',
+    validate: (i) => ({ status: optStr(obj(i), 'status', { max: 20 }) }),
+    run: async (d, ctx, i) => ({
+      data: await d.tasks.listForAgent(ctx, i.status as string | undefined),
+    }),
+  }),
+  'personal.cancel_task': act({
+    id: 'personal.cancel_task', category: 'PERSONAL',
+    description: 'Cancel a queued task owned by the user.',
+    scope: 'tasks:manage', resourceType: 'connect_task',
+    validate: (i) => ({ taskId: str(obj(i), 'taskId') }),
+    run: async (d, ctx, i) => {
+      const t = await d.tasks.cancel(ctx.user, i.taskId as string);
+      return { resourceId: t.id, data: t };
+    },
+  }),
+  'personal.notifications': act({
+    id: 'personal.notifications', category: 'PERSONAL',
+    description: 'Read the user\'s notification inbox.',
+    scope: 'notifications:receive', resourceType: 'notification',
+    validate: (i) => ({ cursor: cursor(obj(i)), limit: limit(obj(i)) }),
+    run: async (d, ctx, i) => ({ data: await d.notifications.list(ctx.user.id, i as never) }),
+  }),
+} as const;
+
+export const listActions = (): ConnectActionDef[] => Object.values(CONNECT_ACTIONS);

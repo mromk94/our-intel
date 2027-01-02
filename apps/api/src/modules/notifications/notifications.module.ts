@@ -20,7 +20,7 @@ import { GovernanceModule } from '../governance/governance.module';
     OutboxRelayService,
     { provide: PUSH_PROVIDER, useClass: LogPushProvider },
   ],
-  exports: [NotificationDispatchService],
+  exports: [NotificationDispatchService, NotificationsService],
 })
 export class NotificationsModule implements OnModuleInit {
   constructor(

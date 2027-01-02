@@ -7,5 +7,6 @@ import { EvidenceService } from './evidence.service';
 @Module({
   controllers: [EvidenceController],
   providers: [EvidenceService, RateLimiter, StorageService],
+  exports: [EvidenceService],
 })
 export class EvidenceModule {}

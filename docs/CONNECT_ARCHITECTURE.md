@@ -483,3 +483,54 @@ already persisted the needed fields.
   refusal + raising, alias canonicalization both directions, grant-only
   preset semantics, owner-only/dead-connection refusal, drift repair,
   disable/revoke denial.
+
+## CONNECT-05 — Central action engine (shipped)
+
+- **`actions.registry.ts` — the bounded catalog (50 actions, 5
+  categories).** Every action declares: `id`, `category`, `description`,
+  `requiredScope` (canonical CONNECT-04 key), `riskLevel` (derived),
+  `resourceType`, a strict `validate` (whitelist — unknown keys dropped,
+  typed bounds enforced) and a `run` handler that calls the SAME domain
+  services the first-party app uses (`SearchService`, `IntelService`,
+  `MapService`, `InteractionsService`, `SocialService`, `IncidentsService`,
+  `CollectionsService`, `EvidenceService`, `VerificationService`,
+  `NotificationsService`, `ConnectTasksService`) with the delegating
+  user's context. No provider-specific branches — ChatGPT/Claude/Gemini
+  share this one engine.
+- **`ConnectActionsService` — the pipeline:**
+  resolve action (`UNKNOWN_ACTION`) → `checkScope` per call
+  (`SCOPE_DENIED` + DENIED ledger row — a permitted action can never
+  reach another action's scope) → strict validation → idempotency replay
+  (`connect_activities.idempotency_key`, unique per connection —
+  migration 56; conflict across actions → `IDEMPOTENCY_CONFLICT`) →
+  per-connection rate budget (120/min, Redis) → approval gate →
+  domain handler → SUCCEEDED ledger row (+stored result, 64KB cap) →
+  structured response `{executionStatus, executionId, action, category,
+  resourceType/Id, approvalId, result}`.
+- **Approval gate** — approval-floored scopes (registry tier or
+  user-raised) return `PENDING_APPROVAL` with a payload-bound
+  `ConnectApproval` (`{action, input}`). Execution with `approvalId`
+  verifies: same agent+connection+user, not expired, status APPROVED,
+  **deep-equal input** (`APPROVAL_MISMATCH` + DENIED row), and
+  **single-use** (`consumedAt` stamp → `APPROVAL_CONSUMED`). Verified
+  live end-to-end.
+- **Honest failure** — handler throws → FAILED ledger row + the real
+  error propagates; replaying the key surfaces `EXECUTION_FAILED`, never
+  a fabricated success.
+- **Endpoints** (agent plane, `Bearer oi_at_`):
+  `GET /v1/agent/actions` (catalog personalized — granted +
+  approvalRequired per action), `POST /v1/agent/actions` (execute),
+  `GET /v1/agent/actions/:id` (stored execution, connection-scoped).
+- **Machine codes** — `AllExceptionsFilter` now passes through explicit
+  SCREAMING_SNAKE `code` fields (SCOPE_DENIED, UNKNOWN_ACTION,
+  APPROVAL_MISMATCH, APPROVAL_CONSUMED, APPROVAL_EXPIRED,
+  IDEMPOTENCY_CONFLICT, EXECUTION_FAILED, RATE_LIMITED) — gated regex,
+  platform error contract unchanged elsewhere.
+- **Module wiring** — `exports` added to social/incidents/collections/
+  evidence/map/search/notifications so ConnectModule consumes the real
+  services; no second DI paths.
+- **Specs** — `actions.spec.ts` (20): per-category handler coverage,
+  scope denial + ledger, cross-permission bypass refusal, strict
+  validation, idempotent replay + conflict, honest failure, approval
+  lifecycle (pending → bound → consumed → mismatch → cross-connection
+  injection refused), connection-scoped execution reads.

@@ -74,6 +74,20 @@ export class CreateTaskDto {
   @ApiPropertyOptional() @IsOptional() @IsString() scheduledAt?: string;
 }
 
+// ---- Central action engine ---------------------------------------------
+
+export class ExecuteActionDto {
+  @ApiProperty({ description: 'Catalog action id, e.g. intel.search_reports' })
+  @IsString() @MaxLength(80) action!: string;
+  @ApiPropertyOptional({ description: 'Action input — validated strictly per action' })
+  @IsOptional() @IsObject() input?: Record<string, unknown>;
+  @ApiPropertyOptional({ description: 'Replay-safe key — same key returns the stored execution' })
+  @IsOptional() @IsString() @MaxLength(120) idempotencyKey?: string;
+  @ApiPropertyOptional({ description: 'Approved ConnectApproval id — required when the action is approval-gated' })
+  @IsOptional() @IsString() approvalId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}
+
 // ---- OAuth / device -----------------------------------------------------
 
 export class OAuthTokenDto {

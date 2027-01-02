@@ -372,6 +372,7 @@ export class ConnectionsService {
     action: string; resourceType?: string; resourceId?: string;
     executionStatus: 'SUCCEEDED' | 'DENIED' | 'FAILED';
     metadata?: Record<string, unknown>; ip?: string;
+    idempotencyKey?: string;
   }) {
     return this.prisma.connectActivity.create({
       data: {
@@ -383,6 +384,7 @@ export class ConnectionsService {
         resourceId: input.resourceId ?? null,
         executionStatus: input.executionStatus,
         metadata: (input.metadata ?? null) as never,
+        idempotencyKey: input.idempotencyKey ?? null,
         ip: input.ip ?? null,
       },
     });

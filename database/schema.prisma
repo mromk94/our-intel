@@ -4006,6 +4006,8 @@ model ConnectActivity {
   resourceId      String?                @map("resource_id") @db.Uuid
   executionStatus ConnectActivityStatus  @map("execution_status")
   metadata        Json?                  @db.JsonB
+  /// Caller-supplied idempotency key — unique per connection when present.
+  idempotencyKey  String?                @map("idempotency_key")
   ip              String?
   createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz
 
@@ -4016,6 +4018,7 @@ model ConnectActivity {
   @@index([userId, createdAt])
   @@index([agentId, createdAt])
   @@index([connectionId, createdAt])
+  @@unique([connectionId, idempotencyKey])
   @@map("connect_activities")
 }
 

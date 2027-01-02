@@ -8,7 +8,8 @@ import { ConnectionsService } from './connections.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { AgentTokenGuard, Agent, RequireAgentScope } from './agent-token.guard';
-import { ApprovalRequestDto, CreateTaskDto, RefreshCredentialDto } from './connect.dto';
+import { ConnectActionsService } from './actions.service';
+import { ApprovalRequestDto, CreateTaskDto, ExecuteActionDto, RefreshCredentialDto } from './connect.dto';
 
 /**
  * The agent plane — every route requires `Bearer oi_at_…`.
@@ -25,6 +26,7 @@ export class ConnectAgentController {
     private readonly connections: ConnectionsService,
     private readonly approvals: ConnectApprovalsService,
     private readonly tasks: ConnectTasksService,
+    private readonly actions: ConnectActionsService,
   ) {}
 
   @Get('me')
@@ -83,6 +85,26 @@ export class ConnectAgentController {
   @Get('tasks')
   listTasks(@Agent() ctx: AgentContext, @Query('status') status?: string) {
     return this.tasks.listForAgent(ctx, status);
+  }
+
+  /* --------------------- Central action engine --------------------- */
+
+  @Get('actions')
+  @ApiOperation({ summary: 'The action catalog, personalized to this connection\'s grants' })
+  actionCatalog(@Agent() ctx: AgentContext) {
+    return this.actions.catalog(ctx);
+  }
+
+  @Post('actions')
+  @ApiOperation({ summary: 'Execute a catalog action through the central engine' })
+  executeAction(@Agent() ctx: AgentContext, @Body() dto: ExecuteActionDto) {
+    return this.actions.execute(ctx, dto);
+  }
+
+  @Get('actions/:id')
+  @ApiOperation({ summary: 'Retrieve a stored execution (this connection only)' })
+  getExecution(@Agent() ctx: AgentContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.actions.getExecution(ctx, id);
   }
 }
 

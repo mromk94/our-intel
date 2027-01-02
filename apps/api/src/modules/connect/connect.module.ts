@@ -1,10 +1,22 @@
 import { Module } from '@nestjs/common';
+import { RateLimiter } from '../../common/rate-limit';
+import { SearchModule } from '../search/search.module';
+import { IntelModule } from '../intel/intel.module';
+import { MapModule } from '../map/map.module';
+import { InteractionsModule } from '../interactions/interactions.module';
+import { SocialModule } from '../social/social.module';
+import { IncidentsModule } from '../incidents/incidents.module';
+import { CollectionsModule } from '../collections/collections.module';
+import { EvidenceModule } from '../evidence/evidence.module';
+import { VerificationModule } from '../verification/verification.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { ConnectAgentsService } from './agents.service';
 import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
 import { ConnectApprovalsService } from './approvals.service';
 import { ConnectTasksService } from './tasks.service';
 import { ConnectOAuthService } from './oauth.service';
+import { ConnectActionsService } from './actions.service';
 import { AgentTokenGuard } from './agent-token.guard';
 import { ConnectController } from './connect.controller';
 import { ConnectOAuthController } from './oauth.controller';
@@ -18,6 +30,14 @@ import { ConnectAdminController } from './admin.controller';
  * execution into domain services lands with the executor prompt.
  */
 @Module({
+  // Domain modules the central action engine binds to — each exports the
+  // service the first-party controllers use; the executor never builds a
+  // second path around business logic.
+  imports: [
+    SearchModule, IntelModule, MapModule, InteractionsModule, SocialModule,
+    IncidentsModule, CollectionsModule, EvidenceModule, VerificationModule,
+    NotificationsModule,
+  ],
   providers: [
     ConnectAgentsService,
     ConnectionsService,
@@ -25,7 +45,9 @@ import { ConnectAdminController } from './admin.controller';
     ConnectApprovalsService,
     ConnectTasksService,
     ConnectOAuthService,
+    ConnectActionsService,
     AgentTokenGuard,
+    RateLimiter,
   ],
   controllers: [ConnectController, ConnectOAuthController, ConnectAgentController, ConnectAgentAuthController, ConnectAdminController],
   exports: [ConnectionsService, CredentialsService],

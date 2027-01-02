@@ -55,6 +55,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
           message = parsed.error_description;
           details = { error: parsed.error, error_description: parsed.error_description };
         }
+        // Machine-consumable codes — an author who sets an explicit
+        // SCREAMING_SNAKE code on an exception body intends it to surface
+        // (e.g. CONNECT's SCOPE_DENIED / APPROVAL_MISMATCH). Gated to the
+        // code shape so arbitrary bodies can't inject stray values.
+        else if (typeof parsed.code === 'string' && /^[A-Z][A-Z0-9_]{2,40}$/.test(parsed.code)) {
+          code = parsed.code;
+        }
       } else {
         message = exception.message;
       }
