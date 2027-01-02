@@ -58,6 +58,11 @@ export const MCP_TOOLS: McpToolDef[] = [
     inputSchema: { q: opt(s(300)), ...SEARCH_FILTERS, ...EXEC },
   }),
   tool({
+    name: 'list_categories', action: 'intel.list_categories',
+    description: 'The active report taxonomy — categories and subcategories. ALWAYS classify against these ids before prepare_report; never invent a category.',
+    inputSchema: { ...EXEC },
+  }),
+  tool({
     name: 'get_report', action: 'intel.get_report',
     description: 'Retrieve one report by id or public reference (e.g. OI-DEMO-0039) — full body, geography, verification state.',
     inputSchema: { reportId: s(), ...EXEC },

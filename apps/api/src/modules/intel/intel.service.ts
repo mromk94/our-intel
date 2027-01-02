@@ -160,7 +160,10 @@ export class IntelService {
    * autosave target: a composer crash never loses work. Nothing leaves
    * the device publicly until `publish()` validates and transitions.
    */
-  async createDraft(user: User, dto: DraftIntelDto) {
+  async createDraft(
+    user: User, dto: DraftIntelDto,
+    provenance?: { via: 'HUMAN' | 'AI_ASSISTED'; agentId?: string },
+  ) {
     const id = crypto.randomUUID();
     const publicRef = await this.nextPublicRef();
     const hasPoint = dto.lng != null && dto.lat != null;
@@ -169,7 +172,7 @@ export class IntelService {
         id, public_ref, author_id, report_type, category_id, subcategory_id,
         title, description, country_id, admin_area_id, locality_id, landmark_id,
         address_text, public_location, restricted_location, event_at,
-        lifecycle, anonymous_display, language, updated_at
+        lifecycle, anonymous_display, language, authored_via, author_agent_id, updated_at
       ) VALUES (
         ${id}::uuid, ${publicRef}, ${user.id}::uuid,
         ${dto.reportType ?? 'OBSERVATION'}::"IntelReportType",
@@ -186,6 +189,8 @@ export class IntelService {
         ${dto.eventAt ? new Date(dto.eventAt) : null},
         'DRAFT'::"ReportLifecycle",
         ${dto.anonymousDisplay ?? false}, ${dto.language ?? 'en'}::char(5),
+        ${provenance?.via ?? 'HUMAN'}::"ReportProvenance",
+        ${provenance?.agentId ?? null}::uuid,
         CURRENT_TIMESTAMP
       )`;
     return this.findOne(id, user);
@@ -256,7 +261,10 @@ export class IntelService {
    * publishes a report missing a country, a meaningful area, a category,
    * or a substantive description.
    */
-  async publish(id: string, user: User) {
+  async publish(
+    id: string, user: User,
+    provenance?: { agentId?: string; approved?: boolean },
+  ) {
     const report = await this.prisma.intelReport.findFirst({
       where: { ...idOrPublicRef(id), deletedAt: null },
     });
@@ -316,10 +324,20 @@ export class IntelService {
       throw new BadRequestException({ message: 'Report cannot be published', failures });
     }
 
+    // Provenance finalizes at publish — stamped from the trusted caller
+    // context, never from request input.
+    const finalVia = provenance?.agentId
+      ? provenance.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED'
+      : report.authoredVia === 'AI_ASSISTED' ? 'AI_PREPARED_HUMAN_APPROVED' : report.authoredVia;
+
     await this.prisma.$transaction(async (tx) => {
       await tx.intelReport.update({
         where: { id: report.id },
-        data: { lifecycle: 'PUBLISHED', publishedAt: new Date() },
+        data: {
+          lifecycle: 'PUBLISHED', publishedAt: new Date(),
+          authoredVia: finalVia,
+          authorAgentId: provenance?.agentId ?? report.authorAgentId,
+        },
       });
       await tx.outboxEvent.create({
         data: {

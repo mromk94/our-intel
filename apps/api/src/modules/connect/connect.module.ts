@@ -10,6 +10,7 @@ import { CollectionsModule } from '../collections/collections.module';
 import { EvidenceModule } from '../evidence/evidence.module';
 import { VerificationModule } from '../verification/verification.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { CategoriesModule } from '../categories/categories.module';
 import { ConnectAgentsService } from './agents.service';
 import { ConnectionsService } from './connections.service';
 import { CredentialsService } from './credentials.service';
@@ -38,7 +39,7 @@ import { ConnectMcpController, ConnectMcpMetadataController } from './mcp.contro
   imports: [
     SearchModule, IntelModule, MapModule, InteractionsModule, SocialModule,
     IncidentsModule, CollectionsModule, EvidenceModule, VerificationModule,
-    NotificationsModule,
+    NotificationsModule, CategoriesModule,
   ],
   providers: [
     ConnectAgentsService,

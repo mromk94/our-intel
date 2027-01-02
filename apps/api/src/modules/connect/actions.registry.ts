@@ -14,8 +14,11 @@ import type { CollectionsService } from '../collections/collections.service';
 import type { EvidenceService } from '../evidence/evidence.service';
 import type { VerificationService } from '../verification/verification.service';
 import type { NotificationsService } from '../notifications/notifications.service';
+import type { CategoriesService } from '../categories/categories.service';
 import type { ConnectTasksService } from './tasks.service';
 import type { AgentContext } from './credentials.service';
+import type { ConfigService } from '@nestjs/config';
+import type { AppConfig } from '../../config/configuration';
 
 /* ------------------------------------------------------------------ */
 /* Strict input validation                                             */
@@ -183,7 +186,15 @@ export interface ActionDeps {
   evidence: EvidenceService;
   verification: VerificationService;
   notifications: NotificationsService;
+  categories: CategoriesService;
   tasks: ConnectTasksService;
+  config: ConfigService<AppConfig, true>;
+}
+
+/** Execution context handed to handlers — provenance facts, not input. */
+export interface ActionMeta {
+  approved: boolean;
+  approvalId?: string;
 }
 
 export interface ActionResult {
@@ -203,8 +214,13 @@ export interface ConnectActionDef {
   resourceType?: string;
   /** Strict shape → normalized input (unknown keys are dropped). */
   validate(input: unknown): Rec;
-  /** Runs against existing domain services — never bespoke business logic. */
-  run(deps: ActionDeps, ctx: AgentContext, input: Rec): Promise<ActionResult>;
+  /**
+   * Runs against existing domain services — never bespoke business logic.
+   * `meta` carries execution context the handler may need (e.g. whether a
+   * human-approved approval authorized this run — used to stamp report
+   * provenance server-side).
+   */
+  run(deps: ActionDeps, ctx: AgentContext, input: Rec, meta?: ActionMeta): Promise<ActionResult>;
 }
 
 const act = (d: ConnectActionDef) => d;
@@ -228,6 +244,13 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
       const r = await d.intel.findOne(i.reportId as string, ctx.user);
       return { resourceId: (r as { id?: string }).id, data: r };
     },
+  }),
+  'intel.list_categories': act({
+    id: 'intel.list_categories', category: 'INTELLIGENCE',
+    description: 'The active report taxonomy — categories with their subcategories. Use to classify an incident before preparing a draft.',
+    scope: 'intel:read', resourceType: 'intel_category',
+    validate: () => ({}),
+    run: async (d) => ({ data: await d.categories.listActive() }),
   }),
   'intel.list_reports': act({
     id: 'intel.list_reports', category: 'INTELLIGENCE',
@@ -486,7 +509,10 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     scope: 'reports:create', resourceType: 'intel_report',
     validate: (i) => draftInput(obj(i)),
     run: async (d, ctx, i) => {
-      const r = await d.intel.createDraft(ctx.user, i as never);
+      // Provenance stamped server-side — agents can never assert HUMAN.
+      const r = await d.intel.createDraft(ctx.user, i as never, {
+        via: 'AI_ASSISTED', agentId: ctx.agent.id,
+      });
       return { resourceId: (r as { id?: string }).id, data: r };
     },
   }),
@@ -549,9 +575,27 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     description: 'Publish a draft as a live report. Always approval-gated.',
     scope: 'reports:create', resourceType: 'intel_report',
     validate: (i) => ({ draftId: str(obj(i), 'draftId') }),
-    run: async (d, ctx, i) => {
-      const r = await d.intel.publish(i.draftId as string, ctx.user);
-      return { resourceId: (r as { id?: string }).id, data: r };
+    run: async (d, ctx, i, meta) => {
+      const r = await d.intel.publish(i.draftId as string, ctx.user, {
+        agentId: ctx.agent.id, approved: meta?.approved ?? false,
+      }) as {
+        id: string; publicRef: string; lifecycle: string;
+        verificationStatus: string; visibility?: string;
+      };
+      const base = d.config.get('web', { infer: true }).baseUrl;
+      return {
+        resourceId: r.id,
+        data: {
+          reportId: r.id,
+          publicRef: r.publicRef,
+          status: r.lifecycle,
+          publicationStatus: 'PUBLISHED',
+          verificationStatus: r.verificationStatus,
+          url: `${base}/reports/${r.publicRef}`,
+          provenance: meta?.approved ? 'AI_PREPARED_HUMAN_APPROVED' : 'AGENT_SUBMITTED',
+          report: r,
+        },
+      };
     },
   }),
   'reporting.update_report': act({

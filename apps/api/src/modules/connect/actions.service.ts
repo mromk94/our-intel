@@ -17,6 +17,9 @@ import { CollectionsService } from '../collections/collections.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { VerificationService } from '../verification/verification.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { CategoriesService } from '../categories/categories.service';
+import { ConfigService } from '@nestjs/config';
+import type { AppConfig } from '../../config/configuration';
 import { ConnectTasksService } from './tasks.service';
 import { ConnectionsService } from './connections.service';
 import { ConnectApprovalsService } from './approvals.service';
@@ -71,7 +74,9 @@ export class ConnectActionsService {
     private readonly evidence: EvidenceService,
     private readonly verification: VerificationService,
     private readonly notifications: NotificationsService,
+    private readonly categories: CategoriesService,
     private readonly tasks: ConnectTasksService,
+    private readonly config: ConfigService<AppConfig, true>,
   ) {}
 
   private deps(): ActionDeps {
@@ -80,7 +85,8 @@ export class ConnectActionsService {
       map: this.map, interactions: this.interactions, social: this.social,
       incidents: this.incidents, collections: this.collections,
       evidence: this.evidence, verification: this.verification,
-      notifications: this.notifications, tasks: this.tasks,
+      notifications: this.notifications, categories: this.categories,
+      tasks: this.tasks, config: this.config,
     };
   }
 
@@ -170,7 +176,10 @@ export class ConnectActionsService {
     // ---- 6. Execute against the domain service — honestly. ----------
     let result;
     try {
-      result = await action.run(this.deps(), ctx, input);
+      result = await action.run(this.deps(), ctx, input, {
+        approved: approval?.status === 'APPROVED',
+        approvalId: approval?.id,
+      });
     } catch (err) {
       await this.connections.recordActivity({
         userId: ctx.user.id, agentId: ctx.agent.id, connectionId: ctx.connection.id,

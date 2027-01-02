@@ -47,7 +47,20 @@ export class ConnectMcpService {
           'get_connection_status / get_agent_permissions to see what is authorized. ' +
           'Reads execute immediately; approval-gated tools return PENDING_APPROVAL — tell the ' +
           'user what needs approving, then retry with the returned approvalId once approved. ' +
-          'Never claim an action succeeded unless executionStatus is SUCCEEDED.',
+          'Never claim an action succeeded unless executionStatus is SUCCEEDED.\n\n' +
+          'REPORT FILING WORKFLOW — when the user asks to file a report: ' +
+          '(1) UNDERSTAND — extract category, location, time, description, ongoing-state, ' +
+          'evidence from what the user said. (2) ASK for anything missing — never invent ' +
+          'locations, times, descriptions or observations. (3) run list_categories and map ' +
+          'to a real category id — never fabricate one. (4) run check_duplicate_reports and ' +
+          'show possible matches without merging. (5) run prepare_report to create the draft. ' +
+          '(6) SHOW the user the complete draft and require their explicit confirmation. ' +
+          '(7) run submit_report — it needs the approvalId from your approval request. ' +
+          '(8) Report back the publicRef, status, verification status and url. ' +
+          'Attach evidence with attach_report_evidence after submission. ' +
+          'NEVER fabricate eyewitness testimony, locations, dates, evidence or personal ' +
+          'observations — every claim must come from the user\'s own words. ' +
+          'Reports you prepare are stamped as AI-authored automatically.',
       },
     );
     for (const def of MCP_TOOLS) {

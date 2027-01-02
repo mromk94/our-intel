@@ -260,6 +260,9 @@ const makeDeps = () => ({
   notifications: {
     list: jest.fn().mockResolvedValue({ items: [], meta: {} }),
   },
+  categories: {
+    listActive: jest.fn().mockResolvedValue([{ id: 'cat-1', key: 'infrastructure', label: 'Infrastructure' }]),
+  },
 });
 
 function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
@@ -276,7 +279,8 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.search as never, deps.intel as never, deps.map as never,
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
-    deps.notifications as never, tasks,
+    deps.notifications as never, deps.categories as never, tasks,
+    { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);
   return { prisma, agents, connections, approvals, tasks, actions, deps, limiter };
@@ -512,7 +516,7 @@ describe('action engine — category coverage', () => {
 
   it('REPORTING — draft lifecycle runs through intel service; submit is approval-floored', async () => {
     const stack = makeStack([]);
-    const { ctx } = await makeCtx(stack, ['reports:create', 'reports:read', 'reports:update']);
+    const { ctx, agent } = await makeCtx(stack, ['reports:create', 'reports:read', 'reports:update']);
     // drafts write → approval floor raises PENDING (RESTRICTED tier)
     const draft: any = await stack.actions.execute(ctx, {
       action: 'reporting.create_draft',
@@ -520,7 +524,7 @@ describe('action engine — category coverage', () => {
     });
     expect(draft.executionStatus).toBe('PENDING_APPROVAL');
     expect(stack.deps.intel.createDraft).not.toHaveBeenCalled();
-    // approve and execute
+    // approve and execute — provenance stamped server-side from ctx
     const appr = stack.prisma.connectApproval._rows[0];
     appr.status = 'APPROVED'; appr.approvedAt = new Date();
     const done: any = await stack.actions.execute(ctx, {
@@ -530,9 +534,35 @@ describe('action engine — category coverage', () => {
     });
     expect(done.executionStatus).toBe('SUCCEEDED');
     expect(done.resourceId).toBe('22222222-2222-4222-8222-222222222222');
+    expect(stack.deps.intel.createDraft).toHaveBeenCalledWith(
+      USER, expect.anything(), { via: 'AI_ASSISTED', agentId: agent.id });
     // drafts list is a plain read — no approval
     const list: any = await stack.actions.execute(ctx, { action: 'reporting.list_drafts', input: {} });
     expect(list.executionStatus).toBe('SUCCEEDED');
+  });
+
+  it('REPORTING — submit stamps provenance + returns publicRef, status and link', async () => {
+    const stack = makeStack([]);
+    stack.deps.intel.publish.mockResolvedValue({
+      id: '33333333-3333-4333-8333-333333333333',
+      publicRef: 'OI-2027-0042', lifecycle: 'PUBLISHED',
+      verificationStatus: 'UNVERIFIED', visibility: 'PUBLIC',
+    });
+    const { ctx, agent } = await makeCtx(stack, ['reports:create']);
+    const pending: any = await stack.actions.execute(ctx, {
+      action: 'reporting.submit', input: { draftId: 'draft-1' },
+    });
+    expect(pending.executionStatus).toBe('PENDING_APPROVAL');
+    const appr = stack.prisma.connectApproval._rows[0];
+    appr.status = 'APPROVED'; appr.approvedAt = new Date();
+    const done: any = await stack.actions.execute(ctx, {
+      action: 'reporting.submit', input: { draftId: 'draft-1' }, approvalId: appr.id,
+    });
+    expect(stack.deps.intel.publish).toHaveBeenCalledWith(
+      'draft-1', USER, { agentId: agent.id, approved: true });
+    expect(done.result.publicRef).toBe('OI-2027-0042');
+    expect(done.result.provenance).toBe('AI_PREPARED_HUMAN_APPROVED');
+    expect(done.result.url).toBe('https://app.example/reports/OI-2027-0042');
   });
 
   it('VERIFICATION — queue is UNVERIFIED-only; evidence listing needs intel:research', async () => {

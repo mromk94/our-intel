@@ -88,6 +88,20 @@ enum ReportLifecycle {
   REMOVED
 }
 
+/// Who authored the report — server-stamped, never client-supplied.
+/// Agents can only ever produce the three non-HUMAN values; the value
+/// is finalized at publish time.
+enum ReportProvenance {
+  /// Drafted + submitted by the user in the app.
+  HUMAN
+  /// Prepared by an AI agent, still open for human review.
+  AI_ASSISTED
+  /// Prepared by an AI agent, submitted after explicit human approval.
+  AI_PREPARED_HUMAN_APPROVED
+  /// Submitted directly by an authorized agent (no approval step).
+  AGENT_SUBMITTED
+}
+
 enum MediaKind {
   IMAGE
   VIDEO
@@ -1072,6 +1086,10 @@ model IntelReport {
   /// Clips — deduplicated view counter (IntelView backs the count).
   viewCount          Int                                    @default(0) @map("view_count")
   language           String                                 @default("en") @db.Char(5)
+  /// Authoring provenance — stamped server-side, never from request input.
+  authoredVia        ReportProvenance                       @default(HUMAN) @map("authored_via")
+  /// The CONNECT agent that authored/submitted (null for human-authored).
+  authorAgentId      String?                                @map("author_agent_id") @db.Uuid
   createdAt          DateTime                               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime                               @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt          DateTime?                              @map("deleted_at") @db.Timestamptz
@@ -1079,6 +1097,7 @@ model IntelReport {
   deletionReason     String?                                @map("deletion_reason")
 
   author          User?                  @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  authorAgent     ConnectAgent?          @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
   linkedReport    IntelReport?           @relation("short_link", fields: [linkedReportId], references: [id], onDelete: SetNull)
   shortLinks      IntelReport[]          @relation("short_link")
   broadcastLinks  LiveBroadcast[]        @relation("broadcast_link")
@@ -1107,6 +1126,7 @@ model IntelReport {
   @@index([countryId, createdAt(sort: Desc)])
   @@index([adminAreaId, createdAt(sort: Desc)])
   @@index([authorId])
+  @@index([authorAgentId])
   @@index([categoryId])
   @@index([verificationStatus])
   @@index([incidentStatus])
@@ -3910,6 +3930,8 @@ model ConnectAgent {
   approvals   ConnectApproval[]
   authCodes   ConnectAuthCode[]
   deviceCodes ConnectDeviceCode[]
+  /// Reports authored/submitted through this agent (provenance).
+  authoredReports IntelReport[]
 
   @@index([developerId])
   @@index([status])

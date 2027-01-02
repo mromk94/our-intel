@@ -580,3 +580,36 @@ already persisted the needed fields.
 - **Live-verified** — initialize, tools/list (33), get_connection_status,
   search_reports (real data), SCOPE_DENIED + guidance, PENDING_APPROVAL,
   unauthenticated 401.
+
+## CONNECT-07 — Conversational report filing + provenance (shipped)
+
+- **ReportProvenance** (migration 57) — `intel_reports.authored_via`
+  (HUMAN / AI_ASSISTED / AI_PREPARED_HUMAN_APPROVED / AGENT_SUBMITTED) +
+  `author_agent_id` FK → connect_agents. **Server-stamped only** — the
+  draft insert + publish write it from the trusted caller context; no
+  request field can claim HUMAN.
+- **Stamping points** — `intel.createDraft(user, dto, provenance?)` stamps
+  `AI_ASSISTED` when invoked through the action engine;
+  `intel.publish(id, user, provenance?)` finalizes:
+  agent+approval → `AI_PREPARED_HUMAN_APPROVED`, agent without approval →
+  `AGENT_SUBMITTED`, human publishing an AI_ASSISTED draft →
+  `AI_PREPARED_HUMAN_APPROVED`. The executor now hands handlers `meta`
+  `{approved, approvalId}` — provenance facts, not input.
+- **`intel.list_categories`** action (`intel:read`) →
+  `CategoriesService.listActive` — agents classify against the real
+  taxonomy, never an invented category. MCP tool `list_categories`.
+- **Enriched submit response** — `{reportId, publicRef, status,
+  publicationStatus, verificationStatus, url, provenance, report}` —
+  the conversational STEP 9 payload.
+- **MCP server instructions** now carry the 9-step filing workflow:
+  understand → ask for missing info (never invent) → list_categories →
+  check_duplicate_reports → prepare_report → show draft → submit_report
+  with approvalId → report ref/status/url — plus explicit anti-fabrication
+  rules (no invented testimony, locations, dates, evidence).
+- **Evidence** — `attach_report_evidence` + `reporting.sign_evidence_upload`
+  reuse the existing evidence/media pipeline (presign → submit with
+  provenance fields) post-publish.
+- **Verified live** — draft → `AI_ASSISTED` + agent id in DB → publish
+  gate refused an incomplete draft honestly (FAILED row, approval not
+  consumed) → area added → publish → `AI_PREPARED_HUMAN_APPROVED`,
+  `OI-2027-0008` PUBLISHED, enriched response payload.
