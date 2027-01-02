@@ -174,7 +174,12 @@ function intelSvc(report: Record<string, unknown> | null) {
     intelReport: {
       findFirst: jest.fn().mockResolvedValue(report),
       findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
     },
+    // Geo delegates feed normalizeGeo — area 'aa-1' → country 'c-1'.
+    landmark: { findUnique: jest.fn().mockResolvedValue(null) },
+    locality: { findUnique: jest.fn().mockResolvedValue(null) },
+    administrativeArea: { findUnique: jest.fn().mockResolvedValue({ countryId: 'c-1' }) },
     intelRevision: { findMany: jest.fn().mockResolvedValue([]) },
     userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
     communityRestriction: { findMany: jest.fn().mockResolvedValue([]) },

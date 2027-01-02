@@ -65,6 +65,45 @@ export class IntelService {
   ) {}
 
   /**
+   * Geography normalization — composers (and agents) can name ANY depth:
+   * a landmark pick, a locality hit, a browsed admin area. The publish
+   * gate requires a country, so backfill missing ancestor ids from the
+   * deepest provided id — and let it WIN over shallower ids, so picking
+   * a Lagos locality after browsing a US area can't leave a stale
+   * country behind. Only non-null columns override.
+   */
+  private async normalizeGeo(dto: {
+    countryId?: string | null; adminAreaId?: string | null;
+    localityId?: string | null; landmarkId?: string | null;
+  }) {
+    let { countryId, adminAreaId, localityId, landmarkId } = dto;
+    if (landmarkId) {
+      const lm = await this.prisma.landmark.findUnique({
+        where: { id: landmarkId },
+        select: { localityId: true, adminAreaId: true },
+      });
+      localityId = lm?.localityId ?? localityId;
+      adminAreaId = lm?.adminAreaId ?? adminAreaId;
+    }
+    if (localityId) {
+      const l = await this.prisma.locality.findUnique({
+        where: { id: localityId },
+        select: { adminAreaId: true, countryId: true },
+      });
+      adminAreaId = l?.adminAreaId ?? adminAreaId;
+      countryId = l?.countryId ?? countryId;
+    }
+    if (adminAreaId) {
+      const a = await this.prisma.administrativeArea.findUnique({
+        where: { id: adminAreaId },
+        select: { countryId: true },
+      });
+      countryId = a?.countryId ?? countryId;
+    }
+    return { countryId, adminAreaId, localityId, landmarkId };
+  }
+
+  /**
    * Public rows — anonymous reports hide BOTH author fields. `authorId`
    * must be nulled too or the relation strip does nothing; staff
    * deanonymization goes through the audited reveal endpoint instead.
@@ -87,8 +126,9 @@ export class IntelService {
   }
 
   async create(user: User, dto: CreateIntelDto) {
+    const geo = await this.normalizeGeo(dto);
     await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
-      countryId: dto.countryId, adminAreaId: dto.adminAreaId, localityId: dto.localityId,
+      countryId: geo.countryId, adminAreaId: geo.adminAreaId, localityId: geo.localityId,
     });
     // Same publish gate the draft path enforces — category must be live,
     // subcategory must belong to it.
@@ -123,9 +163,9 @@ export class IntelService {
           ${id}::uuid, ${publicRef}, ${user.id}::uuid,
           ${dto.reportType ?? 'OBSERVATION'}::"IntelReportType",
           ${dto.categoryId ?? null}::uuid, ${dto.subcategoryId ?? null}::uuid,
-          ${dto.title ?? null}, ${dto.description}, ${dto.countryId}::uuid,
-          ${dto.adminAreaId ?? null}::uuid, ${dto.localityId ?? null}::uuid,
-          ${dto.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
+          ${dto.title ?? null}, ${dto.description}, ${geo.countryId ?? null}::uuid,
+          ${geo.adminAreaId ?? null}::uuid, ${geo.localityId ?? null}::uuid,
+          ${geo.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
           ST_GeogFromText(${`POINT(${dto.lng} ${dto.lat})`}),
           ${dto.restrictedLng != null && dto.restrictedLat != null
             ? Prisma.sql`ST_GeogFromText(${`POINT(${dto.restrictedLng} ${dto.restrictedLat})`})`
@@ -150,8 +190,8 @@ export class IntelService {
       await recordContribution(tx, {
         userId: user.id, contributionType: 'REPORT_SUBMITTED',
         sourceType: 'intel_report', sourceId: id,
-        countryId: dto.countryId, adminAreaId: dto.adminAreaId,
-        localityId: dto.localityId,
+        countryId: geo.countryId, adminAreaId: geo.adminAreaId,
+        localityId: geo.localityId,
         idempotencyKey: contributionKey('REPORT_SUBMITTED', 'intel_report', id),
       });
     });
@@ -176,6 +216,7 @@ export class IntelService {
     const id = crypto.randomUUID();
     const publicRef = await this.nextPublicRef();
     const hasPoint = dto.lng != null && dto.lat != null;
+    const geo = await this.normalizeGeo(dto);
     await this.prisma.$executeRaw`
       INSERT INTO intel_reports (
         id, public_ref, author_id, report_type, category_id, subcategory_id,
@@ -186,9 +227,9 @@ export class IntelService {
         ${id}::uuid, ${publicRef}, ${user.id}::uuid,
         ${dto.reportType ?? 'OBSERVATION'}::"IntelReportType",
         ${dto.categoryId ?? null}::uuid, ${dto.subcategoryId ?? null}::uuid,
-        ${dto.title ?? null}, ${dto.description ?? ''}, ${dto.countryId ?? null}::uuid,
-        ${dto.adminAreaId ?? null}::uuid, ${dto.localityId ?? null}::uuid,
-        ${dto.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
+        ${dto.title ?? null}, ${dto.description ?? ''}, ${geo.countryId ?? null}::uuid,
+        ${geo.adminAreaId ?? null}::uuid, ${geo.localityId ?? null}::uuid,
+        ${geo.landmarkId ?? null}::uuid, ${dto.addressText ?? null},
         ${hasPoint
           ? Prisma.sql`ST_GeogFromText(${`POINT(${dto.lng} ${dto.lat})`})`
           : Prisma.sql`NULL`},
@@ -218,6 +259,7 @@ export class IntelService {
       throw new BadRequestException('Only drafts use this update path — published reports record revisions');
     }
 
+    const geo = await this.normalizeGeo(dto);
     await this.prisma.intelReport.update({
       where: { id: existing.id },
       data: {
@@ -226,10 +268,10 @@ export class IntelService {
         subcategoryId: dto.subcategoryId,
         title: dto.title,
         description: dto.description,
-        countryId: dto.countryId,
-        adminAreaId: dto.adminAreaId,
-        localityId: dto.localityId,
-        landmarkId: dto.landmarkId,
+        countryId: geo.countryId,
+        adminAreaId: geo.adminAreaId,
+        localityId: geo.localityId,
+        landmarkId: geo.landmarkId,
         addressText: dto.addressText,
         eventAt: dto.eventAt ? new Date(dto.eventAt) : undefined,
         anonymousDisplay: dto.anonymousDisplay,
@@ -281,12 +323,28 @@ export class IntelService {
     if (report.authorId !== user.id) {
       throw new ForbiddenException('Only the author can publish this report');
     }
-    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
-      countryId: report.countryId, adminAreaId: report.adminAreaId, localityId: report.localityId,
-    });
     if (report.lifecycle !== 'DRAFT') {
       throw new BadRequestException(`Report is already ${report.lifecycle.toLowerCase()}`);
     }
+    // Backfill ancestor ids from the deepest geo pick — drafts written
+    // before normalization (or via thin clients) publish with a full
+    // hierarchy; persisted so the gates below read real columns.
+    const geo = await this.normalizeGeo(report);
+    if (
+      geo.countryId !== report.countryId || geo.adminAreaId !== report.adminAreaId ||
+      geo.localityId !== report.localityId
+    ) {
+      await this.prisma.intelReport.update({
+        where: { id: report.id },
+        data: { countryId: geo.countryId, adminAreaId: geo.adminAreaId, localityId: geo.localityId },
+      });
+      report.countryId = geo.countryId ?? null;
+      report.adminAreaId = geo.adminAreaId ?? null;
+      report.localityId = geo.localityId ?? null;
+    }
+    await assertNotRestricted(this.prisma, user.id, 'POST_INTEL', {
+      countryId: report.countryId, adminAreaId: report.adminAreaId, localityId: report.localityId,
+    });
 
     const failures: string[] = [];
     if ((report.description ?? '').trim().length < 20) {

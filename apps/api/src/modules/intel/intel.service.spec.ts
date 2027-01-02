@@ -9,6 +9,9 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
   hasLocation?: boolean;
   category?: { isActive: boolean } | null;
   subcategory?: { isActive: boolean; categoryId: string } | null;
+  landmark?: { localityId: string | null; adminAreaId: string | null } | null;
+  locality?: { adminAreaId: string | null; countryId: string } | null;
+  area?: { countryId: string } | null;
 } = {}) {
   const tx = {
     intelReport: { update: jest.fn() },
@@ -41,7 +44,13 @@ function prismaWith(report: Record<string, unknown> | null, opts: {
     intelReport: {
       findFirst: jest.fn().mockResolvedValue(report),
       findMany: jest.fn(),
+      update: jest.fn(),
     },
+    // Geo delegates feed normalizeGeo — default resolves area 'aa-1' to
+    // country 'c-1' so a draft with an area always carries its country.
+    landmark: { findUnique: jest.fn().mockResolvedValue(opts.landmark ?? null) },
+    locality: { findUnique: jest.fn().mockResolvedValue(opts.locality ?? null) },
+    administrativeArea: { findUnique: jest.fn().mockResolvedValue(opts.area === null ? null : (opts.area ?? { countryId: 'c-1' })) },
     userRestriction: { findFirst: jest.fn().mockResolvedValue(null) },
     communityRestriction: { findMany: jest.fn().mockResolvedValue([]) },
     intelCategory: { findUnique: jest.fn().mockResolvedValue(opts.category ?? null) },
@@ -90,8 +99,35 @@ describe('IntelService.publish — the draft → public gate', () => {
   });
 
   it('rejects without a country', async () => {
-    const prisma = prismaWith({ ...baseDraft, countryId: null });
+    // Truly geo-less — normalization can't backfill a country from nothing.
+    const prisma = prismaWith(
+      { ...baseDraft, countryId: null, adminAreaId: null, localityId: null },
+      { hasLocation: false },
+    );
     await expect(svc(prisma).publish('r-1', user)).rejects.toThrow(BadRequestException);
+  });
+
+  it('backfills ancestor ids from a landmark-only pick and publishes', async () => {
+    const prisma = prismaWith(
+      {
+        ...baseDraft,
+        countryId: null, adminAreaId: null, localityId: null, landmarkId: 'lm-1',
+      },
+      {
+        category: { isActive: true },
+        landmark: { localityId: 'loc-1', adminAreaId: 'aa-1' },
+        locality: { adminAreaId: 'aa-1', countryId: 'c-1' },
+      },
+    );
+    prisma.intelReport.findFirst
+      .mockResolvedValueOnce({ ...baseDraft, countryId: null, adminAreaId: null, localityId: null, landmarkId: 'lm-1' })
+      .mockResolvedValueOnce({ ...baseDraft, lifecycle: 'PUBLISHED', visibility: 'PUBLIC' });
+    const res = await svc(prisma).publish('r-1', user);
+    expect(res).toBeTruthy();
+    expect(prisma.intelReport.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ countryId: 'c-1', adminAreaId: 'aa-1', localityId: 'loc-1' }),
+    }));
+    expect(prisma.$transaction).toHaveBeenCalled();
   });
 
   it('rejects without a category', async () => {

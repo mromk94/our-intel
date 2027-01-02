@@ -655,6 +655,9 @@ body {
   border-top: 1px solid var(--oi-border-subtle);
 }
 .composer-step { display: flex; flex-direction: column; gap: var(--oi-space-4); }
+/* .oi-input sizes by its size attr — inputs inside the composer must fill
+   the card (search field was rendering ~55% width, datetime squeezed). */
+.composer-step .oi-input { width: 100%; box-sizing: border-box; }
 .composer-hero {
   font-size: 22px; font-weight: 700; letter-spacing: -0.015em;
   color: var(--oi-text-primary);
@@ -673,12 +676,14 @@ body {
 /* Geo search */
 .composer-geosearch { position: relative; }
 .composer-geohits {
-  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 10;
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 20;
+  max-height: min(320px, 55dvh); overflow-y: auto;
   border-radius: var(--oi-radius-lg);
-  border: 1px solid var(--oi-glass-border);
-  background: var(--oi-glass-solid-floating);
-  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-3);
-  overflow: hidden;
+  border: 1px solid var(--oi-border-default);
+  /* Opaque surface — a translucent layer lets the fields beneath bleed
+     through and reads as garbled overlapping text. */
+  background: var(--oi-bg-elevated);
+  box-shadow: var(--oi-shadow-3);
   animation: oi-fade-in var(--oi-motion-modal-present) var(--oi-ease-decelerate) both;
 }
 .composer-geohits button {

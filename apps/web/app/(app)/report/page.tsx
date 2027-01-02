@@ -131,6 +131,7 @@ export default function ReportPage() {
   // --- geo search + recents --------------------------------------------------
   const [geoQuery, setGeoQuery] = useState('');
   const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
+  const [geoSearching, setGeoSearching] = useState(false);
   const [recentGeo, setRecentGeo] = useState<GeoHit[]>([]);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [preciseOpen, setPreciseOpen] = useState(false);
@@ -139,14 +140,41 @@ export default function ReportPage() {
     try { setRecentGeo(JSON.parse(localStorage.getItem(RECENT_GEO_KEY) ?? '[]')); } catch { /* noop */ }
   }, []);
 
+  const geoSeq = useRef(0);
+  const geoBoxRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (geoQuery.trim().length < 2) { setGeoHits([]); return; }
+    const q = geoQuery.trim();
+    if (q.length < 2) { setGeoHits([]); setGeoSearching(false); return; }
+    const seq = ++geoSeq.current;
+    setGeoSearching(true);
     const t = setTimeout(() => {
-      void api.get<GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(geoQuery.trim())}`)
-        .then((r) => { if (r.ok) setGeoHits(Array.isArray(r.data) ? r.data : []); });
+      void api.get<GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(q)}`)
+        .then((r) => {
+          // Ignore out-of-order responses — a slow earlier query must not
+          // overwrite hits for what the user has since typed.
+          if (seq !== geoSeq.current) return;
+          setGeoSearching(false);
+          if (r.ok) setGeoHits(Array.isArray(r.data) ? r.data : []);
+        });
     }, 250);
     return () => clearTimeout(t);
   }, [geoQuery]);
+
+  // Close the hit list on outside tap / Escape without losing the query.
+  useEffect(() => {
+    if (!geoHits.length) return;
+    const onDown = (e: PointerEvent) => {
+      if (geoBoxRef.current && !geoBoxRef.current.contains(e.target as Node)) setGeoHits([]);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setGeoHits([]); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [geoHits.length]);
 
   const pushRecent = (hit: GeoHit) => {
     setRecentGeo((rs) => {
@@ -159,17 +187,31 @@ export default function ReportPage() {
   const applyGeoHit = (hit: GeoHit) => {
     pushRecent(hit);
     setGeoQuery(''); setGeoHits([]);
+    // hit.path is the top-down ancestor NAMES ([country, …areas,
+    // locality?, picked]) — use them to show the full resolved chain in
+    // the crumb immediately; the server backfills the ancestor ids on
+    // the next draft save.
+    const p = hit.path;
     const name = hit.name;
-    if (hit.type === 'COUNTRY') {
-      setDraft((d) => ({ ...d, countryId: hit.id, countryName: name, countryIso2: '',
-        adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' }));
-    } else if (hit.type === 'ADMIN_AREA') {
-      setDraft((d) => ({ ...d, adminAreaId: hit.id, areaName: name, localityId: '', landmarkId: '', localityName: '', landmarkName: '' }));
-    } else if (hit.type === 'LOCALITY') {
-      setDraft((d) => ({ ...d, localityId: hit.id, localityName: name, landmarkId: '', landmarkName: '' }));
-    } else {
-      setDraft((d) => ({ ...d, landmarkId: hit.id, landmarkName: name }));
-    }
+    const patch: Partial<DraftFields> =
+      hit.type === 'COUNTRY' ? { countryId: hit.id, countryName: name, countryIso2: '',
+        adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' }
+      : hit.type === 'ADMIN_AREA' ? { countryName: p[0] ?? '', adminAreaId: hit.id, areaName: name,
+        localityId: '', landmarkId: '', localityName: '', landmarkName: '' }
+      : hit.type === 'LOCALITY' ? { countryName: p[0] ?? '', areaName: p.length > 2 ? p[p.length - 2] : '',
+        localityId: hit.id, localityName: name, landmarkId: '', landmarkName: '' }
+      // LANDMARK — only the 4-level path [country, area, locality,
+      // name] is unambiguous; shorter paths mean no locality and no
+      // country in the chain, so leave prior ancestor names alone.
+      : { ...(p.length >= 4
+        ? { countryName: p[0], areaName: p[p.length - 3], localityName: p[p.length - 2] }
+        : {}),
+        landmarkId: hit.id, landmarkName: name };
+    setDraft((d) => {
+      const next = { ...d, ...patch };
+      mirrorLocal(next, step, draftId);
+      return next;
+    });
     scheduleSave();
   };
 
@@ -326,7 +368,10 @@ export default function ReportPage() {
   // --- publish -----------------------------------------------------------------
   const canNext =
     step === 0 ? draft.description.trim().length >= 20
-    : step === 1 ? !!(draft.localityId || draft.adminAreaId || draft.countryId)
+    // The server backfills ancestor ids from the deepest pick — a
+    // landmark or locality alone satisfies "a meaningful area"; a bare
+    // country can never publish, so it must not unlock Continue.
+    : step === 1 ? !!(draft.adminAreaId || draft.localityId || draft.landmarkId || (draft.lng && draft.lat))
     : step === 2 ? !!draft.categoryId
     : true;
 
@@ -455,13 +500,13 @@ export default function ReportPage() {
           {flagEmoji(draft.countryIso2)} {geoSummary}
         </p>
       )}
-      <div className="composer-geosearch">
+      <div className="composer-geosearch" ref={geoBoxRef}>
         <input
           className="oi-input" placeholder="Search a place — country, state, city, landmark…"
           value={geoQuery} onChange={(e) => setGeoQuery(e.target.value)}
         />
         {geoHits.length > 0 && (
-          <div className="composer-geohits">
+          <div className="composer-geohits" role="listbox">
             {geoHits.slice(0, 6).map((h) => (
               <button key={`${h.type}-${h.id}`} onClick={() => applyGeoHit(h)}>
                 <span className="oi-body-sm" style={{ fontWeight: 600 }}>{h.name}</span>
@@ -471,6 +516,11 @@ export default function ReportPage() {
           </div>
         )}
       </div>
+      {geoQuery.trim().length >= 2 && geoHits.length === 0 && (
+        <p className="oi-caption">
+          {geoSearching ? 'Searching places…' : `No places match “${geoQuery.trim()}” — check the spelling or browse below.`}
+        </p>
+      )}
       {!geoQuery && recentGeo.length > 0 && (
         <div className="oi-field">
           <span className="oi-field__label">Recent</span>
@@ -482,10 +532,13 @@ export default function ReportPage() {
           </div>
         </div>
       )}
-      {!geoQuery && (
-        <button className="oi-suggest" onClick={() => setBrowseOpen((b) => !b)}>
-          {browseOpen ? 'Hide the full location picker' : 'Or browse country → region → city…'}
-        </button>
+      <button className="oi-suggest" onClick={() => setBrowseOpen((b) => !b)}>
+        {browseOpen ? 'Hide the full location picker' : 'Or browse country → region → city…'}
+      </button>
+      {!(draft.localityId || draft.adminAreaId || draft.landmarkId || (draft.lng && draft.lat)) && (
+        <p className="oi-caption" style={{ color: 'var(--oi-accent-secondary)' }}>
+          Pick a place from the results or the picker — Continue unlocks once a location is set.
+        </p>
       )}
       {browseOpen && (
         <div className="oi-stack" style={{ gap: 'var(--oi-space-4)' }}>
@@ -495,8 +548,12 @@ export default function ReportPage() {
             value={draft.countryId}
             onChange={(e) => {
               const c = countries.find((x) => x.id === e.target.value);
-              setDraft((d) => ({ ...d, countryId: e.target.value, countryName: c?.name ?? '', countryIso2: c?.iso2 ?? '',
-                adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' }));
+              setDraft((d) => {
+                const next = { ...d, countryId: e.target.value, countryName: c?.name ?? '', countryIso2: c?.iso2 ?? '',
+                  adminAreaId: '', localityId: '', landmarkId: '', areaName: '', localityName: '', landmarkName: '' };
+                mirrorLocal(next, step, draftId);
+                return next;
+              });
               scheduleSave();
             }}
           />
@@ -507,7 +564,11 @@ export default function ReportPage() {
             value={draft.adminAreaId}
             onChange={(e) => {
               const a = areas.find((x) => x.id === e.target.value);
-              setDraft((d) => ({ ...d, adminAreaId: e.target.value, areaName: a?.name ?? '', localityId: '', landmarkId: '', localityName: '', landmarkName: '' }));
+              setDraft((d) => {
+                const next = { ...d, adminAreaId: e.target.value, areaName: a?.name ?? '', localityId: '', landmarkId: '', localityName: '', landmarkName: '' };
+                mirrorLocal(next, step, draftId);
+                return next;
+              });
               scheduleSave();
             }}
           />
@@ -518,7 +579,11 @@ export default function ReportPage() {
             value={draft.localityId}
             onChange={(e) => {
               const l = localities.find((x) => x.id === e.target.value);
-              setDraft((d) => ({ ...d, localityId: e.target.value, localityName: l?.name ?? '', landmarkId: '', landmarkName: '' }));
+              setDraft((d) => {
+                const next = { ...d, localityId: e.target.value, localityName: l?.name ?? '', landmarkId: '', landmarkName: '' };
+                mirrorLocal(next, step, draftId);
+                return next;
+              });
               scheduleSave();
             }}
           />
@@ -529,7 +594,11 @@ export default function ReportPage() {
               value={draft.landmarkId}
               onChange={(e) => {
                 const l = landmarks.find((x) => x.id === e.target.value);
-                setDraft((d) => ({ ...d, landmarkId: e.target.value, landmarkName: l?.name ?? '' }));
+                setDraft((d) => {
+                  const next = { ...d, landmarkId: e.target.value, landmarkName: l?.name ?? '' };
+                  mirrorLocal(next, step, draftId);
+                  return next;
+                });
                 scheduleSave();
               }}
             />
