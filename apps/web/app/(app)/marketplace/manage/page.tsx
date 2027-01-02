@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Button, EmptyState, Input, Modal, Select, SkeletonCard, useToast } from '@our-intel/ui';
 import { api } from '../../../../lib/api';
 import { ScreenStub } from '../../../../components/screen-stub';
-import { Stars, type Category, type ListingCard } from '../page';
+import { Stars, type Category, type ListingCard } from '../shared';
 
 interface MyProfile {
   id: string; displayName: string; bio?: string | null; website?: string | null; verified: boolean;

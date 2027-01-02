@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Button, EmptyState, SkeletonCard, useToast } from '@our-intel/ui';
 import { api } from '../../../../lib/api';
 import { ScreenStub } from '../../../../components/screen-stub';
-import { Stars } from '../page';
+import { Stars } from '../shared';
 
 interface Permission { key: string; description: string; tier: 'AUTO' | 'APPROVAL' | 'RESTRICTED' }
 interface VersionRow { id: string; version: string; changelog?: string | null; createdAt: string }

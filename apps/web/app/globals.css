@@ -658,6 +658,7 @@ body {
 /* .oi-input sizes by its size attr — inputs inside the composer must fill
    the card (search field was rendering ~55% width, datetime squeezed). */
 .composer-step .oi-input { width: 100%; box-sizing: border-box; }
+.composer-step .oi-row > .oi-input { flex: 1 1 0; min-width: 0; }
 .composer-hero {
   font-size: 22px; font-weight: 700; letter-spacing: -0.015em;
   color: var(--oi-text-primary);

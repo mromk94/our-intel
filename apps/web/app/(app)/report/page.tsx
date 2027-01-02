@@ -452,6 +452,19 @@ export default function ReportPage() {
   const readyMedia = media.filter((m) => m.status === 'ready');
   const sug = suggestions;
 
+  // eventAt stores "YYYY-MM-DD" or "YYYY-MM-DDTHH:mm" — rendered as two
+  // controls so the time field opens the native time wheel, not the calendar.
+  const [evDate, evTime] = (draft.eventAt || '').split('T');
+  const setEventDate = (v: string) =>
+    set('eventAt', v ? v + (evTime ? `T${evTime}` : '') : '');
+  const setEventTime = (v: string) => {
+    const d = evDate || (() => {
+      const n = new Date();
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    })();
+    set('eventAt', v ? `${d}T${v}` : d);
+  };
+
   const stepBody = [
     // 0 — Describe ---------------------------------------------------------------
     <div key="0" className="composer-step oi-stagger">
@@ -633,8 +646,12 @@ export default function ReportPage() {
       )}
       <div className="oi-field">
         <span className="oi-field__label">When did this happen?</span>
-        <input type="datetime-local" className="oi-input" value={draft.eventAt}
-          onChange={(e) => set('eventAt', e.target.value)} />
+        <div className="oi-row" style={{ gap: 8 }}>
+          <input type="date" className="oi-input" value={evDate} max={(() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; })()}
+            aria-label="Date" onChange={(e) => setEventDate(e.target.value)} />
+          <input type="time" className="oi-input" value={evTime}
+            aria-label="Time (optional)" onChange={(e) => setEventTime(e.target.value)} />
+        </div>
       </div>
     </div>,
 

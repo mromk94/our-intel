@@ -4,7 +4,7 @@ import { use, useEffect, useState } from 'react';
 import { EmptyState, SkeletonCard } from '@our-intel/ui';
 import { api } from '../../../../../lib/api';
 import { ScreenStub } from '../../../../../components/screen-stub';
-import { ListingTile, type ListingCard } from '../../page';
+import { ListingTile, type ListingCard } from '../../shared';
 
 interface DevProfile {
   id: string; displayName: string; bio?: string | null; website?: string | null; verified: boolean;
