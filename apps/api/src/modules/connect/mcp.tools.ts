@@ -367,6 +367,50 @@ export const MCP_TOOLS: McpToolDef[] = [
     inputSchema: { collectionId: s(), cursor: opt(z.string().max(100)), limit: lim, ...EXEC },
   }),
   tool({
+    name: 'list_memory', action: 'personal.memory_list',
+    description:
+      'Read the user\'s personal intel memory — saved routes, places, ' +
+      'topics, channel + monitoring prefs. Entries carrying precise ' +
+      'coordinates are withheld unless the user separately granted ' +
+      'memory:precise. Every read is logged for the user.',
+    inputSchema: {
+      kind: opt(z.enum(['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE'])),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'remember', action: 'personal.memory_remember',
+    description:
+      'Store an authorized personal-intel fact — "Remember that I commute ' +
+      'between Lekki and VI" → kind ROUTE, data {origin:{label},destination:' +
+      '{label}}. With coordinates the entry becomes a saved route corridor ' +
+      '(needs memory:precise). Sensitive personal characteristics ' +
+      '(health/religion/ethnicity/politics/orientation) are refused.',
+    inputSchema: {
+      kind: z.enum(['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE']),
+      text: s(500),
+      data: opt(z.record(z.string(), z.unknown())),
+      sourceInstruction: opt(s(500)),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'update_memory', action: 'personal.memory_update',
+    description: 'Edit a memory entry — corrected text, updated structured data, or a kind change.',
+    inputSchema: {
+      memoryId: s(),
+      kind: opt(z.enum(['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE'])),
+      text: opt(s(500)),
+      data: opt(z.record(z.string(), z.unknown())),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'forget_memory', action: 'personal.memory_forget',
+    description: 'Delete a memory entry. Approval-gated — the user confirms.',
+    inputSchema: { memoryId: s(), ...EXEC },
+  }),
+  tool({
     name: 'analyze_route', action: 'routes.analyze',
     description:
       'Route intelligence — "what\'s happening along my journey". Computes the ' +

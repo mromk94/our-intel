@@ -32,6 +32,7 @@ import { RoutesModule } from './modules/routes/routes.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { CollectionsModule } from './modules/collections/collections.module';
+import { MemoryModule } from './modules/memory/memory.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -113,6 +114,7 @@ import { ConnectModule } from './modules/connect/connect.module';
     NotificationsModule,
     RealtimeModule,
     CollectionsModule,
+    MemoryModule,
     MessagingModule,
     ModerationModule,
     AnalyticsModule,

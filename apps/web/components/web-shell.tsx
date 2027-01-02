@@ -77,6 +77,7 @@ export function WebShell({ children }: { children: React.ReactNode }) {
     { href: '/notifications', label: 'Notifications', icon: <IBell /> },
     { href: '/messages', label: 'Messages', icon: <IMessages /> },
     { href: '/collections', label: 'Collections', icon: <ICollection /> },
+    { href: '/memory', label: 'Memory', icon: <IBulb /> },
     { href: '/preferences', label: 'Preferences', icon: <IPin /> },
     { href: '/settings', label: 'Settings', icon: <ISettings /> },
     { href: '/design-system', label: 'Design system', icon: <IDesign /> },

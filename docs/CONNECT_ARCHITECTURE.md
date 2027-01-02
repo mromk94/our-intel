@@ -1077,3 +1077,47 @@ CUSTOM/WATCH lists) into the shared, agent-maintained surface the
   `AGENT_SCHEDULED`; share → APPROVAL floor → EDITOR member; EDITOR
   cannot share (owner-only); VIEWER cannot add; public collection
   readable by non-members; events carry agent names.
+
+## CONNECT-17 — Personal Intel Memory
+
+A user-owned store of authorized personal context that external agents
+read and write under delegated scopes — "Remember that I usually
+commute between Lekki and Victoria Island" becomes an authorized
+preferred route, not an inferred profile.
+
+- **Reuse, not duplication** — memory links into existing systems
+  rather than re-implementing them: `SavedRoute` (materialized when a
+  ROUTE entry carries coordinates — `routes.analyze`/`monitor_route`
+  can use it immediately), `GeoFollow`/`CategoryFollow` for places and
+  topics, collections for saved sets. `refType`/`refId` holds the link.
+- **Schema** — `personal_memories`: `kind` (closed enum ROUTE ·
+  LOCATION · AREA · TOPIC · CHANNEL · MONITORING · NOTE), `text` (the
+  user's statement, always shown back), `data` (structured payload),
+  `precise` (auto-set when data contains coordinates), provenance
+  (`authoredVia` + `authorAgentId` + `sourceInstruction`), soft-delete.
+  `personal_memory_access` logs every agent read/write/update/delete.
+- **Privacy contract** — the owner sees and edits everything;
+  `memory:read` returns only non-precise entries; coordinate-bearing
+  entries (read *and* write) need the separately-authorized
+  `memory:precise` scope — mirrors `locations:precise`; `memory:forget`
+  is approval-floored; kinds are closed and a guard refuses entries
+  asserting sensitive characteristics (health, religion, ethnicity,
+  politics, orientation) — memory never infers, it only stores what it
+  was told.
+- **Agent surface** — `personal.memory_list` (access-logged, precise
+  filtered), `memory_remember` (dedupe by kind+text → update),
+  `memory_update`, `memory_forget` (APPROVAL floor); matching MCP tools
+  `list_memory`/`remember`/`update_memory`/`forget_memory`.
+  `memory:read`+`memory:write` ride the `research_assistant` preset;
+  `memory:precise`/`memory:forget` are never in named presets.
+- **REST** — `GET/POST /v1/memory`, `PATCH/DELETE /v1/memory/:id`,
+  `GET /v1/memory/access` — the owner's own list is unfiltered.
+- **Frontend** — `/memory` groups entries by kind with precise badges,
+  AI provenance, edit/forget, and an expandable access log showing
+  which agent read or changed what, when.
+- **Verified live** — "commute between Lekki and VI" → ROUTE
+  `AGENT_SUBMITTED`; coordinate entry → `precise:true` + real
+  SavedRoute linked; precise entry withheld without `memory:precise`,
+  precise write → `SCOPE_DENIED`; `I am diabetic` → `SENSITIVE_MEMORY`;
+  forget → `PENDING_APPROVAL`; owner list unfiltered; access log shows
+  agent reads/writes with timestamps.

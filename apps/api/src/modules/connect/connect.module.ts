@@ -7,6 +7,7 @@ import { InteractionsModule } from '../interactions/interactions.module';
 import { SocialModule } from '../social/social.module';
 import { IncidentsModule } from '../incidents/incidents.module';
 import { CollectionsModule } from '../collections/collections.module';
+import { MemoryModule } from '../memory/memory.module';
 import { EvidenceModule } from '../evidence/evidence.module';
 import { VerificationModule } from '../verification/verification.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -49,7 +50,7 @@ import { ConnectProvidersController } from './providers.controller';
   // second path around business logic.
   imports: [
     SearchModule, IntelModule, MapModule, InteractionsModule, SocialModule,
-    IncidentsModule, CollectionsModule, EvidenceModule, VerificationModule,
+    IncidentsModule, CollectionsModule, MemoryModule, EvidenceModule, VerificationModule,
     NotificationsModule, CategoriesModule, RoutesModule, DiplomaticModule,
   ],
   providers: [

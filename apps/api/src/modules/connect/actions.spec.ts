@@ -291,6 +291,14 @@ const makeDeps = () => ({
     remove: jest.fn().mockResolvedValue({ removed: true }),
     history: jest.fn().mockResolvedValue([]),
   },
+  memory: {
+    listForAgent: jest.fn().mockResolvedValue({ items: [] }),
+    remember: jest.fn().mockResolvedValue({ id: 'mem-1', updated: false }),
+    update: jest.fn().mockResolvedValue({ id: 'mem-1' }),
+    remove: jest.fn().mockResolvedValue({ removed: true }),
+    payloadIsPrecise: jest.fn().mockReturnValue(false),
+    forbiddenPrecise: jest.fn(() => { throw new Error('SCOPE_DENIED'); }),
+  },
   webhooks: {
     registerForAgent: jest.fn().mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' }),
     listForAgent: jest.fn().mockResolvedValue([{ id: '77777777-7777-4777-8777-777777777777', events: ['report.created'], status: 'ACTIVE' }]),
@@ -316,7 +324,7 @@ function makeStack(scopes: string[], opts: { approvalFor?: string[] } = {}) {
     deps.interactions as never, deps.social as never, deps.incidents as never,
     deps.collections as never, deps.evidence as never, deps.verification as never,
     deps.notifications as never, deps.categories as never, tasks,
-    deps.routes as never, deps.routines as never, deps.webhooks as never,
+    deps.routes as never, deps.routines as never, deps.memory as never, deps.webhooks as never,
     { get: () => ({ baseUrl: 'https://app.example' }) } as never,
   );
   prisma._users.set(USER.id, USER);

@@ -464,6 +464,8 @@ model User {
   collectionItemAdds    CollectionItem[]   @relation("CollectionItemAddedBy")
   collectionMemberInvites CollectionMember[] @relation("collection_member_inviter")
   collectionEvents      CollectionEvent[]
+  personalMemories      PersonalMemory[]
+  personalMemoryAccesses PersonalMemoryAccess[]
   notifications      Notification[]
   messagesSent       Message[]              @relation("sender")
   memberships        ConversationMember[]
@@ -1745,6 +1747,80 @@ model CollectionEvent {
 
   @@index([collectionId, createdAt(sort: Desc)])
   @@map("collection_events")
+}
+
+/* ------------------------------------------------------------------ */
+/* CONNECT-17 — Personal Intel Memory.                                 */
+/* User-owned personal context external agents may read/write under    */
+/* delegated scopes. Precise-location entries are a separately-         */
+/* authorized tier; every agent access lands in the access log.        */
+/* ------------------------------------------------------------------ */
+
+enum PersonalMemoryKind {
+  ROUTE      // preferred routes / commutes — may link a SavedRoute
+  LOCATION   // saved / frequently-visited places
+  AREA       // broader areas of interest
+  TOPIC      // favourite intelligence topics
+  CHANNEL    // preferred notification channel
+  MONITORING // standing monitoring preferences
+  NOTE       // freeform authorized context
+}
+
+model PersonalMemory {
+  id     String             @id @default(uuid()) @db.Uuid
+  userId String             @map("user_id") @db.Uuid
+  kind   PersonalMemoryKind
+  /// The user's statement, verbatim or faithfully summarized — always
+  /// shown back so nothing hides in structure alone.
+  text   String             @db.VarChar(500)
+  /// Structured payload — e.g. {origin:{label,lat,lng},destination:{…}},
+  /// {geoTarget:{…}}, {categoryKey:"…"}, {channel:"push"}.
+  data   Json               @default("{}")
+  /// Carries precise coordinates — agent reads require the separately
+  /// authorized memory:precise scope.
+  precise Boolean           @default(false)
+  /// Soft link to a materialized entity — saved_route, geo_follow,
+  /// category_follow, collection.
+  refType String?           @map("ref_type") @db.VarChar(40)
+  refId   String?           @map("ref_id") @db.Uuid
+  /// Provenance — who recorded this memory (server-stamped).
+  authoredVia   ReportProvenance @default(HUMAN) @map("authored_via")
+  authorAgentId String?          @map("author_agent_id") @db.Uuid
+  /// The verbatim instruction that created the entry — "Remember that I…".
+  sourceInstruction String? @map("source_instruction") @db.VarChar(500)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  authorAgent ConnectAgent?     @relation(fields: [authorAgentId], references: [id], onDelete: SetNull)
+  access      PersonalMemoryAccess[]
+
+  @@index([userId, kind])
+  @@index([authorAgentId])
+  @@map("personal_memories")
+}
+
+/// Access log — every agent read/write/update/delete, auditable by the
+/// user. memoryId is null for bulk reads (list calls log one row).
+model PersonalMemoryAccess {
+  id           String   @id @default(uuid()) @db.Uuid
+  memoryId     String?  @map("memory_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  agentId      String?  @map("agent_id") @db.Uuid
+  connectionId String?  @map("connection_id") @db.Uuid
+  action       String   @db.VarChar(16) // READ | WRITE | UPDATE | DELETE
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  memory     PersonalMemory?     @relation(fields: [memoryId], references: [id], onDelete: SetNull)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  connection ConnectConnection?  @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([memoryId])
+  @@map("personal_memory_access")
 }
 
 /// Community intelligence missions (Prompt 08) — curated calls for
@@ -4173,6 +4249,8 @@ model ConnectAgent {
   collectionItemAdds  CollectionItem[]
   collectionMemberAdds CollectionMember[]
   collectionEvents    CollectionEvent[]
+  authoredMemories    PersonalMemory[]
+  memoryAccesses      PersonalMemoryAccess[]
   /// Corroboration-layer provenance — assessments + sources + the
   /// user confirmations this agent prepared.
   assessments         AgentAssessment[]
@@ -4225,6 +4303,7 @@ model ConnectConnection {
   @@index([agentId])
   @@index([status])
   @@map("connect_connections")
+  memoryAccesses PersonalMemoryAccess[]
 }
 
 /// A hashed delegated bearer credential — sha256 only, like user_sessions.

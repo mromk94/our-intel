@@ -20,6 +20,7 @@ import type { ConnectionsService } from './connections.service';
 import type { RoutinesService } from './routines.service';
 import type { WebhooksService } from './webhooks.service';
 import type { RoutesService } from '../routes/routes.service';
+import type { MemoryService } from '../memory/memory.service';
 import type { AgentContext } from './credentials.service';
 import type { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../../config/configuration';
@@ -94,6 +95,9 @@ const oneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T =>
 
 const optOneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T | undefined =>
   o[k] === undefined || o[k] === null ? undefined : oneOf(o, k, allowed);
+
+const optObj = (o: Rec, k: string): Rec | undefined =>
+  o[k] === undefined || o[k] === null ? undefined : obj(o[k]);
 
 const limit = (o: Rec): number | undefined => optNum(o, 'limit', { min: 1, max: 100 });
 const cursor = (o: Rec): string | undefined => optStr(o, 'cursor', { max: 100 });
@@ -289,6 +293,7 @@ export interface ActionDeps {
   tasks: ConnectTasksService;
   routes: RoutesService;
   routines: RoutinesService;
+  memory: MemoryService;
   webhooks: WebhooksService;
   /** Secondary-scope checks — e.g. locations:precise inside routes.analyze. */
   connections: ConnectionsService;
@@ -1406,6 +1411,103 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     validate: (i) => ({ routeId: str(obj(i), 'routeId') }),
     run: async (d, ctx, i) => ({
       data: await d.routes.remove(ctx.user.id, i.routeId as string),
+    }),
+  }),
+
+  /* -------------------- PERSONAL INTEL MEMORY (CONNECT-17) -------------------- */
+  /* The user-owned personal context store — "Remember that I commute  */
+  /* between Lekki and VI". Kinds are a closed enum (routes, places,   */
+  /* topics, channel + monitoring prefs, freeform notes); sensitive    */
+  /* attribute assertions are refused server-side. Entries carrying    */
+  /* coordinates are `precise` — reading or writing them needs the     */
+  /* separately-authorized memory:precise scope. Every access is       */
+  /* logged for the user. ROUTE entries with coordinates materialize   */
+  /* a real SavedRoute so route intelligence can use them.             */
+  'personal.memory_list': act({
+    id: 'personal.memory_list', category: 'PERSONAL',
+    description:
+      'Read the user\'s personal intel memory — preferred routes, saved ' +
+      'places, favourite topics, channel + monitoring preferences. Only ' +
+      'what the task needs: entries carrying precise coordinates are ' +
+      'withheld unless the separately-authorized memory:precise scope is ' +
+      'granted. Every read is access-logged for the user.',
+    scope: 'memory:read', resourceType: 'personal_memory',
+    validate: (i) => ({
+      kind: optOneOf(obj(i), 'kind', ['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE'] as const),
+    }),
+    run: async (d, ctx, i) => {
+      const canPrecise = await d.connections.checkScope(ctx.connection.id, 'memory:precise');
+      return {
+        data: await d.memory.listForAgent(ctx.user.id, canPrecise,
+          { agentId: ctx.agent.id, connectionId: ctx.connection.id },
+          i.kind as never),
+      };
+    },
+  }),
+  'personal.memory_remember': act({
+    id: 'personal.memory_remember', category: 'PERSONAL',
+    description:
+      'Store an authorized personal-intel fact — "I usually commute ' +
+      'between Lekki and Victoria Island" → kind ROUTE with ' +
+      '{origin:{label},destination:{label}}. With coordinates the entry ' +
+      'also becomes a saved route corridor (needs memory:precise). ' +
+      'Sensitive personal characteristics (health, religion, ethnicity, ' +
+      'politics, orientation) are refused — memory stores places, routes, ' +
+      'topics and preferences only.',
+    scope: 'memory:write', resourceType: 'personal_memory',
+    validate: (i) => ({
+      kind: oneOf(obj(i), 'kind', ['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE'] as const),
+      text: str(obj(i), 'text', { max: 500 }),
+      data: optObj(obj(i), 'data'),
+      sourceInstruction: optStr(obj(i), 'sourceInstruction', { max: 500 }),
+    }),
+    run: async (d, ctx, i, meta) => {
+      if (d.memory.payloadIsPrecise(i.data)
+          && !(await d.connections.checkScope(ctx.connection.id, 'memory:precise'))) {
+        return { data: d.memory.forbiddenPrecise() };
+      }
+      const r = await d.memory.remember(ctx.user.id, {
+        kind: i.kind as never,
+        text: i.text as string,
+        data: i.data as Record<string, unknown> | undefined,
+        sourceInstruction: i.sourceInstruction as string | undefined,
+      }, { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled },
+        { agentId: ctx.agent.id, connectionId: ctx.connection.id });
+      return { resourceId: r.id, data: r };
+    },
+  }),
+  'personal.memory_update': act({
+    id: 'personal.memory_update', category: 'PERSONAL',
+    description: 'Edit a memory entry — corrected text, updated structured data, or a kind change.',
+    scope: 'memory:write', resourceType: 'personal_memory',
+    validate: (i) => ({
+      memoryId: str(obj(i), 'memoryId'),
+      kind: optOneOf(obj(i), 'kind', ['ROUTE','LOCATION','AREA','TOPIC','CHANNEL','MONITORING','NOTE'] as const),
+      text: optStr(obj(i), 'text', { max: 500 }),
+      data: optObj(obj(i), 'data'),
+    }),
+    run: async (d, ctx, i, meta) => {
+      if (i.data !== undefined && d.memory.payloadIsPrecise(i.data)
+          && !(await d.connections.checkScope(ctx.connection.id, 'memory:precise'))) {
+        return { data: d.memory.forbiddenPrecise() };
+      }
+      const { memoryId, ...patch } = i;
+      return {
+        data: await d.memory.update(ctx.user.id, memoryId as string, patch as never,
+          { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled },
+          { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
+      };
+    },
+  }),
+  'personal.memory_forget': act({
+    id: 'personal.memory_forget', category: 'PERSONAL',
+    description: 'Delete a memory entry. Destructive — approval-gated.',
+    scope: 'memory:forget', resourceType: 'personal_memory',
+    validate: (i) => ({ memoryId: str(obj(i), 'memoryId') }),
+    run: async (d, ctx, i, meta) => ({
+      data: await d.memory.remove(ctx.user.id, i.memoryId as string,
+        { agentId: ctx.agent.id, approved: meta?.approved, scheduled: meta?.scheduled },
+        { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
     }),
   }),
 

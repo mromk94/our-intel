@@ -187,6 +187,13 @@ function makeStack(scopes: string[]) {
     categories: stub<any>({ listActive: [{ id: 'cat-1', key: 'infra', label: 'Infrastructure' }] }),
     routes: stub<any>({ analyze: { findings: [] }, listSaved: { items: [] }, save: { id: 'rt-1' }, remove: { removed: true } }),
     routines: stub<any>({ create: { id: 'rtn-1' }, listForAgent: [], pause: { id: 'rtn-1' }, resume: { id: 'rtn-1' }, update: { id: 'rtn-1' }, remove: { removed: true }, history: [] }),
+    memory: stub<any>({
+      listForAgent: { items: [] },
+      remember: { id: 'mem-1', updated: false },
+      update: { id: 'mem-1' },
+      remove: { removed: true },
+      payloadIsPrecise: false,
+    }),
     webhooks: stub<any>({
       registerForAgent: { id: 'wh-1', endpointUrl: 'https://hooks.example/x', events: ['report.created'], signingSecret: 'oi_whsec_x', status: 'ACTIVE' },
       listForAgent: [{ id: 'wh-1', events: ['report.created'], status: 'ACTIVE' }],
@@ -203,7 +210,7 @@ function makeStack(scopes: string[]) {
     deps.search, deps.intel, deps.map, deps.interactions, deps.social,
     deps.incidents, deps.collections, deps.evidence, deps.verification,
     deps.notifications, deps.categories, tasks, deps.routes, deps.routines,
-    deps.webhooks, deps.config as never,
+    deps.webhooks as never, deps.memory, deps.config as never,
   );
   const mcp = new ConnectMcpService(actions, connections);
   prisma._users.set(USER.id, USER);
