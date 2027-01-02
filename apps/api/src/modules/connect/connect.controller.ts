@@ -203,6 +203,18 @@ export class ConnectController {
     return this.connections.revalidate(user, id);
   }
 
+  @Post('connections/:id/suspend')
+  @ApiOperation({ summary: 'Suspend a connection — grant survives, every scope check fails' })
+  suspendConnection(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.connections.suspend(user, id);
+  }
+
+  @Post('connections/revoke-all')
+  @ApiOperation({ summary: 'Disconnect every agent — revokes each live grant + credential family' })
+  revokeAllConnections(@CurrentUser() user: User) {
+    return this.connections.revokeAll(user);
+  }
+
   @Post('connections/:id/revoke')
   revokeConnection(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
     return this.connections.revoke(user, id);
@@ -216,12 +228,15 @@ export class ConnectController {
   @Post('connections/:id/credentials/rotate')
   @ApiOperation({ summary: 'Rotate the credential pair — the old family dies' })
   async rotateCredentials(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
-    await this.connections.getOwned(user, id); // ownership check
+    const conn = await this.connections.getOwned(user, id); // ownership check
     await this.credentials.revokeFamily(id);
     const pair = await this.credentials.issuePair(id);
     await this.connections.recordActivity({
-      userId: user.id, agentId: (await this.connections.getOwned(user, id)).agentId,
+      userId: user.id, agentId: conn.agentId,
       connectionId: id, action: 'credentials.rotated', executionStatus: 'SUCCEEDED',
+    });
+    await this.connections.auditEvent(user.id, 'connect.credentials.rotated', id, {
+      agentId: conn.agentId, agentClientId: conn.agent.clientId,
     });
     return pair;
   }
@@ -251,6 +266,28 @@ export class ConnectController {
   ) {
     if (limit < 1 || limit > 200) throw new BadRequestException('limit must be 1..200');
     return this.connections.activityFeed(user.id, limit);
+  }
+
+  @Get('activity/timeline')
+  @ApiOperation({
+    summary: 'Merged delegation timeline — executions (delegated vs human-approved), routine runs and owner decisions with provenance labels',
+  })
+  activityTimeline(
+    @CurrentUser() user: User,
+    @Query('limit', new DefaultValuePipe(60), ParseIntPipe) limit: number,
+  ) {
+    if (limit < 1 || limit > 200) throw new BadRequestException('limit must be 1..200');
+    return this.connections.timeline(user.id, limit);
+  }
+
+  @Get('security-events')
+  @ApiOperation({ summary: 'Security + authorization events on the user\'s delegation surface (audit trail)' })
+  securityEvents(
+    @CurrentUser() user: User,
+    @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
+  ) {
+    if (limit < 1 || limit > 200) throw new BadRequestException('limit must be 1..200');
+    return this.connections.securityEvents(user.id, limit);
   }
 
   @Get('tasks')

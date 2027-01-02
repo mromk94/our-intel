@@ -358,6 +358,128 @@ export class ConnectionsService {
     return updated;
   }
 
+  /** Owner suspension — the grant and its credentials survive, but every
+   *  scope check fails while suspended. Resume flips it back. */
+  async suspend(user: User, connectionId: string) {
+    const conn = await this.getOwned(user, connectionId);
+    if (conn.status !== 'ACTIVE') {
+      throw new BadRequestException(`Only an active connection can be suspended (status: ${conn.status.toLowerCase()})`);
+    }
+    const updated = await this.prisma.connectConnection.update({
+      where: { id: connectionId },
+      data: { status: 'SUSPENDED' },
+    });
+    await this.audit(user.id, 'connect.connection.suspended', connectionId, {
+      agentId: conn.agentId, agentClientId: conn.agent.clientId,
+    });
+    return updated;
+  }
+
+  /** Disconnect every agent at once — revokes each live grant + family. */
+  async revokeAll(user: User) {
+    const conns = await this.prisma.connectConnection.findMany({
+      where: { userId: user.id, status: { in: ['ACTIVE', 'SUSPENDED', 'PENDING'] } },
+    });
+    const now = new Date();
+    for (const conn of conns) {
+      await this.prisma.connectConnection.update({
+        where: { id: conn.id },
+        data: { status: 'REVOKED', revokedAt: now },
+      });
+      await this.credentials.revokeFamily(conn.id);
+      await this.audit(user.id, 'connect.connection.revoked', conn.id, {
+        agentId: conn.agentId, previousStatus: conn.status, bulk: true,
+      });
+    }
+    if (conns.length > 1) {
+      await this.audit(user.id, 'connect.connections.revoke_all', conns[0].id, {
+        count: conns.length, connectionIds: conns.map((c) => c.id),
+      });
+    }
+    return { revoked: conns.length };
+  }
+
+  /** Security + authorization events — everything the owner did or that
+   *  was done to their delegation surface (audit trail, not the ledger). */
+  securityEvents(userId: string, limit = 50) {
+    return this.prisma.auditLog.findMany({
+      where: { actorId: userId, action: { startsWith: 'connect.' } },
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(limit, 200),
+    });
+  }
+
+  /**
+   * The unified delegation timeline — four provenance classes:
+   *  - AI_DELEGATED               agent-executed under its grant
+   *  - AI_PREPARED_HUMAN_APPROVED agent-executed after a human approval
+   *  - SCHEDULED                  standing-routine runs (server-side)
+   *  - HUMAN                      the owner's own decisions/grants
+   * Three stores merged: connect_activities, connect_task_runs (joined
+   * to their task for agent identity), audit_logs (connect.*).
+   */
+  async timeline(userId: string, limit = 60) {
+    const take = Math.min(limit, 200);
+    const [activities, runs, audits] = await Promise.all([
+      this.prisma.connectActivity.findMany({
+        where: { userId },
+        include: { agent: { select: { clientId: true, name: true } } },
+        orderBy: { createdAt: 'desc' }, take,
+      }),
+      this.prisma.connectTaskRun.findMany({
+        where: { task: { userId } },
+        include: {
+          task: { select: {
+            name: true, routineKind: true, taskType: true,
+            agent: { select: { clientId: true, name: true } },
+          } },
+        },
+        orderBy: { startedAt: 'desc' }, take,
+      }),
+      this.prisma.auditLog.findMany({
+        where: { actorId: userId, action: { startsWith: 'connect.' } },
+        orderBy: { createdAt: 'desc' }, take,
+      }),
+    ]);
+    const items = [
+      ...activities.map((a) => {
+        const meta = (a.metadata ?? {}) as Record<string, unknown>;
+        return {
+          kind: 'EXECUTION' as const,
+          provenance: meta.approvalId ? 'AI_PREPARED_HUMAN_APPROVED' as const : 'AI_DELEGATED' as const,
+          agent: a.agent, action: a.action,
+          resourceType: a.resourceType, resourceId: a.resourceId,
+          status: a.executionStatus,
+          detail: (meta.message as string) ?? null,
+          approvalId: (meta.approvalId as string) ?? null,
+          at: a.createdAt,
+        };
+      }),
+      ...runs.map((r) => ({
+        kind: 'ROUTINE_RUN' as const,
+        provenance: 'SCHEDULED' as const,
+        agent: r.task.agent,
+        action: r.task.name ?? r.task.taskType,
+        resourceType: 'connect_task' as const, resourceId: r.taskId,
+        status: r.status,
+        detail: r.error ?? r.summary,
+        approvalId: null, at: r.startedAt,
+      })),
+      ...audits.map((e) => ({
+        kind: e.action.startsWith('connect.approval.') ? 'DECISION' as const : 'SECURITY' as const,
+        provenance: 'HUMAN' as const,
+        agent: null,
+        action: e.action,
+        resourceType: e.targetType, resourceId: e.targetId,
+        status: 'SUCCEEDED' as const,
+        detail: null as string | null,
+        approvalId: e.targetType === 'connect_approval' ? e.targetId : null,
+        at: e.createdAt,
+      })),
+    ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime());
+    return items.slice(0, take);
+  }
+
   /** Lazy expiry — used by the guard + sweep callers. */
   async ensureCurrent(connectionId: string): Promise<void> {
     const conn = await this.prisma.connectConnection.findUnique({ where: { id: connectionId } });
@@ -407,6 +529,11 @@ export class ConnectionsService {
       orderBy: { createdAt: 'desc' },
       take: Math.min(limit, 200),
     });
+  }
+
+  /** Record a security event on the user's audit trail. */
+  auditEvent(actorId: string, action: string, targetId: string, metadata: Record<string, unknown>) {
+    return this.audit(actorId, action, targetId, metadata);
   }
 
   private audit(actorId: string, action: string, targetId: string, metadata: Record<string, unknown>) {

@@ -2561,6 +2561,18 @@ a.oi-card:hover { transform: translateY(-1px); border-color: var(--oi-border-def
 .oi-conn__act:last-child { border-bottom: none; }
 .oi-conn__act-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .oi-conn__act-what { flex: 1; min-width: 0; color: var(--oi-text-secondary); }
+.oi-conn__prov { flex: none; font-size: 10.5px; white-space: nowrap; }
+.oi-conn__payload {
+  margin: 8px 0 0; padding: 10px; max-height: 220px; overflow: auto;
+  font-size: 12px; background: var(--oi-bg-elevated);
+  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-sm);
+}
+.oi-conn__danger { border-top: 1px solid var(--oi-border-subtle); padding-top: 14px; }
+@media (max-width: 720px) {
+  .oi-conn__conn { flex-direction: column; }
+  .oi-conn__actions { flex-direction: row; flex-wrap: wrap; }
+  .oi-conn__approval > div:first-child { flex-direction: column; }
+}
 .oi-conn__consent { display: flex; justify-content: center; padding-top: 4vh; }
 .oi-conn__consent-card { max-width: 560px; width: 100%; padding: 26px; display: grid; gap: 12px; align-content: start; }
 .oi-conn__grantlist { display: grid; gap: 10px; margin: 6px 0; }

@@ -37,11 +37,22 @@ interface Approval {
   actionPayload: unknown; reason?: string | null;
   createdAt: string; expiresAt: string;
   agent?: { clientId: string; name: string } | null;
+  actionMeta?: {
+    category: string; description: string; scope: string;
+    tier: 'AUTO' | 'APPROVAL' | 'RESTRICTED'; resourceType: string | null;
+  } | null;
 }
-interface Activity {
-  id: string; action: string; resourceType?: string | null;
-  executionStatus: string; createdAt: string;
+interface TimelineItem {
+  kind: 'EXECUTION' | 'ROUTINE_RUN' | 'DECISION' | 'SECURITY';
+  provenance: 'AI_DELEGATED' | 'AI_PREPARED_HUMAN_APPROVED' | 'SCHEDULED' | 'HUMAN';
   agent?: { clientId: string; name: string } | null;
+  action: string; resourceType?: string | null; resourceId?: string | null;
+  status: string; detail?: string | null; approvalId?: string | null;
+  at: string;
+}
+interface SecurityEvent {
+  id: string; action: string; targetType?: string | null; targetId?: string | null;
+  metadata?: Record<string, unknown> | null; ip?: string | null; createdAt: string;
 }
 interface Routine {
   id: string; name?: string | null; routineKind: string; status: string;
@@ -72,6 +83,15 @@ const fago = (s?: string | null) => {
   if (h < 48) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 };
+const funtil = (s?: string | null) => {
+  if (!s) return 'no expiry';
+  const m = Math.ceil((new Date(s).getTime() - Date.now()) / 60000);
+  if (m <= 0) return 'expired';
+  if (m < 60) return `in ${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `in ${h}h`;
+  return `in ${Math.floor(h / 24)}d`;
+};
 
 const STATUS_TONE: Record<string, string> = {
   ACTIVE: 'var(--oi-success, #3fb96c)',
@@ -101,6 +121,34 @@ const KIND_LABEL: Record<string, string> = {
   corroboration_scout: 'Corroboration scout',
   digest: 'Daily digest',
 };
+const PROV_LABEL: Record<TimelineItem['provenance'], string> = {
+  AI_DELEGATED: 'agent · delegated',
+  AI_PREPARED_HUMAN_APPROVED: 'agent · you approved',
+  SCHEDULED: 'routine · scheduled',
+  HUMAN: 'you',
+};
+const PROV_TONE: Record<TimelineItem['provenance'], string> = {
+  AI_DELEGATED: 'var(--oi-text-tertiary)',
+  AI_PREPARED_HUMAN_APPROVED: 'var(--oi-accent, #6ea8fe)',
+  SCHEDULED: 'var(--oi-warn, #d9a441)',
+  HUMAN: 'var(--oi-success, #3fb96c)',
+};
+const ACTION_LABEL: Record<string, string> = {
+  'connect.connection.established': 'Connected an agent',
+  'connect.connection.revoked': 'Disconnected an agent',
+  'connect.connections.revoke_all': 'Disconnected every agent',
+  'connect.connection.suspended': 'Suspended a connection',
+  'connect.connection.resumed': 'Resumed a connection',
+  'connect.permissions.updated': 'Changed permissions',
+  'connect.permissions.preset_applied': 'Applied a permission preset',
+  'connect.permissions.revalidated': 'Re-validated permissions',
+  'connect.credentials.rotated': 'Rotated credentials',
+  'connect.approval.approved': 'Approved an action',
+  'connect.approval.rejected': 'Rejected an action',
+  'connect.agent.created': 'Registered an agent',
+  'connect.agent.updated': 'Updated an agent',
+  'connect.agent.suspended': 'Suspended an agent',
+};
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const frec = (r?: Routine['recurrence']) => {
   if (!r) return '—';
@@ -121,7 +169,11 @@ export default function ConnectPage() {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [directory, setDirectory] = useState<Agent[]>([]);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
-  const [activity, setActivity] = useState<Activity[]>([]);
+  const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const [secEvents, setSecEvents] = useState<SecurityEvent[]>([]);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [riskOk, setRiskOk] = useState<Set<string>>(new Set());
+  const [confirmAll, setConfirmAll] = useState(false);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [routineEdit, setRoutineEdit] = useState<string | null>(null);
   const [reName, setReName] = useState('');
@@ -159,7 +211,8 @@ export default function ConnectPage() {
       safe(api.get<Approval[]>('/v1/connect/approvals?status=PENDING'), setApprovals),
       safe(api.get<Agent[]>('/v1/connect/agents/directory'), setDirectory),
       safe(api.get<Agent[]>('/v1/connect/agents/mine'), setMyAgents),
-      safe(api.get<Activity[]>('/v1/connect/activity?limit=20'), setActivity),
+      safe(api.get<TimelineItem[]>('/v1/connect/activity/timeline?limit=60'), setTimeline),
+      safe(api.get<SecurityEvent[]>('/v1/connect/security-events?limit=50'), setSecEvents),
       safe(api.get<Routine[]>('/v1/connect/routines'), setRoutines),
     ]);
     setLoading(false);
@@ -186,10 +239,30 @@ export default function ConnectPage() {
     else toast(r.error ?? 'Disconnect failed');
   };
 
+  const suspend = async (id: string) => {
+    const r = await api.post(`/v1/connect/connections/${id}/suspend`);
+    if (r.ok) { toast('Suspended — the agent can no longer act; resume anytime'); void load(); }
+    else toast(r.error ?? 'Suspend failed');
+  };
+
   const resume = async (id: string) => {
     const r = await api.post(`/v1/connect/connections/${id}/resume`);
     if (r.ok) { toast('Connection resumed'); void load(); }
     else toast(r.error ?? 'Resume failed');
+  };
+
+  const revalidate = async (id: string) => {
+    const r = await api.post(`/v1/connect/connections/${id}/revalidate`);
+    if (r.ok) { toast('Permissions re-validated against the current registry'); void load(); }
+    else toast(r.error ?? 'Re-validation failed');
+  };
+
+  const disconnectAll = async () => {
+    const r = await api.post<{ revoked: number }>('/v1/connect/connections/revoke-all');
+    if (r.ok) {
+      toast(`Disconnected ${r.data?.revoked ?? 0} agent${(r.data?.revoked ?? 0) === 1 ? '' : 's'} — all credentials revoked`);
+      setConfirmAll(false); void load();
+    } else toast(r.error ?? 'Disconnect failed');
   };
 
   const decide = async (id: string, approve: boolean) => {
@@ -286,25 +359,88 @@ export default function ConnectPage() {
       {/* Pending approvals */}
       {approvals.length > 0 ? (
         <section className="oi-card oi-conn__section">
-          <div className="oi-conn__head"><h2>Awaiting your decision</h2></div>
-          {approvals.map((a) => (
-            <div key={a.id} className="oi-conn__approval">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <strong>{a.agent?.name ?? 'Agent'}</strong>
-                <span className="oi-caption oi-text-secondary">
-                  {' '}wants to <b>{a.requestedAction.replace(/[.:]/g, ' ')}</b>
-                  {a.reason ? ` — “${a.reason}”` : ''}
-                </span>
-                <p className="oi-caption oi-text-tertiary" style={{ margin: '2px 0 0' }}>
-                  expires {fdate(a.expiresAt)}
-                </p>
+          <div className="oi-conn__head"><h2>Pending approvals</h2></div>
+          <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
+            Agents asked for your confirmation on these. Approving lets the
+            agent execute exactly what you see — once.
+          </p>
+          {approvals.map((a) => {
+            const restricted = a.actionMeta?.tier === 'RESTRICTED';
+            const payload = (a.actionPayload ?? {}) as { action?: string; input?: Record<string, unknown> };
+            const target = payload.input
+              ? Object.entries(payload.input).find(([k]) => /id$/i.test(k) && typeof payload.input?.[k] === 'string')
+              : undefined;
+            const open = expanded === a.id;
+            return (
+              <div key={a.id} className="oi-conn__approval" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="oi-conn__row" style={{ flexWrap: 'wrap' }}>
+                      <strong>{a.agent?.name ?? 'Agent'}</strong>
+                      <span className="oi-caption oi-text-secondary">
+                        wants to <b>{a.requestedAction}</b>
+                      </span>
+                      {a.actionMeta ? (
+                        <span className="oi-badge" style={{
+                          color: a.actionMeta.tier === 'RESTRICTED' ? 'var(--oi-danger, #e05252)' : 'var(--oi-warn, #d9a441)',
+                          borderColor: 'currentColor',
+                        }}>
+                          {a.actionMeta.tier === 'RESTRICTED' ? 'high-risk' : 'approval'} · {a.actionMeta.category.toLowerCase()}
+                        </span>
+                      ) : null}
+                    </div>
+                    {a.actionMeta?.description ? (
+                      <p className="oi-caption oi-text-secondary" style={{ margin: '4px 0 0' }}>
+                        {a.actionMeta.description}
+                      </p>
+                    ) : null}
+                    <p className="oi-caption oi-text-tertiary" style={{ margin: '2px 0 0' }}>
+                      scope {a.actionMeta?.scope ?? '—'}
+                      {a.actionMeta?.resourceType ? ` · targets ${a.actionMeta.resourceType}` : ''}
+                      {target ? ` · ${target[0]}: ${String(target[1]).slice(0, 24)}` : ''}
+                      {' '}· requested {fago(a.createdAt)} · expires {funtil(a.expiresAt)}
+                    </p>
+                    {a.reason ? (
+                      <p className="oi-caption oi-text-secondary" style={{ margin: '4px 0 0' }}>
+                        Reason — “{a.reason}”
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="oi-conn__row">
+                    <Button size="sm" variant="secondary" onClick={() => setExpanded(open ? null : a.id)}>
+                      {open ? 'Hide details' : 'Details'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={restricted && !riskOk.has(a.id)}
+                      onClick={() => void decide(a.id, true)}
+                    >Approve</Button>
+                    <Button size="sm" variant="secondary" onClick={() => void decide(a.id, false)}>Reject</Button>
+                  </div>
+                </div>
+                {open ? (
+                  <pre className="oi-conn__payload">{JSON.stringify(a.actionPayload, null, 2)}</pre>
+                ) : null}
+                {restricted ? (
+                  <label className="oi-conn__scope" style={{ marginTop: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={riskOk.has(a.id)}
+                      onChange={(e) => {
+                        const next = new Set(riskOk);
+                        if (e.target.checked) next.add(a.id); else next.delete(a.id);
+                        setRiskOk(next);
+                      }}
+                    />
+                    <span className="oi-caption">
+                      This is a <b>high-risk action</b> under your name — I have reviewed the
+                      full details above and confirm the agent may execute it once.
+                    </span>
+                  </label>
+                ) : null}
               </div>
-              <div className="oi-conn__row">
-                <Button size="sm" onClick={() => void decide(a.id, true)}>Approve</Button>
-                <Button size="sm" variant="secondary" onClick={() => void decide(a.id, false)}>Reject</Button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </section>
       ) : null}
 
@@ -332,6 +468,7 @@ export default function ConnectPage() {
               </div>
               <div className="oi-conn__meta">
                 <span>connected {fdate(c.connectedAt)}</span>
+                <span>profile <b>{c.permissionProfile ?? 'custom'}</b></span>
                 <span>last activity {fago(c.lastActivityAt)}</span>
                 <span>{c.expiresAt ? `expires ${fdate(c.expiresAt)}` : 'no expiry'}</span>
               </div>
@@ -395,6 +532,8 @@ export default function ConnectPage() {
                       <option key={p.key} value={p.key}>{p.name}</option>
                     ))}
                   </select>
+                  <Button size="sm" variant="secondary" onClick={() => void revalidate(c.id)}>Re-validate</Button>
+                  <Button size="sm" variant="secondary" onClick={() => void suspend(c.id)}>Suspend</Button>
                   <Button size="sm" variant="secondary" onClick={() => void disconnect(c.id)}>Disconnect</Button>
                 </>
               ) : null}
@@ -698,29 +837,79 @@ export default function ConnectPage() {
         ))}
       </section>
 
-      {/* Activity */}
+      {/* Agent activity — merged provenance timeline */}
       <section className="oi-card oi-conn__section">
         <div className="oi-conn__head"><h2>Agent activity</h2></div>
-        {activity.length === 0 ? (
+        <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
+          One timeline — what agents did under their grants, what ran on a
+          schedule, and what you decided yourself.
+        </p>
+        {timeline.length === 0 ? (
           <EmptyState title="Nothing yet" body="Everything your agents attempt — allowed or denied — lands here." />
         ) : (
           <div>
-            {activity.map((a) => (
-              <div key={a.id} className="oi-conn__act">
+            {timeline.map((t, i) => (
+              <div key={`${t.kind}-${i}`} className="oi-conn__act">
                 <span className="oi-conn__act-dot" style={{
-                  background: a.executionStatus === 'SUCCEEDED'
+                  background: t.status === 'SUCCEEDED'
                     ? 'var(--oi-success, #3fb96c)'
-                    : a.executionStatus === 'DENIED' ? 'var(--oi-danger, #e05252)' : 'var(--oi-warn, #d9a441)',
+                    : t.status === 'DENIED' || t.status === 'FAILED' ? 'var(--oi-danger, #e05252)' : 'var(--oi-warn, #d9a441)',
                 }} />
                 <span className="oi-conn__act-what">
-                  <b>{a.agent?.name ?? 'agent'}</b> {a.action}
-                  {a.resourceType ? ` · ${a.resourceType}` : ''}
+                  <b>{t.agent?.name ?? (t.provenance === 'HUMAN' ? 'You' : 'agent')}</b> {t.action}
+                  {t.resourceType ? ` · ${t.resourceType}` : ''}
+                  {t.detail ? <span className="oi-text-tertiary"> — {t.detail}</span> : null}
                 </span>
-                <span className="oi-caption oi-text-tertiary">{fago(a.createdAt)}</span>
+                <span className="oi-badge oi-conn__prov" style={{ color: PROV_TONE[t.provenance], borderColor: 'currentColor' }}>
+                  {PROV_LABEL[t.provenance]}
+                </span>
+                <span className="oi-caption oi-text-tertiary">{fago(t.at)}</span>
               </div>
             ))}
           </div>
         )}
+      </section>
+
+      {/* Security */}
+      <section className="oi-card oi-conn__section">
+        <div className="oi-conn__head"><h2>Security</h2></div>
+        <p className="oi-caption oi-text-secondary" style={{ marginTop: 0 }}>
+          Authorization events on your delegation surface — connects, grants,
+          permission changes, decisions and credential rotations.
+        </p>
+        {secEvents.length === 0 ? (
+          <EmptyState title="No security events yet" body="Connections, permission changes and approval decisions land here." />
+        ) : (
+          <div>
+            {secEvents.map((e) => (
+              <div key={e.id} className="oi-conn__act">
+                <span className="oi-conn__act-dot" style={{ background: 'var(--oi-text-tertiary)' }} />
+                <span className="oi-conn__act-what">
+                  {ACTION_LABEL[e.action] ?? e.action}
+                  {e.ip ? <span className="oi-text-tertiary"> · {e.ip}</span> : null}
+                </span>
+                <span className="oi-caption oi-text-tertiary">{fago(e.createdAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {connections.some((c) => c.status === 'ACTIVE' || c.status === 'SUSPENDED') ? (
+          <div className="oi-conn__danger" style={{ marginTop: 14 }}>
+            {confirmAll ? (
+              <div className="oi-conn__row" style={{ flexWrap: 'wrap' }}>
+                <span className="oi-caption" style={{ color: 'var(--oi-danger, #e05252)' }}>
+                  Revoke every agent's access right now? This cannot be undone — agents will need fresh authorization.
+                </span>
+                <Button size="sm" onClick={() => void disconnectAll()}>Yes — disconnect all agents</Button>
+                <Button size="sm" variant="secondary" onClick={() => setConfirmAll(false)}>Cancel</Button>
+              </div>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => setConfirmAll(true)}>
+                Disconnect all agents
+              </Button>
+            )}
+          </div>
+        ) : null}
       </section>
     </div>
   );

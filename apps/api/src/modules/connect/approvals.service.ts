@@ -6,6 +6,8 @@ import {
 import type { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AgentContext } from './credentials.service';
+import { CONNECT_ACTIONS } from './actions.registry';
+import { scopeDef } from './scope-registry';
 
 const DEFAULT_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -37,13 +39,29 @@ export class ConnectApprovalsService {
     return approval;
   }
 
-  /** User-side: pending + recent decisions. */
-  listMine(userId: string, status?: string) {
-    return this.prisma.connectApproval.findMany({
+  /** User-side: pending + recent decisions — each row enriched with the
+   *  action catalog's category/scope/risk-tier/resourceType so the
+   *  dashboard can label the target and gate high-risk approvals. */
+  async listMine(userId: string, status?: string) {
+    const rows = await this.prisma.connectApproval.findMany({
       where: { userId, ...(status ? { status: status as never } : {}) },
       include: { agent: { select: { clientId: true, name: true } } },
       orderBy: { createdAt: 'desc' },
       take: 100,
+    });
+    return rows.map((r) => {
+      const def = CONNECT_ACTIONS[r.requestedAction];
+      const scope = def ? scopeDef(def.scope) : undefined;
+      return {
+        ...r,
+        actionMeta: def ? {
+          category: def.category,
+          description: def.description,
+          scope: def.scope,
+          tier: scope?.tier ?? 'AUTO',
+          resourceType: def.resourceType ?? null,
+        } : null,
+      };
     });
   }
 

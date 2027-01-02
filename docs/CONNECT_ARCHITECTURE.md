@@ -778,3 +778,39 @@ with `routineKind`, `recurrence`, `notify`, `state`, `cooldownUntil`,
 - `attempts` was cumulative across successes — a routine with 3+ runs
   would FAILED on its next single failure. Success now resets the
   consecutive-failure counter.
+
+## CONNECT-11 — Agent management dashboard (shipped)
+
+The user-facing control surface for every delegated agent — three areas
+plus a security block, all on `/connect`.
+
+- **Connected agents** — existing card surface extended: permission
+  profile label, per-scope chips (level + approval flag), permission
+  editor, preset apply, **Re-validate** (re-syncs authorized_scopes
+  against permission rows), **Suspend** (ACTIVE→SUSPENDED — grant and
+  credentials survive but every scope check fails; resume restores),
+  Disconnect (revoke — kills the credential family too).
+- **Pending approvals** — `listMine` now enriches each row with the
+  action catalog's `{category, description, scope, tier, resourceType}`.
+  Cards show agent, action, description, scope + inferred target,
+  reason, request/expires-ago, expandable full `actionPayload`, and a
+  `high-risk` badge on RESTRICTED-tier actions — whose Approve button
+  stays disabled until the user ticks an explicit confirmation.
+- **Agent activity** — `GET /v1/connect/activity/timeline` merges three
+  stores into one provenance-labelled feed: `connect_activities`
+  (`metadata.approvalId` → AI_PREPARED_HUMAN_APPROVED else AI_DELEGATED),
+  `connect_task_runs` joined to task+agent → SCHEDULED, and
+  `audit_logs` connect.* → HUMAN (approval decisions → kind DECISION,
+  the rest → SECURITY). Newest-first, capped at 200.
+- **Security** — `GET /v1/connect/security-events` serves the owner's
+  `connect.*` audit slice (grants, revocations, permission changes,
+  decisions, credential rotations — rotate now audits too);
+  `POST /v1/connect/connections/:id/suspend`;
+  `POST /v1/connect/connections/revoke-all` (two-step confirm in UI)
+  revokes every live grant + family and audits each + a summary event.
+- **Verified live** — timeline carries all four provenance classes
+  (delegated search, approved routine creation, scheduled routine runs,
+  human decisions); suspend → agent calls get UNAUTHORIZED, resume
+  restores; approval rows show RESTRICTED tier for reporting.submit;
+  revoke-all killed 6 connections + credentials, reconnect revived the
+  same rows.
