@@ -67,6 +67,19 @@ const optBool = (o: Rec, k: string): boolean | undefined =>
       ? (o[k] as boolean)
       : fail(`${k} must be a boolean`);
 
+const strArr = (o: Rec, k: string, opts: { maxItems?: number; maxLen?: number } = {}): string[] | undefined =>
+  o[k] === undefined || o[k] === null
+    ? undefined
+    : Array.isArray(o[k])
+      ? (o[k] as unknown[]).map((v, idx) => {
+          if (typeof v !== 'string') fail(`${k}[${idx}] must be a non-empty string`);
+          const s = (v as string).trim();
+          if (s.length === 0) fail(`${k}[${idx}] must be a non-empty string`);
+          if (s.length > (opts.maxLen ?? 500)) fail(`${k}[${idx}] exceeds ${opts.maxLen ?? 500} chars`);
+          return s;
+        }).slice(0, opts.maxItems ?? 20)
+      : fail(`${k} must be an array of strings`);
+
 const oneOf = <T extends string>(o: Rec, k: string, allowed: readonly T[]): T => {
   const v = str(o, k, { max: 60 });
   if (!(allowed as readonly string[]).includes(v)) {
@@ -107,6 +120,8 @@ const TASK_TYPES = [
   'watch.incident', 'digest.daily', 'custom',
 ] as const;
 const COLLECTION_KINDS = ['SAVED', 'CUSTOM', 'WATCH'] as const;
+const ASSESSMENT_STANCES = ['SUPPORTS', 'CONTRADICTS', 'INCONCLUSIVE', 'NEEDS_INFO'] as const;
+const SOURCE_RELS = ['SUPPORTS', 'CONTRADICTS', 'CONTEXT'] as const;
 
 const geoInput = (o: Rec) => pick({
   countryId: optStr(o, 'countryId'),
@@ -633,7 +648,7 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     run: async (d, ctx, i) => ({
       data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
         type: i.type as ConfirmationType, note: i.note as string | undefined,
-      }),
+      }, { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
     }),
   }),
 
@@ -680,22 +695,120 @@ export const CONNECT_ACTIONS: Readonly<Record<string, ConnectActionDef>> = {
     run: async (d, ctx, i) => ({
       data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
         type: i.type as ConfirmationType, note: i.note as string | undefined,
-      }),
+      }, { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
     }),
   }),
   'verification.confirm_eyewitness': act({
     id: 'verification.confirm_eyewitness', category: 'VERIFICATION',
-    description: 'Confirm a report as firsthand eyewitness. Approval-gated.',
+    description:
+      'Confirm a report as firsthand eyewitness — the USER\'s own statement is ' +
+      'required (the agent must quote their testimony, never compose it). Approval-gated.',
     scope: 'reports:confirm-eyewitness', resourceType: 'intel_confirmation',
-    validate: (i) => ({
-      reportId: str(obj(i), 'reportId'),
-      note: optStr(obj(i), 'note', { max: 1000 }),
-    }),
+    validate: (i) => {
+      const statement = str(obj(i), 'statement', { max: 1000 });
+      if (statement.length < 40) {
+        fail('statement must be ≥40 chars — the user\'s own eyewitness testimony');
+      }
+      return {
+        reportId: str(obj(i), 'reportId'),
+        statement,
+      };
+    },
     run: async (d, ctx, i) => ({
       data: await d.verification.confirm(ctx.user.id, i.reportId as string, {
-        type: 'FIRSTHAND_EYEWITNESS', note: i.note as string | undefined,
-      }),
+        type: 'FIRSTHAND_EYEWITNESS', note: i.statement as string,
+      }, { agentId: ctx.agent.id, connectionId: ctx.connection.id }),
     }),
+  }),
+  /* ---- CONNECT-08 — the corroboration stack. None of these can move
+          official verification status; they write labelled records and
+          route contradictions to human review. ---- */
+  'verification.assess': act({
+    id: 'verification.assess', category: 'VERIFICATION',
+    description:
+      'File a labelled AI-assisted assessment of a report — analysis, ' +
+      'contradictions, missing info, related reports. Never changes ' +
+      'verification status; CONTRADICTS queues a human AI_FLAG review.',
+    scope: 'verification:assess', resourceType: 'agent_assessment',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      summary: str(obj(i), 'summary', { max: 4000 }),
+      stance: optOneOf(obj(i), 'stance', ASSESSMENT_STANCES),
+      findings: {
+        contradictions: strArr(obj(i), 'contradictions', { maxItems: 10 }),
+        missingInfo: strArr(obj(i), 'missingInfo', { maxItems: 10 }),
+        relatedReportIds: strArr(obj(i), 'relatedReportIds', { maxItems: 10, maxLen: 40 }),
+        sourceHints: strArr(obj(i), 'sourceHints', { maxItems: 10 }),
+      },
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.verification.assess(ctx.user.id, i.reportId as string, {
+        summary: i.summary as string,
+        stance: i.stance as 'SUPPORTS' | 'CONTRADICTS' | 'INCONCLUSIVE' | 'NEEDS_INFO' | undefined,
+        findings: i.findings as never,
+      }, { agentId: ctx.agent.id, connectionId: ctx.connection.id });
+      return { resourceId: r.assessment.id, data: r };
+    },
+  }),
+  'verification.assessments': act({
+    id: 'verification.assessments', category: 'VERIFICATION',
+    description: 'List the labelled AI-assisted assessments filed on a report.',
+    scope: 'intel:read', resourceType: 'agent_assessment',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.verification.listAssessments(i.reportId as string) }),
+  }),
+  'verification.register_source': act({
+    id: 'verification.register_source', category: 'VERIFICATION',
+    description:
+      'File an independent source under a report — url, publisher, ' +
+      'publication + retrieved dates, relevant excerpt, relationship. ' +
+      'Deduped per report; a supporting source NEVER verifies a report. ' +
+      'CONTRADICTS queues a human dispute review. Approval-gated.',
+    scope: 'verification:sources', resourceType: 'independent_source',
+    validate: (i) => ({
+      reportId: str(obj(i), 'reportId'),
+      url: str(obj(i), 'url', { max: 2000 }),
+      publisher: str(obj(i), 'publisher', { max: 200 }),
+      excerpt: str(obj(i), 'excerpt', { max: 2000 }),
+      publishedAt: optStr(obj(i), 'publishedAt', { max: 40 }),
+      relationship: optOneOf(obj(i), 'relationship', SOURCE_RELS),
+    }),
+    run: async (d, ctx, i) => {
+      const r = await d.verification.addSource(ctx.user.id, i.reportId as string, {
+        url: i.url as string, publisher: i.publisher as string,
+        excerpt: i.excerpt as string,
+        publishedAt: i.publishedAt as string | undefined,
+        relationship: i.relationship as 'SUPPORTS' | 'CONTRADICTS' | 'CONTEXT' | undefined,
+      }, { agentId: ctx.agent.id, connectionId: ctx.connection.id });
+      return { resourceId: r.source.id, data: r };
+    },
+  }),
+  'verification.sources': act({
+    id: 'verification.sources', category: 'VERIFICATION',
+    description: 'List independent sources filed under a report.',
+    scope: 'intel:read', resourceType: 'independent_source',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.verification.listSources(i.reportId as string) }),
+  }),
+  'verification.request_corroboration': act({
+    id: 'verification.request_corroboration', category: 'VERIFICATION',
+    description: 'Flag a published unverified report as actively seeking community corroboration. Approval-gated.',
+    scope: 'reports:corroborate', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, ctx, i) => {
+      const r = await d.verification.requestCorroboration(ctx.user.id, i.reportId as string);
+      return { resourceId: i.reportId as string, data: r };
+    },
+  }),
+  'verification.history': act({
+    id: 'verification.history', category: 'VERIFICATION',
+    description:
+      'The full verification audit trail — official decisions, human ' +
+      'reviews, confirmations (with agent provenance), independent ' +
+      'sources and labelled assessments, one chronological view.',
+    scope: 'reports:read', resourceType: 'intel_report',
+    validate: (i) => ({ reportId: str(obj(i), 'reportId') }),
+    run: async (d, _ctx, i) => ({ data: await d.verification.history(i.reportId as string) }),
   }),
   'verification.progress': act({
     id: 'verification.progress', category: 'VERIFICATION',

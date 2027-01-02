@@ -60,7 +60,23 @@ export class ConnectMcpService {
           'Attach evidence with attach_report_evidence after submission. ' +
           'NEVER fabricate eyewitness testimony, locations, dates, evidence or personal ' +
           'observations — every claim must come from the user\'s own words. ' +
-          'Reports you prepare are stamped as AI-authored automatically.',
+          'Reports you prepare are stamped as AI-authored automatically.\n\n' +
+          'CORROBORATION WORKFLOW — when the user asks to investigate or corroborate ' +
+          'a report, work the four layers in order and never blur them: ' +
+          '(1) AI-ASSISTED ASSESSMENT — get_report + list_evidence + find_related_reports, ' +
+          'then file your analysis via assess_report. It is permanently labelled ' +
+          'AI_ASSISTED_ASSESSMENT; it can NEVER change verification status. ' +
+          '(2) SOURCE CORROBORATION — register_independent_source for each independent ' +
+          'source (url, publisher, dates, excerpt, SUPPORTS/CONTRADICTS/CONTEXT). ' +
+          'One supporting source NEVER makes a report verified — say so. ' +
+          '(3) USER EYEWITNESS CONFIRMATION — only when the user says THEY witnessed ' +
+          'it: quote their own testimony verbatim into confirm_eyewitness.statement. ' +
+          'Never compose testimony or infer witnessing from their location. ' +
+          '(4) PLATFORM VERIFICATION — only OUR INTEL human reviewers set official ' +
+          'status. You can never award verification. Read the trail with ' +
+          'get_verification_history; distinguish VERIFIED (platform-confirmed), ' +
+          'CORROBORATED (community confirmations) and UNVERIFIED precisely. ' +
+          'Use request_corroboration to flag a report seeking community corroboration.',
       },
     );
     for (const def of MCP_TOOLS) {

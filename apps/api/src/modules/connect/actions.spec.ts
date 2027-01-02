@@ -256,6 +256,18 @@ const makeDeps = () => ({
   verification: {
     explain: jest.fn().mockResolvedValue({ status: 'UNVERIFIED', tally: {} }),
     confirm: jest.fn().mockResolvedValue({ confirmation: { id: 'cn-1' }, tally: {} }),
+    assess: jest.fn().mockResolvedValue({
+      label: 'AI_ASSISTED_ASSESSMENT',
+      assessment: { id: '77777777-7777-4777-8777-777777777777', stance: 'SUPPORTS' },
+      reviewId: null,
+    }),
+    listAssessments: jest.fn().mockResolvedValue({ label: 'AI_ASSISTED_ASSESSMENT', items: [] }),
+    addSource: jest.fn().mockResolvedValue({
+      source: { id: '88888888-8888-4888-8888-888888888888' }, duplicate: false, reviewId: null,
+    }),
+    listSources: jest.fn().mockResolvedValue({ items: [] }),
+    requestCorroboration: jest.fn().mockResolvedValue({ requested: true, already: false }),
+    history: jest.fn().mockResolvedValue({ decisions: [], reviews: [], confirmations: [] }),
   },
   notifications: {
     list: jest.fn().mockResolvedValue({ items: [], meta: {} }),
@@ -578,21 +590,102 @@ describe('action engine — category coverage', () => {
     })).rejects.toMatchObject({ status: 403 });
   });
 
-  it('VERIFICATION — approved eyewitness confirmation writes via verification service', async () => {
+  it('VERIFICATION — eyewitness needs the user\'s verbatim statement + approval; provenance stamped', async () => {
     const stack = makeStack([]);
-    const { ctx } = await makeCtx(stack, ['reports:confirm-eyewitness']);
+    const { ctx, agent, connection } = await makeCtx(stack, ['reports:confirm-eyewitness']);
+    // anti-fabrication — no statement / thin statement refused before pending
+    await expect(stack.actions.execute(ctx, {
+      action: 'verification.confirm_eyewitness', input: { reportId: 'r1' },
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(stack.actions.execute(ctx, {
+      action: 'verification.confirm_eyewitness',
+      input: { reportId: 'r1', statement: 'was there' },
+    })).rejects.toMatchObject({ status: 400 });
+    const statement = 'I was standing on the corner when it happened — saw the arc myself.';
     const pending: any = await stack.actions.execute(ctx, {
-      action: 'verification.confirm_eyewitness', input: { reportId: 'r1', note: 'I was there' },
+      action: 'verification.confirm_eyewitness', input: { reportId: 'r1', statement },
     });
     expect(pending.executionStatus).toBe('PENDING_APPROVAL');
+    // the approval payload carries the exact statement the user must approve
+    expect(stack.prisma.connectApproval._rows[0].actionPayload.input.statement).toBe(statement);
     const appr = stack.prisma.connectApproval._rows[0];
     appr.status = 'APPROVED'; appr.approvedAt = new Date();
     await stack.actions.execute(ctx, {
-      action: 'verification.confirm_eyewitness', input: { reportId: 'r1', note: 'I was there' },
+      action: 'verification.confirm_eyewitness', input: { reportId: 'r1', statement },
       approvalId: appr.id,
     });
     expect(stack.deps.verification.confirm).toHaveBeenCalledWith(
-      'u1', 'r1', { type: 'FIRSTHAND_EYEWITNESS', note: 'I was there' });
+      'u1', 'r1',
+      { type: 'FIRSTHAND_EYEWITNESS', note: statement },
+      { agentId: agent.id, connectionId: connection.id },
+    );
+  });
+
+  it('VERIFICATION — corroboration stack: assess is AUTO, sources approval-gated, all labelled', async () => {
+    const stack = makeStack([]);
+    const { ctx, agent, connection } = await makeCtx(stack, [
+      'verification:assess', 'verification:sources', 'intel:read', 'reports:read', 'reports:corroborate',
+    ]);
+    // layer 1 — assessment records a labelled AI analysis (AUTO tier)
+    const a: any = await stack.actions.execute(ctx, {
+      action: 'verification.assess',
+      input: {
+        reportId: 'r1',
+        summary: 'Two independent reports describe the same event; timestamps consistent.',
+        stance: 'SUPPORTS',
+        missingInfo: ['exact street number'],
+        junk: 'dropped',
+      },
+    });
+    expect(a.executionStatus).toBe('SUCCEEDED');
+    expect(stack.deps.verification.assess).toHaveBeenCalledWith(
+      'u1', 'r1',
+      expect.objectContaining({ stance: 'SUPPORTS' }),
+      { agentId: agent.id, connectionId: connection.id },
+    );
+    const assessInput = stack.deps.verification.assess.mock.calls[0][2].findings;
+    expect(assessInput.missingInfo).toEqual(['exact street number']);
+    expect(assessInput.junk).toBeUndefined();
+    // layer 2 — independent source is approval-gated (writes to the public record)
+    const s: any = await stack.actions.execute(ctx, {
+      action: 'verification.register_source',
+      input: {
+        reportId: 'r1', url: 'https://news.example/x', publisher: 'News',
+        excerpt: 'Utility confirms the failure at 18:40 on Elm Street.',
+      },
+    });
+    expect(s.executionStatus).toBe('PENDING_APPROVAL');
+    expect(stack.deps.verification.addSource).not.toHaveBeenCalled();
+    // layer 4 — the audit trail is a read
+    const h: any = await stack.actions.execute(ctx, {
+      action: 'verification.history', input: { reportId: 'r1' },
+    });
+    expect(stack.deps.verification.history).toHaveBeenCalledWith('r1');
+    expect(h.executionStatus).toBe('SUCCEEDED');
+  });
+
+  it('VERIFICATION — observation paths stamp agent provenance on the confirmation', async () => {
+    const stack = makeStack([]);
+    const { ctx, agent, connection } = await makeCtx(stack, ['reports:corroborate']);
+    const pending: any = await stack.actions.execute(ctx, {
+      action: 'verification.submit_observation',
+      input: { reportId: 'r1', type: 'INDEPENDENT_OBSERVER', note: 'saw it from across the street' },
+    });
+    const appr = stack.prisma.connectApproval._rows[0];
+    appr.status = 'APPROVED'; appr.approvedAt = new Date();
+    await stack.actions.execute(ctx, {
+      action: 'verification.submit_observation',
+      input: { reportId: 'r1', type: 'INDEPENDENT_OBSERVER', note: 'saw it from across the street' },
+      approvalId: appr.id,
+    });
+    expect(stack.deps.verification.confirm).toHaveBeenCalledWith(
+      'u1', 'r1',
+      { type: 'INDEPENDENT_OBSERVER', note: 'saw it from across the street' },
+      { agentId: agent.id, connectionId: connection.id },
+    );
+    // no status-write action exists in the catalog — layer 4 is unreachable
+    expect(Object.keys(await import('./actions.registry').then((m) => m.CONNECT_ACTIONS))
+      .filter((id) => /verif/.test(id))).not.toContain('verification.decide');
   });
 
   it('PERSONAL — task + collection + notifications run under the right scopes', async () => {

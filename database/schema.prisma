@@ -149,6 +149,23 @@ enum ReviewStatus {
   ESCALATED
 }
 
+/// What an agent assessment concludes about a report — deliberately
+/// distinct from VerificationStatus: an AI stance can never become an
+/// official status. Every AgentAssessment row is labelled regardless.
+enum AssessmentStance {
+  SUPPORTS
+  CONTRADICTS
+  INCONCLUSIVE
+  NEEDS_INFO
+}
+
+/// How an independent source relates to the report it is filed under.
+enum SourceRelationship {
+  SUPPORTS
+  CONTRADICTS
+  CONTEXT
+}
+
 enum ModerationCaseStatus {
   OPEN
   TRIAGED
@@ -539,6 +556,8 @@ model User {
   connectApprovalsDecided ConnectApproval[]  @relation("connect_approval_decider")
   connectAuthCodes        ConnectAuthCode[]  @relation("connect_authcode_user")
   connectDeviceCodes      ConnectDeviceCode[] @relation("connect_devicecode_user")
+  agentAssessments        AgentAssessment[]
+  independentSources      IndependentSource[]
 
   @@index([status])
   @@map("users")
@@ -1090,6 +1109,9 @@ model IntelReport {
   authoredVia        ReportProvenance                       @default(HUMAN) @map("authored_via")
   /// The CONNECT agent that authored/submitted (null for human-authored).
   authorAgentId      String?                                @map("author_agent_id") @db.Uuid
+  /// Community corroboration explicitly requested — set by a user (or an
+  /// agent acting for them), read by the corroboration queue.
+  corroborationRequestedAt DateTime?                        @map("corroboration_requested_at") @db.Timestamptz
   createdAt          DateTime                               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt          DateTime                               @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt          DateTime?                              @map("deleted_at") @db.Timestamptz
@@ -1122,6 +1144,8 @@ model IntelReport {
   collectionItems CollectionItem[]
   reviews         VerificationReview[]
   decisions       VerificationDecision[]
+  assessments     AgentAssessment[]
+  sources         IndependentSource[]
 
   @@index([countryId, createdAt(sort: Desc)])
   @@index([adminAreaId, createdAt(sort: Desc)])
@@ -1347,13 +1371,19 @@ model IntelConfirmation {
   /// Signed by type: firsthand/supporting positive, conflicting negative.
   weight    Int              @default(1)
   note      String?
+  /// Provenance — the CONNECT agent that prepared this confirmation for
+  /// the user (null when filed directly in the app). The AUTHOR stays
+  /// the user; this records who drafted it.
+  viaAgentId String?         @map("via_agent_id") @db.Uuid
   createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
 
-  report IntelReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
-  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report   IntelReport   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  viaAgent ConnectAgent? @relation(fields: [viaAgentId], references: [id], onDelete: SetNull)
 
   @@unique([reportId, userId])
   @@index([userId])
+  @@index([viaAgentId])
   @@map("intel_confirmations")
 }
 
@@ -1652,6 +1682,74 @@ model VerificationDecision {
 
   @@index([reportId, createdAt])
   @@map("verification_decisions")
+}
+
+/// Layer 1 of the corroboration stack — an agent-authored assessment of
+/// a report. ALWAYS labelled AI-assisted: the row's existence is the
+/// label, agentId is stamped from the credential, and nothing in this
+/// table can influence verificationStatus, tallies, reputation or rank.
+/// CONTRADICTS stances route a human review via AI_FLAG escalation.
+model AgentAssessment {
+  id           String           @id @default(uuid()) @db.Uuid
+  reportId     String           @map("report_id") @db.Uuid
+  /// The delegating user the agent was acting for.
+  userId       String           @map("user_id") @db.Uuid
+  /// Server-stamped agent identity — provenance, never client-supplied.
+  agentId      String           @map("agent_id") @db.Uuid
+  connectionId String?          @map("connection_id") @db.Uuid
+  /// The analysis text — min-length enforced at the service layer.
+  summary      String
+  /// Structured findings: { contradictions?, missingInfo?,
+  /// relatedReportIds?, sourceHints? } — all agent-reported claims.
+  findings     Json             @default("{}") @db.JsonB
+  stance       AssessmentStance @default(INCONCLUSIVE)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  report     IntelReport        @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent      ConnectAgent       @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  connection ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([reportId, createdAt])
+  @@index([agentId, createdAt])
+  @@map("agent_assessments")
+}
+
+/// Layer 2 of the corroboration stack — the independent-source registry.
+/// A supporting source NEVER verifies a report: sources are reviewable
+/// signals humans weigh, deduplicated per report, provenance-stamped
+/// when filed through an agent. CONTRADICTS sources escalate to
+/// DISPUTED_SIGNAL review — they never flip status themselves.
+model IndependentSource {
+  id            String             @id @default(uuid()) @db.Uuid
+  reportId      String             @map("report_id") @db.Uuid
+  /// The user the source was filed under (the agent's delegating user).
+  submittedById String             @map("submitted_by_id") @db.Uuid
+  /// Provenance — set when filed via CONNECT; null for direct filing.
+  agentId       String?            @map("agent_id") @db.Uuid
+  connectionId  String?            @map("connection_id") @db.Uuid
+  url           String
+  /// Normalized dedupe key — lowercase host+path, tracking params stripped.
+  urlKey        String             @map("url_key")
+  publisher     String
+  /// Publication date claimed by/for the source — nullable when unknown.
+  publishedAt   DateTime?          @map("published_at") @db.Timestamptz
+  /// Server-stamped — when OUR INTEL recorded it.
+  retrievedAt   DateTime           @default(now()) @map("retrieved_at") @db.Timestamptz
+  /// The relevant information the source contributes.
+  excerpt       String
+  relationship  SourceRelationship @default(SUPPORTS)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz
+
+  report      IntelReport        @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  submittedBy User               @relation(fields: [submittedById], references: [id], onDelete: Cascade)
+  agent       ConnectAgent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  connection  ConnectConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@unique([reportId, urlKey])
+  @@index([reportId, createdAt])
+  @@index([agentId])
+  @@map("independent_sources")
 }
 
 model ModerationCase {
@@ -3931,7 +4029,12 @@ model ConnectAgent {
   authCodes   ConnectAuthCode[]
   deviceCodes ConnectDeviceCode[]
   /// Reports authored/submitted through this agent (provenance).
-  authoredReports IntelReport[]
+  authoredReports     IntelReport[]
+  /// Corroboration-layer provenance — assessments + sources + the
+  /// user confirmations this agent prepared.
+  assessments         AgentAssessment[]
+  independentSources  IndependentSource[]
+  preparedConfirmations IntelConfirmation[]
 
   @@index([developerId])
   @@index([status])
@@ -3966,6 +4069,8 @@ model ConnectConnection {
   approvals   ConnectApproval[]
   authCodes   ConnectAuthCode[]
   deviceCodes ConnectDeviceCode[]
+  assessments AgentAssessment[]
+  sources     IndependentSource[]
 
   @@unique([userId, agentId])
   @@index([agentId])

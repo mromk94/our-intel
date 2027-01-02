@@ -196,7 +196,7 @@ export const MCP_TOOLS: McpToolDef[] = [
   }),
   tool({
     name: 'submit_observation', action: 'reporting.add_observation',
-    description: 'File an observation on a report — FIRSTHAND_EYEWITNESS, INDEPENDENT_OBSERVER, SUPPORTING_EVIDENCE, SECONDHAND_INFORMATION or CONFLICTING_ACCOUNT. Approval-gated.',
+    description: 'File an observation on a report — INDEPENDENT_OBSERVER, SUPPORTING_EVIDENCE, SECONDHAND_INFORMATION or CONFLICTING_ACCOUNT (for firsthand testimony use confirm_eyewitness). Approval-gated.',
     inputSchema: {
       reportId: s(),
       type: opt(z.enum([
@@ -205,6 +205,77 @@ export const MCP_TOOLS: McpToolDef[] = [
       ])),
       note: opt(s(1000)), ...EXEC,
     },
+  }),
+
+  /* ------------------------------ VERIFICATION ------------------------------ */
+  tool({
+    name: 'assess_report', action: 'verification.assess',
+    description:
+      'File a LABELLED AI-assisted assessment of a report — your analysis, ' +
+      'contradictions found, missing information, related reports and source ' +
+      'leads. It is recorded as AI-assisted and can never change verification ' +
+      'status. stance CONTRADICTS queues a human review.',
+    inputSchema: {
+      reportId: s(),
+      summary: s(4000).describe('Your analysis — ≥40 chars, evidence-based, no invented claims'),
+      stance: opt(z.enum(['SUPPORTS', 'CONTRADICTS', 'INCONCLUSIVE', 'NEEDS_INFO'])),
+      contradictions: opt(z.array(s(500)).max(10)),
+      missingInfo: opt(z.array(s(500)).max(10)),
+      relatedReportIds: opt(z.array(s(40)).max(10)),
+      sourceHints: opt(z.array(s(500)).max(10)),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'list_assessments', action: 'verification.assessments',
+    description: 'List the labelled AI-assisted assessments filed on a report — yours and other agents\'.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'register_independent_source', action: 'verification.register_source',
+    description:
+      'File an independent source under a report — url, publisher, publication ' +
+      'date, the relevant excerpt and how it relates (SUPPORTS/CONTRADICTS/CONTEXT). ' +
+      'Deduped per report by normalized url. A supporting source NEVER verifies ' +
+      'a report. CONTRADICTS queues a human dispute review. Approval-gated.',
+    inputSchema: {
+      reportId: s(), url: s(2000), publisher: s(200),
+      excerpt: s(2000).describe('The relevant information the source contributes — ≥20 chars'),
+      publishedAt: opt(z.string().max(40).describe('ISO date the source was published')),
+      relationship: opt(z.enum(['SUPPORTS', 'CONTRADICTS', 'CONTEXT'])),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'list_independent_sources', action: 'verification.sources',
+    description: 'List independent sources filed under a report — with provenance (human-filed vs agent-filed).',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'confirm_eyewitness', action: 'verification.confirm_eyewitness',
+    description:
+      'Confirm the USER personally witnessed the reported event. Requires their ' +
+      'own firsthand statement verbatim (≥40 chars) — NEVER compose testimony ' +
+      'for them or infer it from their location. Approval-gated; the user ' +
+      'explicitly confirms the exact statement filed.',
+    inputSchema: {
+      reportId: s(),
+      statement: s(1000).describe('The user\'s own eyewitness testimony, verbatim — ≥40 chars'),
+      ...EXEC,
+    },
+  }),
+  tool({
+    name: 'request_corroboration', action: 'verification.request_corroboration',
+    description: 'Flag a published UNVERIFIED report as actively seeking community corroboration. Approval-gated.',
+    inputSchema: { reportId: s(), ...EXEC },
+  }),
+  tool({
+    name: 'get_verification_history', action: 'verification.history',
+    description:
+      'The full verification audit trail for a report — official decisions ' +
+      '(the only status transitions), human reviews, confirmations with agent ' +
+      'provenance, independent sources and labelled AI assessments.',
+    inputSchema: { reportId: s(), ...EXEC },
   }),
 
   /* ------------------------------ PERSONAL ------------------------------ */

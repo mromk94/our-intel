@@ -55,9 +55,11 @@ export const CONNECT_SCOPES: Record<string, ConnectScopeDef> = {
   'tasks:create':         def('WRITE', 'AUTO', 'Queue background tasks on this connection'),
   'tasks:manage':         def('WRITE', 'AUTO', 'Manage the connection\'s own tasks'),
 
+  'verification:assess':  def('WRITE', 'AUTO', 'Record labelled AI-assisted assessments — never affects official status'),
   // ---- community voice (approval) ----
   'comments:create':      def('WRITE', 'APPROVAL', 'Comment on reports — each call needs approval'),
   'reports:evidence':     def('WRITE', 'APPROVAL', 'Attach evidence to reports — each call needs approval'),
+  'verification:sources': def('WRITE', 'APPROVAL', 'File independent sources on reports — each call needs approval'),
   'reports:corroborate':  def('EXECUTE', 'APPROVAL', 'Corroborate or validate reports — each call needs approval'),
   'reports:confirm-eyewitness': def('EXECUTE', 'APPROVAL', 'Confirm eyewitness status on reports — each call needs approval'),
   'routes:monitor':       def('WRITE', 'APPROVAL', 'Set up standing route/area monitoring — the user confirms the watch'),
@@ -136,9 +138,9 @@ export const CONNECT_PRESETS: ConnectPreset[] = [
   {
     key: 'reporting_assistant',
     name: 'Reporting assistant',
-    description: 'Everything Research does, plus reporting — prepares reports and evidence, corroborates, and submits only after your confirmation.',
+    description: 'Everything Research does, plus reporting — prepares reports and evidence, corroborates, files labelled assessments and sources, and submits only after your confirmation.',
     extends: 'research_assistant',
-    scopes: ['reports:create', 'reports:update', 'reports:evidence', 'reports:corroborate', 'reports:confirm-eyewitness'],
+    scopes: ['reports:create', 'reports:update', 'reports:evidence', 'reports:corroborate', 'reports:confirm-eyewitness', 'verification:assess', 'verification:sources'],
   },
   {
     key: 'personal_intel_agent',

@@ -613,3 +613,50 @@ already persisted the needed fields.
   gate refused an incomplete draft honestly (FAILED row, approval not
   consumed) → area added → publish → `AI_PREPARED_HUMAN_APPROVED`,
   `OI-2027-0008` PUBLISHED, enriched response payload.
+
+## CONNECT-08 — Intelligence validation & corroboration stack (shipped)
+
+Four distinct layers, none of which can manufacture credibility — only
+staff `verification.decide()` transitions official status, and no agent
+action binds to it.
+
+- **Layer 1 — AI-assisted assessment** (`agent_assessments`, migration 58).
+  `verification.assess` (scope `verification:assess`, AUTO tier) records a
+  labelled analysis: summary ≥40 chars, stance (SUPPORTS/CONTRADICTS/
+  INCONCLUSIVE/NEEDS_INFO), structured findings (contradictions,
+  missingInfo, relatedReportIds, sourceHints). agentId/connectionId/userId
+  stamped from the credential. CONTRADICTS → AI_FLAG human review
+  (idempotent while open). Rate-limited 20/hr.
+- **Layer 2 — independent-source registry** (`independent_sources`).
+  `verification.register_source` (scope `verification:sources`, APPROVAL
+  floor) records url, publisher, publishedAt, server-stamped retrievedAt,
+  excerpt ≥20 chars, relationship. Dedupe on normalized urlKey per report
+  (tracking params stripped) — repeat filings return `duplicate:true`.
+  CONTRADICTS → DISPUTED_SIGNAL review. A supporting source NEVER verifies
+  a report — the response says so. Rate-limited 15/hr.
+- **Layer 3 — user eyewitness confirmation** — `intel_confirmations.
+  via_agent_id` provenance. Agent-filed FIRSTHAND_EYEWITNESS requires the
+  user's own statement ≥40 chars (validator + service both enforce) AND a
+  human approval whose payload shows the exact testimony. Self-confirmation
+  still 403s. Human path unchanged.
+- **Layer 4 — platform verification** — read-only for agents:
+  `verification.progress`/`explain` (now includes source + assessment
+  tallies as labelled signals) and `verification.history` — one audit
+  trail over decisions, reviews, confirmations (viaAgent provenance),
+  sources and assessments, each stream labelled HUMAN / AI_ASSISTED /
+  AI_ASSISTED_ASSESSMENT / AI_PREPARED_HUMAN_APPROVED.
+- **Corroboration request** — `intel_reports.corroboration_requested_at`;
+  `verification.request_corroboration` (reports:corroborate floor) flags
+  UNVERIFIED reports, idempotent, refuses verified/disputed.
+- **Anti-manipulation** — assessments/sources/confirmations write NO
+  verificationStatus, decision, reputation or contribution rows;
+  contradictions route to human review queues; per-user rate limits;
+  URL dedupe; min-length analysis/excerpt/statement requirements.
+- **MCP** — 7 new tools (assess_report, list_assessments,
+  register_independent_source, list_independent_sources,
+  confirm_eyewitness, request_corroboration, get_verification_history —
+  41 total) + four-layer doctrine in server instructions.
+- **Verified live** — SUPPORTS+CONTRADICTS assessments filed, AI_FLAG
+  review queued, source dedupe on UTM variant, thin/self eyewitness
+  refused, real eyewitness filed with via_agent_id, history + explain
+  carry the labelled signals.
