@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, EmptyState } from '@our-intel/ui';
+import { GeoSuggest, type GeoHit } from '../../../components/geo-suggest';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api, getToken } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
@@ -17,7 +18,6 @@ interface GeoFollowRow {
 }
 interface TopicFollowRow { id: string; category: { id: string; key: string; label: string }; subcategory?: { id: string; label: string } | null }
 interface CategoryRow { id: string; key: string; label: string }
-interface GeoHit { type: string; id: string; name: string; path?: string[] }
 
 function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -59,10 +59,10 @@ export default function PreferencesPage() {
   const [topicFollows, setTopicFollows] = useState<TopicFollowRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
+
   const [newLabel, setNewLabel] = useState('');
   const [newHref, setNewHref] = useState('');
-  const geoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(null), 3000); };
 
   const load = useCallback(async () => {
@@ -79,20 +79,10 @@ export default function PreferencesPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const searchGeo = (q: string) => {
-    setGeoQuery(q);
-    if (geoTimer.current) clearTimeout(geoTimer.current);
-    if (q.trim().length < 2) { setGeoHits([]); return; }
-    geoTimer.current = setTimeout(async () => {
-      const r = await api.get<{ items?: GeoHit[] } | GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(q.trim())}&limit=6`);
-      if (r.ok && r.data) setGeoHits(Array.isArray(r.data) ? r.data : (r.data.items ?? []));
-    }, 250);
-  };
-
   const followGeo = async (h: GeoHit) => {
     const r = await api.post(`/v1/social/geo/${h.type}/${h.id}/follow`);
     flash(r.ok ? `Following ${h.name}` : friendlyError(r.error, 'Could not follow that place'));
-    setGeoQuery(''); setGeoHits([]);
+    setGeoQuery('');
     void load();
   };
   const unfollowGeo = async (f: GeoFollowRow) => {
@@ -131,20 +121,15 @@ export default function PreferencesPage() {
       {signedIn && (
         <>
           <div className="oi-row" style={{ flexWrap: 'wrap', gap: 'var(--oi-space-2)', margin: 'var(--oi-space-2) 0' }}>
-            <input className="oi-input" style={{ flex: '1 1 220px' }} placeholder="Add a place — city, state, venue…"
-              value={geoQuery} onChange={(e) => searchGeo(e.target.value)} />
+            <GeoSuggest
+              className="oi-prefs-geo"
+              value={geoQuery}
+              onQueryChange={setGeoQuery}
+              limit={6}
+              placeholder="Add a place — city, state, venue…"
+              onPick={(h) => void followGeo(h)}
+            />
           </div>
-          {geoHits.length > 0 && (
-            <div className="oi-stack" style={{ gap: 4, marginBottom: 'var(--oi-space-3)' }}>
-              {geoHits.map((h) => (
-                <button key={`${h.type}-${h.id}`} className="oi-row" style={{ justifyContent: 'space-between', border: '1px solid var(--oi-border-subtle)', borderRadius: 'var(--oi-radius-md)', padding: '8px 10px', background: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'left' }}
-                  onClick={() => void followGeo(h)}>
-                  <span>{h.name} <span className="oi-caption">{h.type.toLowerCase().replace('_', ' ')}{h.path?.length ? ` · ${h.path.join(' › ')}` : ''}</span></span>
-                  <span aria-hidden style={{ color: 'var(--oi-accent-primary)' }}>+ follow</span>
-                </button>
-              ))}
-            </div>
-          )}
           <div className="oi-stack" style={{ gap: 4 }}>
             {geoFollows.map((f) => (
               <div key={f.id} className="oi-row" style={{ justifyContent: 'space-between' }}>

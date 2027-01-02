@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button, EmptyState, FilterChip, SkeletonCard } from '@our-intel/ui';
+import { GeoSuggest, type GeoHit } from '../../../components/geo-suggest';
 import { ScreenStub } from '../../../components/screen-stub';
 import { api } from '../../../lib/api';
 import { friendlyError } from '../../../lib/plain';
@@ -10,13 +11,6 @@ import { flagEmoji } from '../../../lib/intel';
 import { IAlert, IX } from '../../../components/icons';
 
 type GeoType = 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
-
-interface GeoHit {
-  id: string;
-  type: GeoType;
-  name: string;
-  path?: string[];
-}
 
 interface GeoFollowRow {
   id: string;
@@ -370,8 +364,6 @@ export default function CollectionsPage() {
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [openCol, setOpenCol] = useState<string | null>(null);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
-  const geoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
     const [c, f] = await Promise.all([
@@ -393,21 +385,9 @@ export default function CollectionsPage() {
     if (res.ok) { setNewName(''); void load(); }
   };
 
-  const searchGeo = (q: string) => {
-    setGeoQuery(q);
-    if (geoTimer.current) clearTimeout(geoTimer.current);
-    if (q.trim().length < 2) { setGeoHits([]); return; }
-    geoTimer.current = setTimeout(async () => {
-      const res = await api.get<{ items?: GeoHit[] } | GeoHit[]>(
-        `/v1/geography/search?q=${encodeURIComponent(q.trim())}&limit=6`);
-      const rows = Array.isArray(res.data) ? res.data : (res.data?.items ?? []);
-      if (res.ok) setGeoHits(rows);
-    }, 250);
-  };
-
   const addArea = async (collectionId: string, hit: GeoHit) => {
     const res = await api.post(`/v1/collections/${collectionId}/areas`, { type: hit.type, geoId: hit.id });
-    if (res.ok) { setAddingTo(null); setGeoQuery(''); setGeoHits([]); void load(); }
+    if (res.ok) { setAddingTo(null); setGeoQuery(''); void load(); }
   };
 
   const removeArea = async (collectionId: string, followId: string) => {
@@ -501,24 +481,14 @@ export default function CollectionsPage() {
               )}
               {addingTo === c.id && (
                 <div style={{ marginTop: 'var(--oi-space-3)' }}>
-                  <input
-                    className="oi-input"
+                  <GeoSuggest
                     autoFocus
-                    placeholder="Search for a place…"
                     value={geoQuery}
-                    onChange={(e) => searchGeo(e.target.value)}
+                    onQueryChange={setGeoQuery}
+                    limit={6}
+                    placeholder="Search for a place…"
+                    onPick={(h) => void addArea(c.id, h)}
                   />
-                  {geoHits.length > 0 && (
-                    <div className="oi-stack" style={{ gap: 2, marginTop: 4 }}>
-                      {geoHits.map((h) => (
-                        <button key={`${h.type}-${h.id}`} type="button" className="oi-qa__item"
-                          onClick={() => void addArea(c.id, h)}>
-                          <span>{h.name}</span>
-                          <span className="oi-caption">{h.type.toLowerCase().replace(/_/g, ' ')}{h.path?.length ? ` · ${h.path.join(' › ')}` : ''}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </div>
               )}
             </div>

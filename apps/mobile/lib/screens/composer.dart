@@ -56,6 +56,14 @@ class _GeoHit {
       {'type': type, 'id': id, 'name': name, 'path': path};
 }
 
+String _geoKindLabel(String type) => switch (type) {
+      'COUNTRY' => 'COUNTRY',
+      'ADMIN_AREA' => 'REGION',
+      'LOCALITY' => 'CITY',
+      'LANDMARK' => 'PLACE',
+      _ => type,
+    };
+
 class _MediaItem {
   _MediaItem(this.name);
   final String name;
@@ -126,6 +134,8 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
 
   // Geo search + recents + suggestions
   List<_GeoHit> _geoHits = [];
+  bool _geoSearching = false;
+  bool _geoFailed = false;
   List<_GeoHit> _recentGeo = [];
   final _suggestions = _Suggestions();
   final Set<String> _dismissed = {};
@@ -367,16 +377,25 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
     final seq = ++_geoSeq;
     _geoTimer = Timer(const Duration(milliseconds: 350), () async {
       if (q.trim().length < 2) {
-        if (mounted) setState(() => _geoHits = []);
+        if (mounted) setState(() { _geoHits = []; _geoSearching = false; _geoFailed = false; });
         return;
       }
+      if (mounted) setState(() { _geoSearching = true; _geoFailed = false; });
       final r = await AuthState.instance.call(
           'GET', '/v1/geography/search?q=${Uri.encodeComponent(q.trim())}', auth: false);
-      if (!mounted || !r.ok || seq != _geoSeq) return;
-      setState(() => _geoHits = [
-        for (final j in (r.data as List? ?? []))
-          _GeoHit.fromJson(j as Map<String, dynamic>),
-      ]);
+      if (!mounted || seq != _geoSeq) return;
+      if (!r.ok) {
+        setState(() { _geoSearching = false; _geoFailed = true; _geoHits = []; });
+        return;
+      }
+      setState(() {
+        _geoSearching = false;
+        _geoFailed = false;
+        _geoHits = [
+          for (final j in (r.data as List? ?? []))
+            _GeoHit.fromJson(j as Map<String, dynamic>),
+        ];
+      });
     });
   }
 
@@ -823,12 +842,39 @@ class _ReportComposerScreenState extends State<ReportComposerScreen> {
               ),
               onChanged: _scheduleGeoSearch,
             ),
+            // Suggestion states — searching / empty / failure read plainly
+            // instead of silently showing nothing under the field.
+            if (_geoSearching)
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SizedBox(
+                  width: 18, height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                title: Text('Searching places…'),
+              )
+            else if (_geoFailed)
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.wifi_off_outlined, size: 18),
+                title: Text("Couldn't search — check your connection and try again"),
+              )
+            else if (_geoHits.isEmpty && _geoSearchController.text.trim().length >= 2)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.place_outlined, size: 18),
+                title: Text('No places match "${_geoSearchController.text.trim()}" — check the spelling'),
+              ),
             for (final h in _geoHits.take(6))
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                dense: true,
+                leading: const Icon(Icons.place_outlined, size: 18),
                 title: Text(h.name, style: AppTypography.body.copyWith(fontWeight: FontWeight.w600)),
                 subtitle: h.path.isNotEmpty ? Text(h.path.join(' · ')) : null,
+                trailing: Text(
+                  _geoKindLabel(h.type),
+                  style: AppTypography.meta.copyWith(color: scheme.onSurfaceVariant),
+                ),
                 onTap: () => _applyGeoHit(h),
               ),
             if (_geoSearchController.text.isEmpty && _recentGeo.isNotEmpty) ...[

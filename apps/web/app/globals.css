@@ -500,6 +500,7 @@ body {
   width: min(360px, calc(100% - 200px));
   padding: 9px 14px; border-radius: var(--oi-radius-pill);
 }
+.map-search__field { flex: 1; min-width: 0; display: flex; }
 .map-search input {
   flex: 1; min-width: 0; border: none; background: none; outline: none;
   color: var(--oi-text-primary); font-size: 13.5px;
@@ -510,31 +511,6 @@ body {
   border: none; background: none; color: var(--oi-text-tertiary);
   cursor: pointer; font-size: 12px; padding: 2px;
 }
-.map-search__results {
-  position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-  border-radius: var(--oi-radius-lg);
-  border: 1px solid var(--oi-glass-border);
-  background: var(--oi-glass-solid-floating);
-  box-shadow: var(--oi-glass-edge-strong), var(--oi-shadow-3);
-  overflow: hidden;
-  animation: oi-fade-in var(--oi-motion-modal-present) var(--oi-ease-decelerate) both;
-}
-@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
-  .map-search__results {
-    background: var(--oi-glass-bg-floating);
-    -webkit-backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
-    backdrop-filter: blur(var(--oi-glass-blur-floating)) saturate(1.3);
-  }
-}
-.map-search__results button {
-  display: flex; flex-direction: column; gap: 1px; width: 100%;
-  padding: 9px 14px; border: none; background: none; text-align: left;
-  cursor: pointer; color: var(--oi-text-primary);
-  transition: background var(--oi-dur-fast) var(--oi-ease-standard);
-}
-.map-search__results button:hover { background: var(--oi-bg-accent-subtle); }
-.map-search__name { font-size: 13.5px; font-weight: 600; }
-.map-search__path { font-size: 11.5px; color: var(--oi-text-tertiary); }
 
 /* ── Floating filter panel ───────────────────────────────────────────── */
 .map-controls {
@@ -562,7 +538,6 @@ body {
   .map-controls__head { white-space: nowrap; }
   .map-controls__body { width: min(320px, calc(100vw - 28px)); box-sizing: border-box; }
   .map-search { top: 60px; width: calc(100% - 28px); }
-  .map-search__results { left: 0; right: 0; }
 }
 .map-controls__group { margin-top: 12px; }
 .map-controls__label {
@@ -1477,16 +1452,15 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
 .oi-around-bar .oi-seg button { white-space: nowrap; }
 
 .oi-around-picker {
-  position: relative; z-index: 29;
-  padding: 10px; margin: -4px 0 var(--oi-space-3);
+  width: 340px; max-width: calc(100vw - 16px);
+  padding: 10px;
 }
-.oi-around-picker__hits { display: flex; flex-direction: column; margin-top: 6px; }
-.oi-around-picker__hit {
-  display: flex; align-items: center; gap: 10px; text-align: left;
-  background: none; border: none; font: inherit; color: inherit; cursor: pointer;
-  padding: 8px 6px; border-radius: var(--oi-radius-md);
+.oi-around-picker__field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.oi-around-picker__input {
+  flex: 1; min-width: 0; border: none; background: none; outline: none;
+  color: var(--oi-text-primary); font: inherit; font-size: 13.5px;
 }
-.oi-around-picker__hit:hover { background: var(--oi-bg-elevated); }
+.oi-around-picker__input::placeholder { color: var(--oi-text-tertiary); }
 
 .oi-around-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: var(--oi-space-4);
@@ -1859,17 +1833,8 @@ html[data-user-motion='minimal'] .oi-ambient { display: none; }
   padding: 0 var(--oi-space-3); background: var(--oi-bg-secondary);
 }
 .oi-brief-prefs__search .oi-input { border: none; background: transparent; width: 100%; }
-.oi-brief-prefs__hits {
-  display: flex; flex-direction: column; margin-top: 4px;
-  border: 1px solid var(--oi-border-subtle); border-radius: var(--oi-radius-md);
-  overflow: hidden;
-}
-.oi-brief-prefs__hit {
-  text-align: left; padding: var(--oi-space-2) var(--oi-space-3);
-  background: none; border: none; color: var(--oi-text-primary);
-  font: inherit; font-size: 13px; cursor: pointer;
-}
-.oi-brief-prefs__hit:hover { background: var(--oi-bg-secondary); }
+.oi-brief-prefs__field { flex: 1; min-width: 0; }
+.oi-prefs-geo { flex: 1 1 220px; min-width: 0; }
 
 @media (max-width: 640px) {
   .oi-brief-grid { grid-template-columns: 1fr; }

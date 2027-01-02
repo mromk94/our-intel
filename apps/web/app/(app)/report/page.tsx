@@ -11,6 +11,7 @@ import { friendlyError } from '../../../lib/plain';
 import { outboxEnqueue, outboxList, installOutboxFlush, type OutboxItem } from '../../../lib/offline';
 import { optimizeImage, uploadMedia, type MediaKind, type UploadHandle } from '../../../lib/upload';
 import { ICamera, ICheck, ICheckCircle, IClips, IInbox, IMic, IPin, IX } from '../../../components/icons';
+import { GeoSuggest, type GeoHit as GeoHitBase } from '../../../components/geo-suggest';
 
 const STEPS = ['Describe', 'Where', 'What it concerns', 'Photos & video', 'Review'] as const;
 
@@ -25,7 +26,7 @@ const flagEmoji = (iso2?: string | null) =>
   iso2 ? String.fromCodePoint(...[...iso2.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '';
 
 interface GeoOption { id: string; name: string; iso2?: string; kind?: string }
-interface GeoHit { type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK'; id: string; name: string; path: string[]; population: number | null }
+type GeoHit = GeoHitBase;
 interface Category { id: string; key: string; label: string; subcategories: { id: string; key: string; label: string }[] }
 interface MediaItem {
   mediaId?: string; name: string; previewUrl?: string;
@@ -130,8 +131,6 @@ export default function ReportPage() {
 
   // --- geo search + recents --------------------------------------------------
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
-  const [geoSearching, setGeoSearching] = useState(false);
   const [recentGeo, setRecentGeo] = useState<GeoHit[]>([]);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [preciseOpen, setPreciseOpen] = useState(false);
@@ -139,42 +138,6 @@ export default function ReportPage() {
   useEffect(() => {
     try { setRecentGeo(JSON.parse(localStorage.getItem(RECENT_GEO_KEY) ?? '[]')); } catch { /* noop */ }
   }, []);
-
-  const geoSeq = useRef(0);
-  const geoBoxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const q = geoQuery.trim();
-    if (q.length < 2) { setGeoHits([]); setGeoSearching(false); return; }
-    const seq = ++geoSeq.current;
-    setGeoSearching(true);
-    const t = setTimeout(() => {
-      void api.get<GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(q)}`)
-        .then((r) => {
-          // Ignore out-of-order responses — a slow earlier query must not
-          // overwrite hits for what the user has since typed.
-          if (seq !== geoSeq.current) return;
-          setGeoSearching(false);
-          if (r.ok) setGeoHits(Array.isArray(r.data) ? r.data : []);
-        });
-    }, 250);
-    return () => clearTimeout(t);
-  }, [geoQuery]);
-
-  // Close the hit list on outside tap / Escape without losing the query.
-  useEffect(() => {
-    if (!geoHits.length) return;
-    const onDown = (e: PointerEvent) => {
-      if (geoBoxRef.current && !geoBoxRef.current.contains(e.target as Node)) setGeoHits([]);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setGeoHits([]); };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [geoHits.length]);
 
   const pushRecent = (hit: GeoHit) => {
     setRecentGeo((rs) => {
@@ -186,12 +149,12 @@ export default function ReportPage() {
 
   const applyGeoHit = (hit: GeoHit) => {
     pushRecent(hit);
-    setGeoQuery(''); setGeoHits([]);
+    setGeoQuery('');
     // hit.path is the top-down ancestor NAMES ([country, …areas,
     // locality?, picked]) — use them to show the full resolved chain in
     // the crumb immediately; the server backfills the ancestor ids on
     // the next draft save.
-    const p = hit.path;
+    const p = hit.path ?? [];
     const name = hit.name;
     const patch: Partial<DraftFields> =
       hit.type === 'COUNTRY' ? { countryId: hit.id, countryName: name, countryIso2: '',
@@ -513,27 +476,15 @@ export default function ReportPage() {
           {flagEmoji(draft.countryIso2)} {geoSummary}
         </p>
       )}
-      <div className="composer-geosearch" ref={geoBoxRef}>
-        <input
-          className="oi-input" placeholder="Search a place — country, state, city, landmark…"
-          value={geoQuery} onChange={(e) => setGeoQuery(e.target.value)}
+      <div className="composer-geosearch">
+        <GeoSuggest
+          value={geoQuery}
+          onQueryChange={setGeoQuery}
+          onPick={applyGeoHit}
+          placeholder="Search a place — country, state, city, landmark…"
+          limit={6}
         />
-        {geoHits.length > 0 && (
-          <div className="composer-geohits" role="listbox">
-            {geoHits.slice(0, 6).map((h) => (
-              <button key={`${h.type}-${h.id}`} onClick={() => applyGeoHit(h)}>
-                <span className="oi-body-sm" style={{ fontWeight: 600 }}>{h.name}</span>
-                <span className="oi-caption">{h.path.join(' · ')}</span>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
-      {geoQuery.trim().length >= 2 && geoHits.length === 0 && (
-        <p className="oi-caption">
-          {geoSearching ? 'Searching places…' : `No places match “${geoQuery.trim()}” — check the spelling or browse below.`}
-        </p>
-      )}
       {!geoQuery && recentGeo.length > 0 && (
         <div className="oi-field">
           <span className="oi-field__label">Recent</span>

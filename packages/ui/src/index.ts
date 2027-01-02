@@ -55,6 +55,8 @@ export type { BottomNavProps, BottomNavItem } from './components/BottomNav';
 
 export { BottomSheet } from './components/BottomSheet';
 export type { BottomSheetProps } from './components/BottomSheet';
+export { Anchored } from './components/Anchored';
+export type { AnchoredProps } from './components/Anchored';
 export { Modal, ConfirmDialog } from './components/Modal';
 export type { ModalProps, ConfirmDialogProps } from './components/Modal';
 export { ToastProvider, useToast } from './components/Toast';

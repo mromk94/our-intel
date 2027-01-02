@@ -17,6 +17,7 @@ import { friendlyError } from '../../../lib/plain';
 import {
   IAround, IBell, ICheck, IChevronRight, IClock, IDigest, IPin, ISearch, IX, inlineIcon,
 } from '../../../components/icons';
+import { GeoSuggest, type GeoHit } from '../../../components/geo-suggest';
 
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL
   ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -66,7 +67,7 @@ interface BriefingPrefs {
   weeklyDay: number; tz: string;
   include: { countryIds: string[]; adminAreaIds: string[]; localityIds: string[]; categoryIds: string[] };
 }
-interface GeoHit { id: string; type: string; name: string; path?: string[] }
+// GeoHit comes from components/geo-suggest.
 interface Category { id: string; key: string; label: string }
 
 const rel = (iso?: string | null) => {
@@ -121,9 +122,7 @@ export default function BriefingPage() {
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [cats, setCats] = useState<Category[]>([]);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
   const [picked, setPicked] = useState<{ id: string; type: string; name: string }[]>([]);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapEl = useRef<HTMLDivElement | null>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const seq = useRef(0);
@@ -191,17 +190,6 @@ export default function BriefingPage() {
     if (m.loaded()) set(); else m.once('load', set);
     m.resize();
   }, [data]);
-
-  /* ---- geo include search ---- */
-  const onGeoQuery = (v: string) => {
-    setGeoQuery(v);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (v.trim().length < 2) { setGeoHits([]); return; }
-    searchTimer.current = setTimeout(async () => {
-      const r = await api.get<{ items?: GeoHit[] } | GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(v.trim())}&limit=6`);
-      setGeoHits(r.ok && r.data ? (Array.isArray(r.data) ? r.data : r.data.items ?? []) : []);
-    }, 260);
-  };
 
   const savePrefs = async (patch: Partial<BriefingPrefs>) => {
     if (!prefs) return;
@@ -315,30 +303,25 @@ export default function BriefingPage() {
               </p>
               <div className="oi-brief-prefs__search">
                 <ISearch size={14} style={{ color: 'var(--oi-text-tertiary)' }} />
-                <input className="oi-input" placeholder="Add a place — city, region, country…"
-                  value={geoQuery} onChange={(e) => onGeoQuery(e.target.value)} />
+                <GeoSuggest
+                  className="oi-brief-prefs__field"
+                  value={geoQuery}
+                  onQueryChange={setGeoQuery}
+                  limit={6}
+                  placeholder="Add a place — city, region, country…"
+                  onPick={(h) => {
+                    if (!prefs) return;
+                    const inc = { ...prefs.include };
+                    if (h.type === 'LOCALITY' && !inc.localityIds.includes(h.id)) inc.localityIds = [...inc.localityIds, h.id];
+                    else if (h.type === 'ADMIN_AREA' && !inc.adminAreaIds.includes(h.id)) inc.adminAreaIds = [...inc.adminAreaIds, h.id];
+                    else if (h.type === 'COUNTRY' && !inc.countryIds.includes(h.id)) inc.countryIds = [...inc.countryIds, h.id];
+                    else return;
+                    setPicked((p) => [...p, { id: h.id, type: h.type, name: h.name }]);
+                    setGeoQuery('');
+                    void savePrefs({ include: inc });
+                  }}
+                />
               </div>
-              {geoHits.length > 0 && (
-                <div className="oi-brief-prefs__hits">
-                  {geoHits.map((h) => (
-                    <button key={h.id} className="oi-brief-prefs__hit"
-                      onClick={() => {
-                        if (!prefs) return;
-                        const inc = { ...prefs.include };
-                        if (h.type === 'LOCALITY' && !inc.localityIds.includes(h.id)) inc.localityIds = [...inc.localityIds, h.id];
-                        else if (h.type === 'ADMIN_AREA' && !inc.adminAreaIds.includes(h.id)) inc.adminAreaIds = [...inc.adminAreaIds, h.id];
-                        else if (h.type === 'COUNTRY' && !inc.countryIds.includes(h.id)) inc.countryIds = [...inc.countryIds, h.id];
-                        else return;
-                        setPicked((p) => [...p, { id: h.id, type: h.type, name: h.name }]);
-                        setGeoQuery(''); setGeoHits([]);
-                        void savePrefs({ include: inc });
-                      }}>
-                      <IPin size={12} style={inlineIcon} /> {h.name}
-                      <span className="oi-caption"> · {h.type.toLowerCase().replace('_', ' ')}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
               {picked.length > 0 && (
                 <div className="oi-row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                   {picked.map((p) => (

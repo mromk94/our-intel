@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Button, EmptyState, FilterChip, VerificationBadge, useToast } from '@our-intel/ui';
+import { Anchored, Button, EmptyState, FilterChip, VerificationBadge, useToast } from '@our-intel/ui';
 import { categoryColor } from '@our-intel/design-tokens';
 import type { CategoryKey } from '@our-intel/design-tokens';
 import type { VerificationStatus } from '@our-intel/shared-types';
@@ -17,6 +17,7 @@ import { friendlyError } from '../../../lib/plain';
 import {
   IAround, IBell, ICheck, IChevronRight, ILocate, IMap, IPin, ISearch, IX, inlineIcon,
 } from '../../../components/icons';
+import { GeoSuggest } from '../../../components/geo-suggest';
 
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL
   ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -53,10 +54,7 @@ interface AroundData {
   restricted?: boolean;
   follow?: { type: 'LOCALITY' | 'ADMIN_AREA'; id: string } | null;
 }
-interface GeoHit {
-  type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
-  id: string; name: string; path: string[]; population: number | null;
-}
+type GeoHit = import('../../../components/geo-suggest').GeoHit;
 /** The user's explicit anchor choice — null = let the server pick (home/popular). */
 interface AnchorPick { localityId?: string; adminAreaId?: string; lat?: number; lng?: number; label?: string }
 
@@ -149,8 +147,8 @@ export default function AroundPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const anchorBtnRef = useRef<HTMLButtonElement>(null);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
   const [locating, setLocating] = useState(false);
   const [followed, setFollowed] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
@@ -160,7 +158,6 @@ export default function AroundPage() {
 
   const mapEl = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqSeq = useRef(0);
 
   /* restore a previous explicit anchor */
@@ -218,24 +215,24 @@ export default function AroundPage() {
   }, [data?.follow, followed, followBusy]);
 
   /* ---- geo search ---------------------------------------------------- */
-  const onGeoQuery = useCallback((v: string) => {
-    setGeoQuery(v);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (v.trim().length < 2) { setGeoHits([]); return; }
-    searchTimer.current = setTimeout(async () => {
-      const r = await api.get<{ items?: GeoHit[] } | GeoHit[]>(
-        `/v1/geography/search?q=${encodeURIComponent(v.trim())}&limit=6`);
-      const items = r.ok && r.data ? (Array.isArray(r.data) ? r.data : r.data.items ?? []) : [];
-      setGeoHits(items);
-    }, 260);
-  }, []);
-
-  const applyHit = useCallback((h: GeoHit) => {
-    const next: AnchorPick = h.type === 'ADMIN_AREA' ? { adminAreaId: h.id, label: h.name }
-      : h.type === 'COUNTRY' ? { adminAreaId: h.id, label: h.name }
-      : { localityId: h.id, label: h.name };
+  const applyHit = useCallback(async (h: GeoHit) => {
+    // Server anchors only understand localityId / adminAreaId / lat+lng —
+    // COUNTRY and LANDMARK picks resolve through the representative point
+    // into a coordinate anchor instead of forcing the id into the wrong
+    // param (which silently returned wrong results).
+    let next: AnchorPick;
+    if (h.type === 'ADMIN_AREA') next = { adminAreaId: h.id, label: h.name };
+    else if (h.type === 'LOCALITY') next = { localityId: h.id, label: h.name };
+    else {
+      const param = h.type === 'COUNTRY' ? 'countryId' : 'landmarkId';
+      const r = await api.get<{ lng: number; lat: number }>(
+        `/v1/geography/representative-point?${param}=${h.id}`);
+      next = r.ok && r.data
+        ? { lat: r.data.lat, lng: r.data.lng, label: h.name }
+        : { label: h.name };
+    }
     setPick(next); savePick(next);
-    setGeoQuery(''); setGeoHits([]); setPickerOpen(false);
+    setGeoQuery(''); setPickerOpen(false);
   }, []);
 
   const useMyLocation = useCallback(() => {
@@ -389,6 +386,7 @@ export default function AroundPage() {
       <div className="oi-around-bar">
         <button
           type="button"
+          ref={anchorBtnRef}
           className="oi-around-anchor"
           onClick={() => setPickerOpen((o) => !o)}
           aria-expanded={pickerOpen}
@@ -438,45 +436,37 @@ export default function AroundPage() {
         </div>
       </div>
 
-      {/* ---- location picker popover ---- */}
-      {pickerOpen && (
-        <div className="oi-around-picker oi-surface">
-          <div className="oi-search" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ISearch size={15} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
-            <input
-              autoFocus
-              value={geoQuery}
-              onChange={(e) => onGeoQuery(e.target.value)}
-              placeholder="Search a city, neighbourhood or country…"
-              aria-label="Search for a place"
-            />
-            {pick && (
+      {/* ---- location picker popover — portaled so it can never slide
+          under the sticky .oi-around-bar or clip on scroll ---- */}
+      <Anchored
+        anchorRef={anchorBtnRef}
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        matchWidth={false}
+        className="oi-around-picker"
+      >
+        <div className="oi-search" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ISearch size={15} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
+          <GeoSuggest
+            className="oi-around-picker__field"
+            inputClassName="oi-around-picker__input"
+            autoFocus
+            value={geoQuery}
+            onQueryChange={setGeoQuery}
+            onPick={(h) => void applyHit(h)}
+            placeholder="Search a city, neighbourhood or country…"
+            limit={6}
+            trailing={pick ? (
               <button className="oi-comment__action" onClick={clearAnchor}>
                 <IX size={12} style={inlineIcon} /> Auto
               </button>
-            )}
-          </div>
-          {geoHits.length > 0 && (
-            <div className="oi-around-picker__hits" role="listbox">
-              {geoHits.map((h) => (
-                <button key={`${h.type}-${h.id}`} role="option" aria-selected={false}
-                  className="oi-around-picker__hit" onClick={() => applyHit(h)}>
-                  <IPin size={14} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
-                  <span>
-                    <span className="oi-body-sm" style={{ fontWeight: 600 }}>{h.name}</span>
-                    <span className="oi-caption" style={{ marginLeft: 8 }}>
-                      {[...h.path].filter((x) => x !== h.name).join(' · ')} · {h.type.toLowerCase().replace('_', ' ')}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          <p className="oi-caption" style={{ margin: '6px 2px 0' }}>
-            Browse anywhere — exact GPS is only used if you choose "Use my location".
-          </p>
+            ) : null}
+          />
         </div>
-      )}
+        <p className="oi-caption" style={{ margin: '6px 2px 0' }}>
+          Browse anywhere — exact GPS is only used if you choose "Use my location".
+        </p>
+      </Anchored>
 
       {/* ---- stats + categories ---- */}
       {data?.stats && (

@@ -227,12 +227,26 @@
   --oi-motion-media-fade: 240ms;
   --oi-motion-skeleton-shimmer: 1400ms;
 
+  /* Elevation scale — the ONLY sanctioned z-index values for chrome and
+     overlays. In-page stacking (map layers, card internals) uses raw 1–95
+     values that always stay below --oi-z-sticky.
+       sticky  10  sticky page heads, in-page chrome
+       nav     50  nav rail, topbar, bottom tabs
+       overlay 100 full-screen scrims
+       sheet   200 bottom sheets, drawers
+       modal   300 dialogs, modals
+       popover 350 anchored layers — autocomplete, dropdown/context menus,
+                     popovers. Above modals so they work inside dialogs.
+       toast   400 toast notifications
+       tooltip 500 transient hints — topmost */
   --oi-z-sticky: 10;
   --oi-z-nav: 50;
   --oi-z-overlay: 100;
   --oi-z-sheet: 200;
   --oi-z-modal: 300;
+  --oi-z-popover: 350;
   --oi-z-toast: 400;
+  --oi-z-tooltip: 500;
 
   /* Spacing scale (tokens.spacing: 2px base steps) */
   --oi-space-0: 0;

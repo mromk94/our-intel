@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Button, EmptyState, VerificationBadge, useToast } from '@our-intel/ui';
+import { Anchored, Button, EmptyState, VerificationBadge, useToast } from '@our-intel/ui';
 import type { VerificationStatus } from '@our-intel/shared-types';
 import { ScreenStub } from '../../../components/screen-stub';
 import { Hint, LoadingNote } from '../../../components/plain-ux';
@@ -13,6 +13,7 @@ import { friendlyError } from '../../../lib/plain';
 import {
   IBell, ICheck, IChevronRight, ILocate, IMap, IPin, ISearch, IX, inlineIcon,
 } from '../../../components/icons';
+import { GeoSuggest, type GeoHit } from '../../../components/geo-suggest';
 
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL
   ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -28,10 +29,6 @@ interface RouteEndpoint {
   localityId?: string; adminAreaId?: string; landmarkId?: string; geoFollowId?: string;
 }
 
-interface GeoHit {
-  type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
-  id: string; name: string; path: string[];
-}
 
 interface SavedRoute {
   id: string; name: string; originLabel: string | null; destLabel: string | null;
@@ -130,8 +127,9 @@ export default function RoutesPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<'origin' | 'destination' | null>(null);
+  const originAnchorRef = useRef<HTMLButtonElement>(null);
+  const destAnchorRef = useRef<HTMLButtonElement>(null);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
   const [locating, setLocating] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -140,7 +138,7 @@ export default function RoutesPage() {
 
   const mapEl = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 
   /* ---- saved routes ------------------------------------------------- */
   const loadSaved = useCallback(async () => {
@@ -149,24 +147,11 @@ export default function RoutesPage() {
   }, []);
   useEffect(() => { if (signedIn) void loadSaved(); }, [signedIn, loadSaved]);
 
-  /* ---- geo search --------------------------------------------------- */
-  const onGeoQuery = useCallback((v: string) => {
-    setGeoQuery(v);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (v.trim().length < 2) { setGeoHits([]); return; }
-    searchTimer.current = setTimeout(async () => {
-      const r = await api.get<{ items?: GeoHit[] } | GeoHit[]>(
-        `/v1/geography/search?q=${encodeURIComponent(v.trim())}&limit=6`);
-      const items = r.ok && r.data ? (Array.isArray(r.data) ? r.data : r.data.items ?? []) : [];
-      setGeoHits(items.filter((h) => h.type !== 'COUNTRY'));
-    }, 260);
-  }, []);
-
   const applyHit = useCallback((h: GeoHit) => {
     const e = hitToEndpoint(h);
     if (!e || !picker) return;
     if (picker === 'origin') setOrigin(e); else setDestination(e);
-    setRouteId(null); setPicker(null); setGeoQuery(''); setGeoHits([]);
+    setRouteId(null); setPicker(null); setGeoQuery('');
   }, [picker]);
 
   const useMyLocation = useCallback(() => {
@@ -336,7 +321,7 @@ export default function RoutesPage() {
   const EndpointBar = ({ which }: { which: 'origin' | 'destination' }) => {
     const e = which === 'origin' ? origin : destination;
     return (
-      <button type="button" className="oi-around-anchor" onClick={() => setPicker(picker === which ? null : which)} aria-expanded={picker === which}>
+      <button type="button" ref={which === 'origin' ? originAnchorRef : destAnchorRef} className="oi-around-anchor" onClick={() => setPicker(picker === which ? null : which)} aria-expanded={picker === which}>
         <IPin size={16} style={which === 'origin' ? { color: '#4ea8ff' } : { color: '#4ade80' }} />
         <span className="oi-around-anchor__name">
           {routeId ? 'Using saved route' : epLabel(e, which === 'origin' ? 'Origin' : 'Destination')}
@@ -412,40 +397,36 @@ export default function RoutesPage() {
         </div>
       </div>
 
-      {/* ---- endpoint picker popover ---- */}
-      {picker && (
-        <div className="oi-around-picker oi-surface">
-          <div className="oi-search" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ISearch size={15} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
-            <input
-              autoFocus value={geoQuery} onChange={(e) => onGeoQuery(e.target.value)}
-              placeholder={picker === 'origin' ? 'Where does the trip start?' : 'Where does it end?'}
-              aria-label="Search for a place" />
-            <Button variant="secondary" size="sm" onClick={useMyLocation} disabled={locating} iconLeft={<ILocate size={14} />}>
-              {locating ? 'Locating…' : 'My location'}
-            </Button>
-          </div>
-          {geoHits.length > 0 && (
-            <div className="oi-around-picker__hits" role="listbox">
-              {geoHits.map((h) => (
-                <button key={`${h.type}-${h.id}`} role="option" aria-selected={false}
-                  className="oi-around-picker__hit" onClick={() => applyHit(h)}>
-                  <IPin size={14} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
-                  <span>
-                    <span className="oi-body-sm" style={{ fontWeight: 600 }}>{h.name}</span>
-                    <span className="oi-caption" style={{ marginLeft: 8 }}>
-                      {[...h.path].filter((x) => x !== h.name).join(' · ')} · {h.type.toLowerCase().replace('_', ' ')}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          <p className="oi-caption" style={{ margin: '6px 2px 0' }}>
-            Named places route via their recorded centroid — no GPS needed.
-          </p>
+      {/* ---- endpoint picker popover — portaled so it can never slide
+          under the sticky .oi-around-bar or clip on scroll ---- */}
+      <Anchored
+        anchorRef={picker === 'destination' ? destAnchorRef : originAnchorRef}
+        open={picker != null}
+        onClose={() => setPicker(null)}
+        matchWidth={false}
+        className="oi-around-picker"
+      >
+        <div className="oi-search" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ISearch size={15} style={{ color: 'var(--oi-text-tertiary)', flex: 'none' }} />
+          <GeoSuggest
+            className="oi-around-picker__field"
+            inputClassName="oi-around-picker__input"
+            autoFocus
+            value={geoQuery}
+            onQueryChange={setGeoQuery}
+            limit={6}
+            filter={(h) => h.type !== 'COUNTRY'}
+            placeholder={picker === 'destination' ? 'Where does it end?' : 'Where does the trip start?'}
+            onPick={applyHit}
+          />
+          <Button variant="secondary" size="sm" onClick={useMyLocation} disabled={locating} iconLeft={<ILocate size={14} />}>
+            {locating ? 'Locating…' : 'My location'}
+          </Button>
         </div>
-      )}
+        <p className="oi-caption" style={{ margin: '6px 2px 0' }}>
+          Named places route via their recorded centroid — no GPS needed.
+        </p>
+      </Anchored>
 
       {error && <EmptyState icon={<IBell size={30} />} title="Couldn't analyze the route" body={error}
         action={{ label: 'Retry', onPress: () => void analyze(routeId ?? undefined) }} />}

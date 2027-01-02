@@ -14,6 +14,7 @@ import { markExplored } from '../../../lib/learn';
 import { perf } from '../../../lib/perf';
 import { ISearch } from '../../../components/icons';
 import { ICheck, IX, inlineIcon } from '../../../components/icons';
+import { GeoSuggest } from '../../../components/geo-suggest';
 
 /**
  * Basemap: OSM standard raster tiles — CARTO's free basemaps started
@@ -42,10 +43,7 @@ interface HotspotItem extends ClusterItem {
   report_count: number; confirmed_count: number;
   country_iso2: string | null; area_name: string | null;
 }
-interface GeoHit {
-  type: 'COUNTRY' | 'ADMIN_AREA' | 'LOCALITY' | 'LANDMARK';
-  id: string; name: string; path: string[]; population: number | null;
-}
+type GeoHit = import('../../../components/geo-suggest').GeoHit;
 interface Preview { item: MarkerItem; lng: number; lat: number; x: number; y: number }
 
 const TIMEFRAMES = [
@@ -104,7 +102,7 @@ export default function MapPage() {
   const [panelOpen, setPanelOpen] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [geoQuery, setGeoQuery] = useState('');
-  const [geoHits, setGeoHits] = useState<GeoHit[]>([]);
+  const mapSearchRef = useRef<HTMLDivElement>(null);
   const [mapFailed, setMapFailed] = useState(false);
   const liteRef = useRef(lite);
 
@@ -360,17 +358,8 @@ export default function MapPage() {
       });
   }, []);
 
-  useEffect(() => {
-    if (geoQuery.trim().length < 2) { setGeoHits([]); return; }
-    const t = setTimeout(() => {
-      void api.get<GeoHit[]>(`/v1/geography/search?q=${encodeURIComponent(geoQuery.trim())}`)
-        .then((r) => { if (r.ok) setGeoHits(Array.isArray(r.data) ? r.data : []); });
-    }, 250);
-    return () => clearTimeout(t);
-  }, [geoQuery]);
-
   const flyTo = useCallback(async (hit: GeoHit) => {
-    setGeoHits([]); setGeoQuery(hit.name);
+    setGeoQuery(hit.name);
     const res = await api.get<{ lng: number; lat: number }>(
       `/v1/geography/representative-point?${GEO_PARAM[hit.type]}=${hit.id}`);
     const m = map.current;
@@ -404,29 +393,20 @@ export default function MapPage() {
         )}
 
         {/* Floating geo search — explore any place without sharing GPS */}
-        <div className="map-search oi-glass oi-glass--floating">
+        <div className="map-search oi-glass oi-glass--floating" ref={mapSearchRef}>
           <span aria-hidden="true"><ISearch size={16} /></span>
-          <input
+          <GeoSuggest
             value={geoQuery}
-            onChange={(e) => setGeoQuery(e.target.value)}
+            onQueryChange={setGeoQuery}
+            onPick={(h) => void flyTo(h)}
+            anchorRef={mapSearchRef}
+            className="map-search__field"
+            inputClassName="map-search__input"
             placeholder="Explore a country, region, city…"
             aria-label="Search for a place"
           />
           {geoQuery && (
-            <button aria-label="Clear" onClick={() => { setGeoQuery(''); setGeoHits([]); }}><IX size={13} /></button>
-          )}
-          {geoHits.length > 0 && (
-            <div className="map-search__results" role="listbox">
-              {geoHits.slice(0, 8).map((h) => (
-                <button key={`${h.type}-${h.id}`} role="option" aria-selected={false}
-                  onClick={() => void flyTo(h)}>
-                  <span className="map-search__name">{h.name}</span>
-                  <span className="map-search__path">
-                    {h.type.toLowerCase().replace('_', ' ')}{h.path.length ? ' · ' + h.path.join(' › ') : ''}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <button aria-label="Clear" onClick={() => setGeoQuery('')}><IX size={13} /></button>
           )}
         </div>
 
